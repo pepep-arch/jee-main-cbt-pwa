@@ -1,18 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ENTRY_CUSTOM_PASSWORD_STORAGE_KEY,
+  ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY,
   ENTRY_LOCK_STORAGE_KEY,
   ENTRY_LOCK_USER_STORAGE_KEY,
   changeCustomPassword,
-  hasCustomPasswordConfigured,
+  hasAnyPasswordConfigured,
+  hasPasswordForUser,
   persistSessionUnlocked,
   readSessionUnlocked,
+  readSessionUser,
+  resolveAuthorizedUsername,
   setupCustomPassword,
   sha256Hex,
   verifyEntryCredentials,
-  verifyEntryPassword,
   verifyEntryUsername,
+  verifyUserPassword,
 } from './entryLock';
 
 function createMockStorage() {
@@ -36,18 +39,33 @@ test('sha256Hex computes standard NIST SHA-256 digest', () => {
   );
 });
 
-test('verifyEntryUsername enforces exact authorized name Suveash Ponnvetrivel', () => {
-  assert.equal(verifyEntryUsername('Suveash Ponnvetrivel'), true);
-  assert.equal(verifyEntryUsername('  Suveash   Ponnvetrivel  '), true);
-  assert.equal(verifyEntryUsername('suveash ponnvetrivel'), false);
+test('verifyEntryUsername authorizes exactly Suveash, Ponnvetrivel, and Naresh as separate usernames', () => {
+  assert.equal(verifyEntryUsername('Suveash'), true);
+  assert.equal(verifyEntryUsername('  Suveash  '), true);
+  assert.equal(verifyEntryUsername('Ponnvetrivel'), true);
+  assert.equal(verifyEntryUsername('  Ponnvetrivel  '), true);
+  assert.equal(verifyEntryUsername('Naresh'), true);
+  assert.equal(verifyEntryUsername('  Naresh  '), true);
+  assert.equal(resolveAuthorizedUsername('Suveash'), 'Suveash');
+  assert.equal(resolveAuthorizedUsername('Ponnvetrivel'), 'Ponnvetrivel');
+  assert.equal(resolveAuthorizedUsername('Naresh'), 'Naresh');
+
+  // Reject combined strings, partial names, wrong casing, and unauthorized names
+  assert.equal(verifyEntryUsername('Suveash Ponnvetrivel'), false);
+  assert.equal(verifyEntryUsername('Ponnvet'), false);
+  assert.equal(verifyEntryUsername('suveash'), false);
+  assert.equal(verifyEntryUsername('ponnvetrivel'), false);
+  assert.equal(verifyEntryUsername('naresh'), false);
   assert.equal(verifyEntryUsername('admin'), false);
-  assert.equal(verifyEntryUsername('Suveash'), false);
   assert.equal(verifyEntryUsername(''), false);
 });
 
-test('setupCustomPassword, verifyEntryCredentials, and changeCustomPassword work offline', () => {
+test('Suveash, Ponnvetrivel, and Naresh each set and manage their own independent offline passwords', () => {
   const store = createMockStorage();
-  assert.equal(hasCustomPasswordConfigured(store), false);
+  assert.equal(hasAnyPasswordConfigured(store), false);
+  assert.equal(hasPasswordForUser('Suveash', store), false);
+  assert.equal(hasPasswordForUser('Ponnvetrivel', store), false);
+  assert.equal(hasPasswordForUser('Naresh', store), false);
 
   // Reject unauthorized username during setup
   assert.deepEqual(
@@ -55,71 +73,93 @@ test('setupCustomPassword, verifyEntryCredentials, and changeCustomPassword work
     { valid: false, error: 'Unauthorized username' }
   );
 
-  // Reject too-short password
+  // Suveash sets their own password
   assert.deepEqual(
-    setupCustomPassword('Suveash Ponnvetrivel', '123', '123', store),
-    { valid: false, error: 'Password must be at least 4 characters' }
+    setupCustomPassword('Suveash', 'SuvPass!1', 'SuvPass!1', store),
+    { valid: true, error: null, username: 'Suveash' }
   );
+  assert.equal(hasAnyPasswordConfigured(store), true);
+  assert.equal(hasPasswordForUser('Suveash', store), true);
+  assert.equal(hasPasswordForUser('Ponnvetrivel', store), false);
+  assert.equal(hasPasswordForUser('Naresh', store), false);
 
-  // Reject mismatching confirmation
+  // Cannot overwrite Suveash's already-configured password from setup
+  assert.equal(setupCustomPassword('Suveash', 'OtherPass', 'OtherPass', store).valid, false);
+
+  // Ponnvetrivel and Naresh independently set their own separate passwords
   assert.deepEqual(
-    setupCustomPassword('Suveash Ponnvetrivel', 'MySecret123', 'MySecret456', store),
-    { valid: false, error: 'Passwords do not match' }
+    setupCustomPassword('Ponnvetrivel', 'PonPass!2', 'PonPass!2', store),
+    { valid: true, error: null, username: 'Ponnvetrivel' }
   );
-
-  // Valid first-time setup
   assert.deepEqual(
-    setupCustomPassword('Suveash Ponnvetrivel', 'MySecret123', 'MySecret123', store),
-    { valid: true, error: null }
+    setupCustomPassword('Naresh', 'NarPass!3', 'NarPass!3', store),
+    { valid: true, error: null, username: 'Naresh' }
   );
-  assert.equal(hasCustomPasswordConfigured(store), true);
-  // Stored value must not contain plaintext password
-  const storedRaw = store.backing.get(ENTRY_CUSTOM_PASSWORD_STORAGE_KEY) ?? '';
-  assert.equal(storedRaw.includes('MySecret123'), false);
+  assert.equal(hasPasswordForUser('Ponnvetrivel', store), true);
+  assert.equal(hasPasswordForUser('Naresh', store), true);
 
-  // Sign-in verification
-  assert.equal(verifyEntryPassword('MySecret123', store), true);
-  assert.equal(verifyEntryPassword('mysecret123', store), false);
-  assert.deepEqual(verifyEntryCredentials('Suveash Ponnvetrivel', 'MySecret123', store), {
+  // Stored JSON must never contain plaintext passwords
+  const storedRaw = store.backing.get(ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY) ?? '';
+  assert.equal(storedRaw.includes('SuvPass!1'), false);
+  assert.equal(storedRaw.includes('PonPass!2'), false);
+  assert.equal(storedRaw.includes('NarPass!3'), false);
+
+  // Each user can ONLY sign in with their own password (no cross-user acceptance)
+  assert.deepEqual(verifyEntryCredentials('Suveash', 'SuvPass!1', store), {
     valid: true,
     error: null,
+    username: 'Suveash',
   });
-  assert.deepEqual(verifyEntryCredentials('Other Person', 'MySecret123', store), {
-    valid: false,
-    error: 'Invalid username or password',
+  assert.deepEqual(verifyEntryCredentials('Ponnvetrivel', 'PonPass!2', store), {
+    valid: true,
+    error: null,
+    username: 'Ponnvetrivel',
   });
-  assert.deepEqual(verifyEntryCredentials('Suveash Ponnvetrivel', 'WrongPass', store), {
-    valid: false,
-    error: 'Invalid username or password',
+  assert.deepEqual(verifyEntryCredentials('Naresh', 'NarPass!3', store), {
+    valid: true,
+    error: null,
+    username: 'Naresh',
   });
+  assert.equal(verifyEntryCredentials('Suveash', 'PonPass!2', store).valid, false);
+  assert.equal(verifyEntryCredentials('Ponnvetrivel', 'NarPass!3', store).valid, false);
+  assert.equal(verifyEntryCredentials('Naresh', 'SuvPass!1', store).valid, false);
 
-  // Change password
-  assert.deepEqual(changeCustomPassword('WrongOld', 'NewPass99', 'NewPass99', store), {
+  // Changing Suveash's password leaves Ponnvetrivel's and Naresh's passwords untouched
+  assert.deepEqual(changeCustomPassword('Suveash', 'WrongOld', 'NewSuv99', 'NewSuv99', store), {
     valid: false,
     error: 'Current password is incorrect',
   });
-  assert.deepEqual(changeCustomPassword('MySecret123', 'NewPass99', 'NewPass99', store), {
+  assert.deepEqual(changeCustomPassword('Suveash', 'SuvPass!1', 'NewSuv99', 'NewSuv99', store), {
     valid: true,
     error: null,
+    username: 'Suveash',
   });
-  assert.equal(verifyEntryPassword('MySecret123', store), false);
-  assert.equal(verifyEntryPassword('NewPass99', store), true);
+  assert.equal(verifyUserPassword('Suveash', 'SuvPass!1', store), false);
+  assert.equal(verifyUserPassword('Suveash', 'NewSuv99', store), true);
+  assert.equal(verifyUserPassword('Ponnvetrivel', 'PonPass!2', store), true);
+  assert.equal(verifyUserPassword('Naresh', 'NarPass!3', store), true);
 });
 
-test('persistSessionUnlocked and readSessionUnlocked round-trip cleanly', () => {
+test('persistSessionUnlocked, readSessionUnlocked, and readSessionUser round-trip cleanly', () => {
   const mockStorage = createMockStorage();
 
   assert.equal(readSessionUnlocked(mockStorage), false);
+  assert.equal(readSessionUser(mockStorage), null);
 
-  persistSessionUnlocked(true, mockStorage, 'Suveash Ponnvetrivel');
+  persistSessionUnlocked(true, mockStorage, 'Ponnvetrivel');
   assert.equal(mockStorage.backing.get(ENTRY_LOCK_STORAGE_KEY), '1');
-  assert.equal(mockStorage.backing.get(ENTRY_LOCK_USER_STORAGE_KEY), 'Suveash Ponnvetrivel');
+  assert.equal(mockStorage.backing.get(ENTRY_LOCK_USER_STORAGE_KEY), 'Ponnvetrivel');
   assert.equal(readSessionUnlocked(mockStorage), true);
+  assert.equal(readSessionUser(mockStorage), 'Ponnvetrivel');
+
+  persistSessionUnlocked(true, mockStorage, 'Naresh');
+  assert.equal(readSessionUser(mockStorage), 'Naresh');
 
   persistSessionUnlocked(false, mockStorage);
   assert.equal(mockStorage.backing.has(ENTRY_LOCK_STORAGE_KEY), false);
   assert.equal(mockStorage.backing.has(ENTRY_LOCK_USER_STORAGE_KEY), false);
   assert.equal(readSessionUnlocked(mockStorage), false);
+  assert.equal(readSessionUser(mockStorage), null);
 });
 
 test('session storage helpers handle throwing storage gracefully', () => {
@@ -136,6 +176,7 @@ test('session storage helpers handle throwing storage gracefully', () => {
   };
 
   assert.equal(readSessionUnlocked(brokenStorage), false);
-  assert.doesNotThrow(() => persistSessionUnlocked(true, brokenStorage, 'Suveash Ponnvetrivel'));
+  assert.equal(readSessionUser(brokenStorage), null);
+  assert.doesNotThrow(() => persistSessionUnlocked(true, brokenStorage, 'Suveash'));
   assert.doesNotThrow(() => persistSessionUnlocked(false, brokenStorage));
 });

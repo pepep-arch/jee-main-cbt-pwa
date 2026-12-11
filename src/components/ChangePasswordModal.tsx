@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Eye, EyeOff, KeyRound, X } from 'lucide-react';
-import { MIN_CUSTOM_PASSWORD_LENGTH, changeCustomPassword } from '../utils/entryLock';
+import {
+  type AuthorizedUsername,
+  MIN_CUSTOM_PASSWORD_LENGTH,
+  changeCustomPassword,
+} from '../utils/entryLock';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 
 interface ChangePasswordModalProps {
+  currentUser: AuthorizedUsername;
   onClose: () => void;
   onPasswordChanged: () => void;
 }
 
 export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
+  currentUser,
   onClose,
   onPasswordChanged,
 }) => {
@@ -35,7 +41,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const res = changeCustomPassword(currentPassword, newPassword, confirmPassword);
+    const res = changeCustomPassword(currentUser, currentPassword, newPassword, confirmPassword);
     if (res.valid) {
       onPasswordChanged();
       onClose();
@@ -55,12 +61,17 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       }}
     >
       <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
-          <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-[#0F2942]" aria-hidden="true" />
-            <h2 id="change-password-title" className="text-base font-bold text-slate-900">
-              Change Entry Password
-            </h2>
+        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3.5">
+          <div>
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-[#0F2942]" aria-hidden="true" />
+              <h2 id="change-password-title" className="text-base font-bold text-slate-900">
+                Change Entry Password
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Signed in as <span className="font-semibold text-slate-700">{currentUser}</span>
+            </p>
           </div>
           <button
             type="button"

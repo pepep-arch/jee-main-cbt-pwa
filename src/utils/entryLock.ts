@@ -1,11 +1,27 @@
 export const ENTRY_LOCK_STORAGE_KEY = 'jee_cbt_entry_unlocked_v1';
 export const ENTRY_LOCK_USER_STORAGE_KEY = 'jee_cbt_entry_user_v1';
-export const ENTRY_CUSTOM_PASSWORD_STORAGE_KEY = 'jee_cbt_custom_password_v1';
+export const ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY = 'jee_cbt_custom_passwords_v2';
 
-// Authorized user: "Suveash Ponnvetrivel"
-const AUTHORIZED_USERNAME_CODES = [
-  83, 117, 118, 101, 97, 115, 104, 32, 80, 111, 110, 110, 118, 101, 116, 114, 105, 118, 101, 108,
-] as const;
+export type AuthorizedUsername = 'Suveash' | 'Ponnvetrivel' | 'Naresh';
+
+// Three distinct authorized users: "Suveash", "Ponnvetrivel", and "Naresh"
+const AUTHORIZED_USERS: ReadonlyArray<{
+  canonical: AuthorizedUsername;
+  codes: readonly number[];
+}> = [
+  {
+    canonical: 'Suveash',
+    codes: [83, 117, 118, 101, 97, 115, 104],
+  },
+  {
+    canonical: 'Ponnvetrivel',
+    codes: [80, 111, 110, 110, 118, 101, 116, 114, 105, 118, 101, 108],
+  },
+  {
+    canonical: 'Naresh',
+    codes: [78, 97, 114, 101, 115, 104],
+  },
+];
 
 export const MIN_CUSTOM_PASSWORD_LENGTH = 4;
 
@@ -15,8 +31,10 @@ interface StoredPasswordRecord {
   updatedAt: number;
 }
 
+type StoredPasswordMap = Partial<Record<AuthorizedUsername, StoredPasswordRecord>>;
+
 function normalizeUsername(raw: string): string {
-  return raw.trim().replace(/\s+/g, ' ');
+  return raw.trim();
 }
 
 function matchesConstantTime(candidate: string, codes: readonly number[]): boolean {
@@ -140,79 +158,139 @@ function generateSalt(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
-function computePasswordHash(password: string, salt: string): string {
-  return sha256Hex(`jee_cbt_v1:${salt}:${password}`);
+function computePasswordHash(username: AuthorizedUsername, password: string, salt: string): string {
+  return sha256Hex(`jee_cbt_v2:${username}:${salt}:${password}`);
 }
 
-function readStoredPasswordRecord(
+function isValidRecord(val: unknown): val is StoredPasswordRecord {
+  if (!val || typeof val !== 'object') return false;
+  const rec = val as Partial<StoredPasswordRecord>;
+  return typeof rec.salt === 'string' && typeof rec.hash === 'string' && rec.hash.length === 64;
+}
+
+function readStoredPasswordMap(
   storage?: Pick<Storage, 'getItem'> | null
-): StoredPasswordRecord | null {
+): StoredPasswordMap {
   try {
     const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-    const raw = store?.getItem(ENTRY_CUSTOM_PASSWORD_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredPasswordRecord>;
-    if (typeof parsed.salt === 'string' && typeof parsed.hash === 'string' && parsed.hash.length === 64) {
-      return {
-        salt: parsed.salt,
-        hash: parsed.hash,
-        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-      };
+    const raw = store?.getItem(ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const map: StoredPasswordMap = {};
+    for (const user of AUTHORIZED_USERS) {
+      const candidate = parsed[user.canonical];
+      if (isValidRecord(candidate)) {
+        map[user.canonical] = {
+          salt: candidate.salt,
+          hash: candidate.hash,
+          updatedAt: typeof candidate.updatedAt === 'number' ? candidate.updatedAt : Date.now(),
+        };
+      }
     }
-    return null;
+    return map;
   } catch {
-    return null;
+    return {};
   }
 }
 
-export function hasCustomPasswordConfigured(
-  storage?: Pick<Storage, 'getItem'> | null
+function writeStoredPasswordMap(
+  map: StoredPasswordMap,
+  storage?: Pick<Storage, 'setItem'> | null
 ): boolean {
-  return readStoredPasswordRecord(storage) !== null;
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return false;
+    store.setItem(ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY, JSON.stringify(map));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Case-sensitive offline username verification for the authorized user ("Suveash Ponnvetrivel").
+ * Resolves a case-sensitive authorized username ("Suveash", "Ponnvetrivel", or "Naresh"), or null if unauthorized.
  */
-export function verifyEntryUsername(candidate: string): boolean {
+export function resolveAuthorizedUsername(candidate: string): AuthorizedUsername | null {
   const normalized = normalizeUsername(candidate);
-  return matchesConstantTime(normalized, AUTHORIZED_USERNAME_CODES);
+  let matched: AuthorizedUsername | null = null;
+  for (const entry of AUTHORIZED_USERS) {
+    if (matchesConstantTime(normalized, entry.codes)) {
+      matched = entry.canonical;
+    }
+  }
+  return matched;
+}
+
+export function verifyEntryUsername(candidate: string): boolean {
+  return resolveAuthorizedUsername(candidate) !== null;
+}
+
+export function hasPasswordForUser(
+  username: string,
+  storage?: Pick<Storage, 'getItem'> | null
+): boolean {
+  const canonical = resolveAuthorizedUsername(username);
+  if (!canonical) return false;
+  const map = readStoredPasswordMap(storage);
+  return Boolean(map[canonical]);
+}
+
+export function hasAnyPasswordConfigured(
+  storage?: Pick<Storage, 'getItem'> | null
+): boolean {
+  const map = readStoredPasswordMap(storage);
+  return AUTHORIZED_USERS.some((u) => Boolean(map[u.canonical]));
 }
 
 /**
- * Exact case-sensitive offline entry password verification against the user's configured password.
+ * Verifies a password against the specified authorized user's stored salted SHA-256 hash.
  */
-export function verifyEntryPassword(
-  candidate: string,
+export function verifyUserPassword(
+  username: string,
+  candidatePassword: string,
   storage?: Pick<Storage, 'getItem'> | null
 ): boolean {
-  const record = readStoredPasswordRecord(storage);
-  if (!record || !candidate) return false;
-  const candidateHash = computePasswordHash(candidate, record.salt);
+  const canonical = resolveAuthorizedUsername(username);
+  if (!canonical || !candidatePassword) return false;
+  const map = readStoredPasswordMap(storage);
+  const record = map[canonical];
+  if (!record) return false;
+  const candidateHash = computePasswordHash(canonical, candidatePassword, record.salt);
   return matchesStringConstantTime(candidateHash, record.hash);
 }
 
 export interface CredentialCheckResult {
   valid: boolean;
   error: string | null;
+  username?: AuthorizedUsername;
 }
 
 /**
- * First-time setup: verifies authorized username and saves the user's own chosen password offline.
+ * First-time per-user setup: verifies authorized username and saves that user's own chosen password offline.
  */
 export function setupCustomPassword(
   username: string,
   newPassword: string,
   confirmPassword: string,
-  storage?: Pick<Storage, 'setItem'> | null
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
 ): CredentialCheckResult {
   const trimmedUser = normalizeUsername(username);
   if (!trimmedUser) {
-    return { valid: false, error: 'Please enter the authorized username' };
+    return { valid: false, error: 'Please enter an authorized username' };
   }
-  if (!verifyEntryUsername(trimmedUser)) {
+  const canonical = resolveAuthorizedUsername(trimmedUser);
+  if (!canonical) {
     return { valid: false, error: 'Unauthorized username' };
   }
+
+  const map = readStoredPasswordMap(storage);
+  if (map[canonical]) {
+    return {
+      valid: false,
+      error: `A password is already set for ${canonical}. Please sign in with your password.`,
+    };
+  }
+
   if (newPassword.length < MIN_CUSTOM_PASSWORD_LENGTH) {
     return {
       valid: false,
@@ -224,37 +302,37 @@ export function setupCustomPassword(
   }
 
   const salt = generateSalt();
-  const record: StoredPasswordRecord = {
+  map[canonical] = {
     salt,
-    hash: computePasswordHash(newPassword, salt),
+    hash: computePasswordHash(canonical, newPassword, salt),
     updatedAt: Date.now(),
   };
 
-  try {
-    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-    if (!store) {
-      return { valid: false, error: 'Local storage is unavailable on this device' };
-    }
-    store.setItem(ENTRY_CUSTOM_PASSWORD_STORAGE_KEY, JSON.stringify(record));
-    return { valid: true, error: null };
-  } catch {
+  if (!writeStoredPasswordMap(map, storage)) {
     return { valid: false, error: 'Unable to save password to local device storage' };
   }
+
+  return { valid: true, error: null, username: canonical };
 }
 
 /**
- * Updates an already-configured password after verifying the current password.
+ * Updates the active authorized user's own password after verifying their current password.
  */
 export function changeCustomPassword(
+  username: string,
   currentPassword: string,
   newPassword: string,
   confirmPassword: string,
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null
 ): CredentialCheckResult {
+  const canonical = resolveAuthorizedUsername(username);
+  if (!canonical) {
+    return { valid: false, error: 'Unauthorized user session' };
+  }
   if (!currentPassword) {
     return { valid: false, error: 'Please enter your current password' };
   }
-  if (!verifyEntryPassword(currentPassword, storage)) {
+  if (!verifyUserPassword(canonical, currentPassword, storage)) {
     return { valid: false, error: 'Current password is incorrect' };
   }
   if (newPassword.length < MIN_CUSTOM_PASSWORD_LENGTH) {
@@ -267,27 +345,23 @@ export function changeCustomPassword(
     return { valid: false, error: 'New passwords do not match' };
   }
 
+  const map = readStoredPasswordMap(storage);
   const salt = generateSalt();
-  const record: StoredPasswordRecord = {
+  map[canonical] = {
     salt,
-    hash: computePasswordHash(newPassword, salt),
+    hash: computePasswordHash(canonical, newPassword, salt),
     updatedAt: Date.now(),
   };
 
-  try {
-    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
-    if (!store) {
-      return { valid: false, error: 'Local storage is unavailable on this device' };
-    }
-    store.setItem(ENTRY_CUSTOM_PASSWORD_STORAGE_KEY, JSON.stringify(record));
-    return { valid: true, error: null };
-  } catch {
+  if (!writeStoredPasswordMap(map, storage)) {
     return { valid: false, error: 'Unable to update password in local device storage' };
   }
+
+  return { valid: true, error: null, username: canonical };
 }
 
 /**
- * Validates both username and user-configured password offline without leaking which field failed.
+ * Validates username + that user's own configured password offline without leaking which field failed.
  */
 export function verifyEntryCredentials(
   username: string,
@@ -305,10 +379,9 @@ export function verifyEntryCredentials(
     return { valid: false, error: 'Please enter your password' };
   }
 
-  const userOk = verifyEntryUsername(trimmedUser);
-  const passOk = verifyEntryPassword(password, storage);
-  if (userOk && passOk) {
-    return { valid: true, error: null };
+  const canonical = resolveAuthorizedUsername(trimmedUser);
+  if (canonical && verifyUserPassword(canonical, password, storage)) {
+    return { valid: true, error: null, username: canonical };
   }
 
   return { valid: false, error: 'Invalid username or password' };
@@ -319,25 +392,35 @@ export function readSessionUnlocked(
 ): boolean {
   try {
     const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
-    return store?.getItem(ENTRY_LOCK_STORAGE_KEY) === '1';
+    return store?.getItem(ENTRY_LOCK_STORAGE_KEY) === '1' && readSessionUser(storage) !== null;
   } catch {
     return false;
+  }
+}
+
+export function readSessionUser(
+  storage?: Pick<Storage, 'getItem'> | null
+): AuthorizedUsername | null {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
+    const saved = store?.getItem(ENTRY_LOCK_USER_STORAGE_KEY);
+    return saved ? resolveAuthorizedUsername(saved) : null;
+  } catch {
+    return null;
   }
 }
 
 export function persistSessionUnlocked(
   unlocked: boolean,
   storage?: Pick<Storage, 'setItem' | 'removeItem'> | null,
-  username?: string
+  username?: AuthorizedUsername
 ): void {
   try {
     const store = storage ?? (typeof window !== 'undefined' ? window.sessionStorage : null);
     if (!store) return;
-    if (unlocked) {
+    if (unlocked && username) {
       store.setItem(ENTRY_LOCK_STORAGE_KEY, '1');
-      if (username && username.trim()) {
-        store.setItem(ENTRY_LOCK_USER_STORAGE_KEY, normalizeUsername(username));
-      }
+      store.setItem(ENTRY_LOCK_USER_STORAGE_KEY, username);
     } else {
       store.removeItem(ENTRY_LOCK_STORAGE_KEY);
       store.removeItem(ENTRY_LOCK_USER_STORAGE_KEY);

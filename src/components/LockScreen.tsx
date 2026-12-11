@@ -1,18 +1,20 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AlertCircle, Eye, EyeOff, Lock, LockKeyhole, ShieldCheck, User } from 'lucide-react';
 import {
+  type AuthorizedUsername,
   MIN_CUSTOM_PASSWORD_LENGTH,
-  hasCustomPasswordConfigured,
+  hasAnyPasswordConfigured,
+  hasPasswordForUser,
+  resolveAuthorizedUsername,
   setupCustomPassword,
   verifyEntryCredentials,
 } from '../utils/entryLock';
 
 interface LockScreenProps {
-  onUnlock: () => void;
+  onUnlock: (username: AuthorizedUsername) => void;
 }
 
 export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
-  const [isSetupMode, setIsSetupMode] = useState<boolean>(() => !hasCustomPasswordConfigured());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -24,18 +26,28 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const confirmInputRef = useRef<HTMLInputElement>(null);
 
+  const canonicalUser = useMemo(() => resolveAuthorizedUsername(username), [username]);
+
+  // Show per-user setup if this recognized user hasn't set a password yet,
+  // OR if nobody has configured a password on this device yet.
+  const isSetupMode = useMemo(() => {
+    if (canonicalUser) {
+      return !hasPasswordForUser(canonicalUser);
+    }
+    return !hasAnyPasswordConfigured();
+  }, [canonicalUser]);
+
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (isSetupMode) {
       const result = setupCustomPassword(username, password, confirmPassword);
-      if (result.valid) {
+      if (result.valid && result.username) {
         setError(null);
         setUsername('');
         setPassword('');
         setConfirmPassword('');
-        setIsSetupMode(false);
-        onUnlock();
+        onUnlock(result.username);
         return;
       }
 
@@ -53,11 +65,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
     }
 
     const result = verifyEntryCredentials(username, password);
-    if (result.valid) {
+    if (result.valid && result.username) {
       setError(null);
       setUsername('');
       setPassword('');
-      onUnlock();
+      onUnlock(result.username);
       return;
     }
 
@@ -109,7 +121,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
           </h1>
           <p className="mt-1 text-xs text-slate-500">
             {isSetupMode
-              ? 'First-time setup. Enter the authorized username and set your own password.'
+              ? canonicalUser
+                ? `First-time setup for ${canonicalUser}. Choose your own password to continue.`
+                : 'First-time setup. Enter your authorized username and set your own password.'
               : 'Authorized access only. Sign in with your username and password.'}
           </p>
         </div>
@@ -213,7 +227,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
             </div>
           </div>
 
-          {/* Confirm Password Field (First-Time Setup Only) */}
+          {/* Confirm Password Field (Per-User First-Time Setup) */}
           {isSetupMode && (
             <div>
               <label

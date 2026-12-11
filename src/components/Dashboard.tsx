@@ -30,6 +30,7 @@ import {
   formatCountdown,
   formatDurationShort,
 } from '../utils/scoring';
+import { type AuthorizedUsername } from '../utils/entryLock';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { BugReportsDrawer } from './BugReportsDrawer';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -38,6 +39,7 @@ import { OfflineHeaderBadge, PWAInstallButton } from './PWAInstallButton';
 import { ScoreAccuracyChart } from './ScoreAccuracyChart';
 
 interface DashboardProps {
+  currentUser: AuthorizedUsername;
   papers: TestPaper[];
   attempts: ExamAttempt[];
   analyses: ImportedAnalysis[];
@@ -69,6 +71,7 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
+  currentUser,
   papers,
   attempts,
   analyses,
@@ -760,6 +763,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Change Password Modal */}
       {changePasswordOpen && (
         <ChangePasswordModal
+          currentUser={currentUser}
           onClose={() => setChangePasswordOpen(false)}
           onPasswordChanged={onPasswordChanged}
         />

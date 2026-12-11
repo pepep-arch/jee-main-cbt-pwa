@@ -46,7 +46,12 @@ import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { BugReportModal } from './components/BugReportModal';
 import { LockScreen } from './components/LockScreen';
-import { persistSessionUnlocked, readSessionUnlocked } from './utils/entryLock';
+import {
+  type AuthorizedUsername,
+  persistSessionUnlocked,
+  readSessionUnlocked,
+  readSessionUser,
+} from './utils/entryLock';
 import { consumeOverlayPopstate } from './utils/historyNav';
 
 type AppView =
@@ -70,7 +75,10 @@ function downloadJsonFile(filename: string, payload: unknown) {
 }
 
 export default function App() {
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => readSessionUnlocked());
+  const [currentUser, setCurrentUser] = useState<AuthorizedUsername | null>(() =>
+    readSessionUnlocked() ? readSessionUser() : null
+  );
+  const isUnlocked = currentUser !== null;
   const [loading, setLoading] = useState(true);
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
@@ -441,20 +449,25 @@ export default function App() {
   };
 
   const handlePasswordChanged = () => {
-    setFeedback({ type: 'success', text: 'Entry password updated on this device.' });
+    setFeedback({
+      type: 'success',
+      text: currentUser
+        ? `Entry password updated for ${currentUser} on this device.`
+        : 'Entry password updated on this device.',
+    });
   };
 
-  const handleUnlock = useCallback(() => {
-    persistSessionUnlocked(true);
-    setIsUnlocked(true);
+  const handleUnlock = useCallback((username: AuthorizedUsername) => {
+    persistSessionUnlocked(true, undefined, username);
+    setCurrentUser(username);
   }, []);
 
   const handleLock = useCallback(() => {
     persistSessionUnlocked(false);
-    setIsUnlocked(false);
+    setCurrentUser(null);
   }, []);
 
-  if (!isUnlocked) {
+  if (!isUnlocked || !currentUser) {
     return <LockScreen onUnlock={handleUnlock} />;
   }
 
@@ -473,6 +486,7 @@ export default function App() {
     <>
       {view.name === 'dashboard' && (
         <Dashboard
+          currentUser={currentUser}
           papers={papers}
           attempts={attempts}
           analyses={analyses}
