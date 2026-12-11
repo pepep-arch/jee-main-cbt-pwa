@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bug,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -18,15 +19,28 @@ import type {
   QuestionTelemetry,
   SubjectName,
 } from '../types/exam';
-import { computeTimewiseAnalysis, formatDurationShort } from '../utils/scoring';
+import {
+  type ResultExportOptions,
+  computeTimewiseAnalysis,
+  formatDurationShort,
+} from '../utils/scoring';
+import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
 
 interface AttemptReviewProps {
   attempt: ExamAttempt;
   analyses: ImportedAnalysis[];
   onBackToDashboard: () => void;
-  onExportResult: (attempt: ExamAttempt) => void;
+  onExportResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
   onImportAnalysis: (attemptId: string, file: File) => Promise<void>;
+  onOpenBugReport?: (ctx: {
+    testId: string;
+    paperTitle: string;
+    qNo?: number;
+    questionId?: string;
+  }) => void;
+  feedbackMessage?: { type: 'success' | 'error'; text: string } | null;
+  onDismissFeedback?: () => void;
 }
 
 export const AttemptReview: React.FC<AttemptReviewProps> = ({
@@ -35,6 +49,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   onBackToDashboard,
   onExportResult,
   onImportAnalysis,
+  onOpenBugReport,
+  feedbackMessage,
+  onDismissFeedback,
 }) => {
   const analysisInputRef = useRef<HTMLInputElement>(null);
 
@@ -43,6 +60,11 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const [subjectFilter, setSubjectFilter] = useState<'All' | SubjectName>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | QuestionResultStatus>('All');
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(new Set());
+  const [lastExpandedQuestion, setLastExpandedQuestion] = useState<{
+    qNo: number;
+    questionId: string;
+  } | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   // Timewise Question Analysis controls
   const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
@@ -84,8 +106,15 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const toggleQuestion = (qId: string) => {
     setExpandedQuestionIds((prev) => {
       const next = new Set(prev);
-      if (next.has(qId)) next.delete(qId);
-      else next.add(qId);
+      if (next.has(qId)) {
+        next.delete(qId);
+      } else {
+        next.add(qId);
+        const fullQ = questionLookup.get(qId);
+        if (fullQ) {
+          setLastExpandedQuestion({ qNo: fullQ.qNo, questionId: fullQ.id });
+        }
+      }
       return next;
     });
   };
@@ -172,7 +201,24 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenBugReport && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenBugReport({
+                    testId: attempt.testId,
+                    paperTitle: attempt.paperTitle,
+                    qNo: lastExpandedQuestion?.qNo,
+                    questionId: lastExpandedQuestion?.questionId,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Bug className="h-3.5 w-3.5 text-[#1E3A8A]" />
+                Report Bug
+              </button>
+            )}
             <button
               type="button"
               onClick={() => analysisInputRef.current?.click()}
@@ -183,7 +229,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onExportResult(attempt)}
+              onClick={() => setExportModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
             >
               <FileDown className="h-3.5 w-3.5" />
@@ -194,6 +240,29 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 pt-6 sm:px-6">
+        {/* Feedback Banner (Analysis import / Result export confirmations & errors) */}
+        {feedbackMessage && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
+              feedbackMessage.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-800'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            <span>{feedbackMessage.text}</span>
+            {onDismissFeedback && (
+              <button
+                type="button"
+                onClick={onDismissFeedback}
+                className="text-xs font-semibold underline underline-offset-2 hover:opacity-80 shrink-0"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Auto-Submit Banner if triggered */}
         {attempt.autoSubmitted && (
           <div className="flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
@@ -1033,6 +1102,14 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
           </section>
         )}
       </main>
+
+      {exportModalOpen && (
+        <ExportResultModal
+          attempt={attempt}
+          onClose={() => setExportModalOpen(false)}
+          onConfirmExport={onExportResult}
+        />
+      )}
     </div>
   );
 };

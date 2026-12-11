@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  BugReport,
+  BugReportContext,
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
@@ -7,12 +9,15 @@ import type {
   TestPaper,
 } from './types/exam';
 import {
+  clearAllBugReports,
   clearInProgressExam,
   deleteAttempt,
+  deleteBugReport,
   deletePaper,
   exportFullBackup,
   getAllAnalyses,
   getAllAttempts,
+  getAllBugReports,
   getAllPapers,
   getInProgressExam,
   getStorageSummary,
@@ -20,10 +25,12 @@ import {
   restoreFullBackup,
   saveAnalysis,
   saveAttempt,
+  saveBugReport,
   saveInProgressExam,
   savePaper,
 } from './utils/db';
 import {
+  type ResultExportOptions,
   buildResultExportPayload,
   createInitialQuestionStates,
   validateAndNormalizePaper,
@@ -37,6 +44,7 @@ import { Dashboard } from './components/Dashboard';
 import { InstructionsScreen } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
+import { BugReportModal } from './components/BugReportModal';
 import { LockScreen } from './components/LockScreen';
 import { persistSessionUnlocked, readSessionUnlocked } from './utils/entryLock';
 import { consumeOverlayPopstate } from './utils/historyNav';
@@ -67,15 +75,21 @@ export default function App() {
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
   const [analyses, setAnalyses] = useState<ImportedAnalysis[]>([]);
+  const [bugReports, setBugReports] = useState<BugReport[]>([]);
   const [inProgress, setInProgress] = useState<InProgressExam | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary>({
     paperCount: 0,
     attemptCount: 0,
     analysisCount: 0,
+    bugReportCount: 0,
     hasInProgress: false,
   });
   const [view, setView] = useState<AppView>({ name: 'dashboard' });
   const [examBackBlockedTick, setExamBackBlockedTick] = useState(0);
+  const [bugReportContext, setBugReportContext] = useState<Omit<
+    BugReportContext,
+    'viewport' | 'timestamp'
+  > | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -169,19 +183,21 @@ export default function App() {
   }, [view.name, activeReviewId]);
 
   const refreshAllFromDB = useCallback(async () => {
-    const [p, a, an, active, summary] = await Promise.all([
+    const [p, a, an, br, active, summary] = await Promise.all([
       getAllPapers(),
       getAllAttempts(),
       getAllAnalyses(),
+      getAllBugReports(),
       getInProgressExam(),
       getStorageSummary(),
     ]);
     setPapers(p);
     setAttempts(a);
     setAnalyses(an);
+    setBugReports(br);
     setInProgress(active);
     setStorageSummary(summary);
-    return { papers: p, attempts: a, analyses: an, active };
+    return { papers: p, attempts: a, analyses: an, bugReports: br, active };
   }, []);
 
   // Boot & seed sample paper + demo attempt once if device storage is empty
@@ -305,6 +321,7 @@ export default function App() {
   };
 
   const handleExamSubmitted = async (attempt: ExamAttempt) => {
+    setBugReportContext(null);
     await saveAttempt(attempt);
     await clearInProgressExam();
     await refreshAllFromDB();
@@ -324,11 +341,17 @@ export default function App() {
     setFeedback({ type: 'success', text: 'Attempt and linked analyses deleted.' });
   };
 
-  const handleExportAttemptResult = (attempt: ExamAttempt) => {
+  const handleExportAttemptResult = (attempt: ExamAttempt, options?: ResultExportOptions) => {
     const ts = new Date(attempt.submittedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const filename = `Result_${attempt.testId}_${ts}.json`;
-    downloadJsonFile(filename, buildResultExportPayload(attempt));
-    setFeedback({ type: 'success', text: `Exported ${filename}.` });
+    const suffix = options?.includeQuestionsAndSolutions ? '_AIReview' : '';
+    const filename = `Result_${attempt.testId}_${ts}${suffix}.json`;
+    downloadJsonFile(filename, buildResultExportPayload(attempt, options));
+    setFeedback({
+      type: 'success',
+      text: options?.includeQuestionsAndSolutions
+        ? `Exported ${filename} (with full question text & solutions for AI review).`
+        : `Exported ${filename}.`,
+    });
   };
 
   const handleImportAnalysis = async (attemptId: string, file: File) => {
@@ -357,7 +380,7 @@ export default function App() {
       downloadJsonFile(`JEE_Main_CBT_Backup_${ts}.json`, archive);
       setFeedback({
         type: 'success',
-        text: `Exported full device backup (${archive.papers.length} papers, ${archive.attempts.length} attempts, ${archive.analyses.length} analyses).`,
+        text: `Exported full device backup (${archive.papers.length} papers, ${archive.attempts.length} attempts, ${archive.analyses.length} analyses, ${archive.bugReports?.length ?? 0} bug reports).`,
       });
     } catch (err) {
       setFeedback({
@@ -375,7 +398,7 @@ export default function App() {
       await refreshAllFromDB();
       setFeedback({
         type: 'success',
-        text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses.`,
+        text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses, ${summary.bugReportCount} bug reports.`,
       });
     } catch (err) {
       setFeedback({
@@ -383,6 +406,42 @@ export default function App() {
         text: `Restore failed: ${err instanceof Error ? err.message : 'Invalid backup file.'}`,
       });
     }
+  };
+
+  const handleSubmitBugReport = async (report: BugReport) => {
+    await saveBugReport(report);
+    await refreshAllFromDB();
+  };
+
+  const handleDownloadBugReport = (report: BugReport) => {
+    downloadJsonFile(`BugReport_${report.reportId}.json`, report);
+  };
+
+  const handleDownloadAllBugReports = () => {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `JEE_Main_CBT_BugReports_${ts}.json`;
+    downloadJsonFile(filename, {
+      exportedAt: new Date().toISOString(),
+      count: bugReports.length,
+      bugReports,
+    });
+    setFeedback({ type: 'success', text: `Exported ${bugReports.length} bug reports to ${filename}.` });
+  };
+
+  const handleDeleteBugReport = async (reportId: string) => {
+    await deleteBugReport(reportId);
+    await refreshAllFromDB();
+    setFeedback({ type: 'success', text: 'Bug report deleted.' });
+  };
+
+  const handleClearAllBugReports = async () => {
+    await clearAllBugReports();
+    await refreshAllFromDB();
+    setFeedback({ type: 'success', text: 'Cleared all saved bug reports.' });
+  };
+
+  const handlePasswordChanged = () => {
+    setFeedback({ type: 'success', text: 'Entry password updated on this device.' });
   };
 
   const handleUnlock = useCallback(() => {
@@ -417,6 +476,7 @@ export default function App() {
           papers={papers}
           attempts={attempts}
           analyses={analyses}
+          bugReports={bugReports}
           inProgress={inProgress}
           storageSummary={storageSummary}
           onImportTestJson={handleImportTestJson}
@@ -439,6 +499,12 @@ export default function App() {
           }
           onBackupData={handleBackupData}
           onRestoreData={handleRestoreData}
+          onOpenBugReport={() => setBugReportContext({ view: 'dashboard' })}
+          onDownloadBugReport={handleDownloadBugReport}
+          onDownloadAllBugReports={handleDownloadAllBugReports}
+          onDeleteBugReport={(id) => void handleDeleteBugReport(id)}
+          onClearAllBugReports={() => void handleClearAllBugReports()}
+          onPasswordChanged={handlePasswordChanged}
           feedbackMessage={feedback}
           onDismissFeedback={() => setFeedback(null)}
           onLockApp={handleLock}
@@ -459,6 +525,7 @@ export default function App() {
           initialSession={view.session}
           onExamSubmitted={(attempt) => void handleExamSubmitted(attempt)}
           backBlockedTick={examBackBlockedTick}
+          onOpenBugReport={(ctx) => setBugReportContext({ view: 'exam', ...ctx })}
         />
       )}
 
@@ -486,9 +553,21 @@ export default function App() {
             onBackToDashboard={navigateBackToDashboard}
             onExportResult={handleExportAttemptResult}
             onImportAnalysis={handleImportAnalysis}
+            onOpenBugReport={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
+            feedbackMessage={feedback}
+            onDismissFeedback={() => setFeedback(null)}
           />
         );
       })()}
+
+      {bugReportContext && (
+        <BugReportModal
+          context={bugReportContext}
+          onClose={() => setBugReportContext(null)}
+          onSubmitReport={handleSubmitBugReport}
+          onDownloadReport={handleDownloadBugReport}
+        />
+      )}
     </>
   );
 }

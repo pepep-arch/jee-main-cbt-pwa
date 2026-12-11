@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bug,
   ChevronLeft,
   ChevronRight,
   LayoutGrid,
@@ -31,7 +32,7 @@ import {
   saveInProgressExam,
   setStrictExitTimestamp,
 } from '../utils/db';
-import { registerOverlayBackHandler } from '../utils/historyNav';
+import { dismissOverlaySilently, registerOverlayBackHandler } from '../utils/historyNav';
 import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
 import { ExamTimer } from './ExamTimer';
 import { MathContent } from './MathContent';
@@ -45,6 +46,12 @@ interface ExamInterfaceProps {
   initialSession: InProgressExam;
   onExamSubmitted: (attempt: ExamAttempt) => void;
   backBlockedTick?: number;
+  onOpenBugReport?: (ctx: {
+    testId: string;
+    paperTitle: string;
+    qNo: number;
+    questionId: string;
+  }) => void;
 }
 
 const DOCKED_PALETTE_MEDIA_QUERY =
@@ -55,6 +62,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   initialSession,
   onExamSubmitted,
   backBlockedTick = 0,
+  onOpenBugReport,
 }) => {
   const [session, setSession] = useState<InProgressExam>(() => ({
     ...initialSession,
@@ -121,6 +129,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         strictTimerRef.current = null;
       }
 
+      // Dismiss overlays silently so their unmount cleanup does not fire an async
+      // window.history.back() that races with App.tsx's replaceState('review')
+      dismissOverlaySilently('submit-exam-modal');
+      dismissOverlaySilently('mobile-palette-drawer');
+      dismissOverlaySilently('bug-report-modal');
       setShowSubmitModal(false);
       setMobileDrawerOpen(false);
 
@@ -750,6 +763,25 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               <LayoutGrid className="h-4 w-4" />
               <span className="hidden sm:inline">Palette</span>
             </button>
+
+            {onOpenBugReport && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenBugReport({
+                    testId: paper.testId,
+                    paperTitle: paper.title,
+                    qNo: currentQuestion.qNo,
+                    questionId: currentQuestion.id,
+                  })
+                }
+                aria-label="Report a bug"
+                title="Report a bug"
+                className="inline-flex items-center justify-center rounded-lg bg-white/15 p-1.5 text-white/90 transition-colors hover:bg-white/25 hover:text-white shrink-0"
+              >
+                <Bug className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
 
             <button
               type="button"

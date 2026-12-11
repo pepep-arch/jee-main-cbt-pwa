@@ -1,29 +1,73 @@
 import React, { useRef, useState } from 'react';
-import { AlertCircle, Eye, EyeOff, LockKeyhole } from 'lucide-react';
-import { verifyEntryPassword } from '../utils/entryLock';
+import { AlertCircle, Eye, EyeOff, Lock, LockKeyhole, ShieldCheck, User } from 'lucide-react';
+import {
+  MIN_CUSTOM_PASSWORD_LENGTH,
+  hasCustomPasswordConfigured,
+  setupCustomPassword,
+  verifyEntryCredentials,
+} from '../utils/entryLock';
 
 interface LockScreenProps {
   onUnlock: () => void;
 }
 
 export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
+  const [isSetupMode, setIsSetupMode] = useState<boolean>(() => !hasCustomPasswordConfigured());
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const confirmInputRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (verifyEntryPassword(password)) {
+
+    if (isSetupMode) {
+      const result = setupCustomPassword(username, password, confirmPassword);
+      if (result.valid) {
+        setError(null);
+        setUsername('');
+        setPassword('');
+        setConfirmPassword('');
+        setIsSetupMode(false);
+        onUnlock();
+        return;
+      }
+
+      setError(result.error ?? 'Unable to save password');
+      if (!username.trim() || result.error?.toLowerCase().includes('username')) {
+        usernameInputRef.current?.focus();
+      } else if (result.error?.toLowerCase().includes('match')) {
+        confirmInputRef.current?.focus();
+        confirmInputRef.current?.select();
+      } else {
+        passwordInputRef.current?.focus();
+        passwordInputRef.current?.select();
+      }
+      return;
+    }
+
+    const result = verifyEntryCredentials(username, password);
+    if (result.valid) {
       setError(null);
+      setUsername('');
       setPassword('');
       onUnlock();
       return;
     }
 
-    setError('Incorrect password');
-    inputRef.current?.focus();
-    inputRef.current?.select();
+    setError(result.error ?? 'Invalid username or password');
+    if (!username.trim()) {
+      usernameInputRef.current?.focus();
+    } else {
+      passwordInputRef.current?.focus();
+      passwordInputRef.current?.select();
+    }
   };
 
   return (
@@ -64,21 +108,71 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
             JEE Main CBT
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Enter your password to unlock this exam workspace.
+            {isSetupMode
+              ? 'First-time setup. Enter the authorized username and set your own password.'
+              : 'Authorized access only. Sign in with your username and password.'}
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+          {/* Username Field */}
+          <div>
+            <label
+              htmlFor="entry-username-input"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Username
+            </label>
+            <div className="relative mt-1.5">
+              <span
+                className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
+                aria-hidden="true"
+              >
+                <User className="h-4 w-4" />
+              </span>
+              <input
+                ref={usernameInputRef}
+                id="entry-username-input"
+                type="text"
+                value={username}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Enter authorized username"
+                autoComplete="username"
+                autoCapitalize="words"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
+                aria-invalid={error ? 'true' : 'false'}
+                aria-describedby={error ? 'entry-auth-error' : undefined}
+                className={`w-full rounded-lg border bg-white py-2.5 pl-9 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 ${
+                  error
+                    ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-red-200'
+                    : 'border-slate-300 focus:border-[#0F2942] focus:ring-[#0F2942]/15'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Password Field */}
           <div>
             <label
               htmlFor="entry-password-input"
               className="block text-xs font-semibold text-slate-700"
             >
-              Password
+              {isSetupMode ? 'Create Password' : 'Password'}
             </label>
             <div className="relative mt-1.5">
+              <span
+                className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
+                aria-hidden="true"
+              >
+                <Lock className="h-4 w-4" />
+              </span>
               <input
-                ref={inputRef}
+                ref={passwordInputRef}
                 id="entry-password-input"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
@@ -86,15 +180,18 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
                   setPassword(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Enter password"
-                autoComplete="current-password"
+                placeholder={
+                  isSetupMode
+                    ? `Choose a password (min ${MIN_CUSTOM_PASSWORD_LENGTH} chars)`
+                    : 'Enter password'
+                }
+                autoComplete={isSetupMode ? 'new-password' : 'current-password'}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                autoFocus
                 aria-invalid={error ? 'true' : 'false'}
-                aria-describedby={error ? 'entry-password-error' : undefined}
-                className={`w-full rounded-lg border bg-white py-2.5 pl-3.5 pr-11 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 ${
+                aria-describedby={error ? 'entry-auth-error' : undefined}
+                className={`w-full rounded-lg border bg-white py-2.5 pl-9 pr-11 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 ${
                   error
                     ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-red-200'
                     : 'border-slate-300 focus:border-[#0F2942] focus:ring-[#0F2942]/15'
@@ -114,25 +211,80 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
                 )}
               </button>
             </div>
-
-            {error && (
-              <p
-                id="entry-password-error"
-                role="alert"
-                className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#DC2626]"
-              >
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {error}
-              </p>
-            )}
           </div>
+
+          {/* Confirm Password Field (First-Time Setup Only) */}
+          {isSetupMode && (
+            <div>
+              <label
+                htmlFor="entry-confirm-password-input"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Confirm Password
+              </label>
+              <div className="relative mt-1.5">
+                <span
+                  className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400"
+                  aria-hidden="true"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                <input
+                  ref={confirmInputRef}
+                  id="entry-confirm-password-input"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="Re-enter your password"
+                  autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-invalid={error ? 'true' : 'false'}
+                  aria-describedby={error ? 'entry-auth-error' : undefined}
+                  className={`w-full rounded-lg border bg-white py-2.5 pl-9 pr-11 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 ${
+                    error
+                      ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-red-200'
+                      : 'border-slate-300 focus:border-[#0F2942] focus:ring-[#0F2942]/15'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  aria-pressed={showConfirmPassword}
+                  className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 transition-colors hover:text-slate-800 focus:outline-none focus-visible:text-[#0F2942]"
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <p
+              id="entry-auth-error"
+              role="alert"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#DC2626]"
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {error}
+            </p>
+          )}
 
           <button
             type="submit"
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#0F2942] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#17395B] focus:outline-none focus:ring-2 focus:ring-[#26AF8B] focus:ring-offset-2"
           >
             <LockKeyhole className="h-4 w-4" aria-hidden="true" />
-            Unlock
+            {isSetupMode ? 'Set Password & Unlock' : 'Unlock'}
           </button>
         </form>
       </div>

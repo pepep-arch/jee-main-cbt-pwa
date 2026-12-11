@@ -560,7 +560,19 @@ export function computeDashboardKPIs(attempts: ExamAttempt[]): DashboardKPIs {
   };
 }
 
-export function buildResultExportPayload(attempt: ExamAttempt) {
+export interface ResultExportOptions {
+  includeQuestionsAndSolutions?: boolean;
+}
+
+export function buildResultExportPayload(
+  attempt: ExamAttempt,
+  options?: ResultExportOptions
+) {
+  const includeQuestionsAndSolutions = Boolean(options?.includeQuestionsAndSolutions);
+  const questionMap = includeQuestionsAndSolutions
+    ? new Map(attempt.paperSnapshot.questions.map((q) => [q.id, q]))
+    : null;
+
   const totalActiveQuestionTimeSeconds =
     typeof attempt.totalActiveQuestionTimeSeconds === 'number'
       ? attempt.totalActiveQuestionTimeSeconds
@@ -601,21 +613,34 @@ export function buildResultExportPayload(attempt: ExamAttempt) {
       durationSeconds: ev.durationSeconds,
     })),
     subjectStats: attempt.subjectStats,
-    questionTelemetry: attempt.questionTelemetry.map((q) => ({
-      qNo: q.qNo,
-      questionId: q.questionId,
-      subject: q.subject,
-      section: q.section,
-      chapter: q.chapter,
-      topic: q.topic,
-      selectedAnswer: q.selectedAnswer,
-      correctAnswer: q.correctAnswer,
-      status: q.status,
-      marks: q.marks,
-      activeTimeSeconds: q.activeTimeSeconds,
-      visitCount: q.visitCount,
-      markedForReview: q.markedForReview,
-    })),
+    questionTelemetry: attempt.questionTelemetry.map((q) => {
+      const base = {
+        qNo: q.qNo,
+        questionId: q.questionId,
+        subject: q.subject,
+        section: q.section,
+        type: q.type,
+        chapter: q.chapter,
+        topic: q.topic,
+        selectedAnswer: q.selectedAnswer,
+        correctAnswer: q.correctAnswer,
+        status: q.status,
+        marks: q.marks,
+        activeTimeSeconds: q.activeTimeSeconds,
+        visitCount: q.visitCount,
+        markedForReview: q.markedForReview,
+      };
+      if (!includeQuestionsAndSolutions) {
+        return base;
+      }
+      const fullQ = questionMap?.get(q.questionId);
+      return {
+        ...base,
+        questionHtml: fullQ?.questionHtml ?? '',
+        options: fullQ?.type === 'MCQ' ? fullQ.options : [],
+        solutionHtml: fullQ?.solutionHtml ?? '',
+      };
+    }),
   };
 }
 

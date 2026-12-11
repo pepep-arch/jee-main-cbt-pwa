@@ -398,4 +398,46 @@ test('applyActiveTimeSnapshot merges ref-tracked activeTimeSeconds and wall-cloc
   assert.equal(merged.lastSavedAt, start + 65_000);
 });
 
+test('buildResultExportPayload always includes question type and optionally includes question text & solutions', () => {
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+  const attempt = evaluateExamAttempt({
+    paper,
+    session: {
+      id: 'active',
+      sessionId: 'S-EXPORT',
+      testId: paper.testId,
+      paperTitle: paper.title,
+      startedAt: 1_700_000_000_000,
+      lastSavedAt: 1_700_000_060_000,
+      remainingSeconds: 10740,
+      durationSeconds: 10800,
+      currentQuestionIndex: 0,
+      activeSubject: 'Physics',
+      strictMode: false,
+      strictExitStartedAt: null,
+      focusExitCount: 0,
+      focusExitEvents: [],
+      questionStates: states,
+    },
+    submittedAt: 1_700_000_060_000,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+  });
 
+  const lightweight = buildResultExportPayload(attempt);
+  assert.equal(lightweight.questionTelemetry[0].type, paper.questions[0].type);
+  assert.equal('questionHtml' in lightweight.questionTelemetry[0], false);
+  assert.equal('solutionHtml' in lightweight.questionTelemetry[0], false);
+
+  const full = buildResultExportPayload(attempt, { includeQuestionsAndSolutions: true });
+  const firstFull = full.questionTelemetry[0] as typeof full.questionTelemetry[0] & {
+    questionHtml?: string;
+    solutionHtml?: string;
+    options?: unknown[];
+  };
+  assert.equal(firstFull.type, paper.questions[0].type);
+  assert.equal(firstFull.questionHtml, paper.questions[0].questionHtml);
+  assert.equal(firstFull.solutionHtml, paper.questions[0].solutionHtml);
+  assert.equal(Array.isArray(firstFull.options), true);
+});

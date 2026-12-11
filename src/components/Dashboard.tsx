@@ -1,11 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArchiveRestore,
+  Bug,
   Database,
   Download,
   FileDown,
   FileUp,
+  KeyRound,
   Lock,
   Play,
   RotateCcw,
@@ -14,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  BugReport,
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
@@ -21,11 +24,16 @@ import type {
   TestPaper,
 } from '../types/exam';
 import {
+  type ResultExportOptions,
   computeDashboardKPIs,
   computeRemainingSeconds,
   formatCountdown,
   formatDurationShort,
 } from '../utils/scoring';
+import { registerOverlayBackHandler } from '../utils/historyNav';
+import { BugReportsDrawer } from './BugReportsDrawer';
+import { ChangePasswordModal } from './ChangePasswordModal';
+import { ExportResultModal } from './ExportResultModal';
 import { OfflineHeaderBadge, PWAInstallButton } from './PWAInstallButton';
 import { ScoreAccuracyChart } from './ScoreAccuracyChart';
 
@@ -33,6 +41,7 @@ interface DashboardProps {
   papers: TestPaper[];
   attempts: ExamAttempt[];
   analyses: ImportedAnalysis[];
+  bugReports: BugReport[];
   inProgress: InProgressExam | null;
   storageSummary: StorageSummary;
   onImportTestJson: (file: File) => Promise<void>;
@@ -41,13 +50,19 @@ interface DashboardProps {
   onDiscardInProgress: () => void;
   onDeletePaper: (testId: string) => void;
   onReviewAttempt: (attempt: ExamAttempt) => void;
-  onExportAttemptResult: (attempt: ExamAttempt) => void;
+  onExportAttemptResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
   onImportAnalysisForAttempt: (attemptId: string, file: File) => Promise<void>;
   onDeleteAttempt: (attemptId: string) => void;
   onDownloadSampleTest: () => void;
   onDownloadSampleAnalysis: () => void;
   onBackupData: () => Promise<void>;
   onRestoreData: (file: File) => Promise<void>;
+  onOpenBugReport: () => void;
+  onDownloadBugReport: (report: BugReport) => void;
+  onDownloadAllBugReports: () => void;
+  onDeleteBugReport: (reportId: string) => void;
+  onClearAllBugReports: () => void;
+  onPasswordChanged: () => void;
   feedbackMessage: { type: 'success' | 'error'; text: string } | null;
   onDismissFeedback: () => void;
   onLockApp: () => void;
@@ -57,6 +72,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   papers,
   attempts,
   analyses,
+  bugReports,
   inProgress,
   storageSummary,
   onImportTestJson,
@@ -72,6 +88,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDownloadSampleAnalysis,
   onBackupData,
   onRestoreData,
+  onOpenBugReport,
+  onDownloadBugReport,
+  onDownloadAllBugReports,
+  onDeleteBugReport,
+  onClearAllBugReports,
+  onPasswordChanged,
   feedbackMessage,
   onDismissFeedback,
   onLockApp,
@@ -81,10 +103,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [confirmDelete, setConfirmDelete] = useState<
     { kind: 'paper' | 'attempt'; id: string; label: string } | null
   >(null);
+  const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
+  const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   const testFileInputRef = useRef<HTMLInputElement>(null);
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Register delete confirmation modal with Android/browser Back handler
+  useEffect(() => {
+    if (!confirmDelete) return;
+    return registerOverlayBackHandler('dashboard-confirm-delete', () => {
+      setConfirmDelete(null);
+    });
+  }, [confirmDelete]);
 
   const kpis = computeDashboardKPIs(attempts);
   const latestPaper = papers[0] ?? null;
@@ -139,35 +172,55 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-2.5 shrink-0">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-6 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <img
               src="/assets/aistudio/1796991996817_b594f91a.png"
               alt="JEE Main CBT logo"
-              className="h-9 w-9 rounded-lg object-cover shrink-0 shadow-xs"
+              className="h-8 w-8 shrink-0 rounded-lg object-cover shadow-xs sm:h-9 sm:w-9"
             />
-            <h1 className="text-lg font-bold tracking-tight text-[#1E3A8A] sm:text-xl whitespace-nowrap">
+            <h1 className="truncate text-base font-bold tracking-tight text-[#1E3A8A] sm:text-xl">
               JEE Main CBT
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <OfflineHeaderBadge />
             <PWAInstallButton />
             <button
               type="button"
               onClick={() => testFileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:px-4 sm:text-sm whitespace-nowrap shrink-0"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:gap-2 sm:px-4 sm:text-sm whitespace-nowrap"
             >
-              <Upload className="h-4 w-4" />
-              Import JSON
+              <Upload className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span>
+                Import<span className="hidden sm:inline"> JSON</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBugReport}
+              aria-label="Report a bug"
+              title="Report a bug"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#1E3A8A] sm:h-9 sm:w-9"
+            >
+              <Bug className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setChangePasswordOpen(true)}
+              aria-label="Change password"
+              title="Change password"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F2942] sm:h-9 sm:w-9"
+            >
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onLockApp}
               aria-label="Lock app"
               title="Lock app"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F2942] shrink-0"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F2942] sm:h-9 sm:w-9"
             >
               <Lock className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -443,7 +496,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onExportAttemptResult(attempt)}
+                              onClick={() => setExportAttemptTarget(attempt)}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
                             >
                               <FileDown className="h-3.5 w-3.5" />
@@ -591,10 +644,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {storageSummary.attemptCount === 1 ? 'attempt' : 'attempts'} ·{' '}
               {storageSummary.analysisCount}{' '}
               {storageSummary.analysisCount === 1 ? 'analysis' : 'analyses'}
+              {storageSummary.bugReportCount > 0
+                ? ` · ${storageSummary.bugReportCount} ${storageSummary.bugReportCount === 1 ? 'bug report' : 'bug reports'}`
+                : ''}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenBugReport}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Bug className="h-3.5 w-3.5 text-[#1E3A8A]" />
+              Report Bug
+            </button>
+            <button
+              type="button"
+              onClick={() => setBugDrawerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+            >
+              Saved Bug Reports
+              {bugReports.length > 0 && (
+                <span className="rounded bg-[#1E3A8A]/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1E3A8A] tabular-nums">
+                  {bugReports.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={onBackupData}
@@ -622,6 +698,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-delete-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmDelete(null);
+          }}
         >
           <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
             <h3 id="confirm-delete-title" className="text-base font-bold text-slate-900">
@@ -654,6 +733,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Export Result Options Modal */}
+      {exportAttemptTarget && (
+        <ExportResultModal
+          attempt={exportAttemptTarget}
+          onClose={() => setExportAttemptTarget(null)}
+          onConfirmExport={onExportAttemptResult}
+        />
+      )}
+
+      {/* Saved Bug Reports Drawer */}
+      {bugDrawerOpen && (
+        <BugReportsDrawer
+          reports={bugReports}
+          onClose={() => setBugDrawerOpen(false)}
+          onNewReport={onOpenBugReport}
+          onDownloadReport={onDownloadBugReport}
+          onDownloadAllReports={onDownloadAllBugReports}
+          onDeleteReport={onDeleteBugReport}
+          onClearAllReports={onClearAllBugReports}
+        />
+      )}
+
+      {/* Change Password Modal */}
+      {changePasswordOpen && (
+        <ChangePasswordModal
+          onClose={() => setChangePasswordOpen(false)}
+          onPasswordChanged={onPasswordChanged}
+        />
       )}
     </div>
   );

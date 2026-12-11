@@ -36,7 +36,10 @@ export function registerOverlayBackHandler(id: string, onClose: () => void): () 
       // and pop the matching history entry if it is still the active state.
       overlayStack.splice(idx, 1);
       try {
-        if (window.history.state && (window.history.state as { jeeCbtOverlay?: string }).jeeCbtOverlay === id) {
+        if (
+          window.history.state &&
+          (window.history.state as { jeeCbtOverlay?: string }).jeeCbtOverlay === id
+        ) {
           ignoreNextPopCount += 1;
           window.history.back();
         }
@@ -45,6 +48,22 @@ export function registerOverlayBackHandler(id: string, onClose: () => void): () 
       }
     }
   };
+}
+
+/**
+ * Removes an overlay entry from `overlayStack` WITHOUT triggering an asynchronous
+ * `window.history.back()`. Use this when closing an overlay as part of an immediate
+ * view transition (e.g., Confirm & Submit moving from `exam` to `review` via
+ * `replaceState`) so an async `history.back()` never races with `replaceState`.
+ */
+export function dismissOverlaySilently(id: string): boolean {
+  for (let i = overlayStack.length - 1; i >= 0; i -= 1) {
+    if (overlayStack[i].id === id) {
+      overlayStack.splice(i, 1);
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -67,6 +86,10 @@ export function consumeOverlayPopstate(): 'ignored' | 'overlay_closed' | 'none' 
   }
 
   return 'none';
+}
+
+export function getOverlayStackLengthForTest(): number {
+  return overlayStack.length;
 }
 
 export function resetOverlayBackStackForTest(): void {

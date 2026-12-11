@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   BackupArchive,
+  BugReport,
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
@@ -10,7 +11,7 @@ import type {
 import { validateAndNormalizePaper } from './scoring';
 
 const DB_NAME = 'jee-main-cbt-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STRICT_EXIT_LS_KEY = 'jee_cbt_strict_exit_started_at';
 const STRICT_SESSION_LS_KEY = 'jee_cbt_strict_session_id';
 
@@ -32,6 +33,10 @@ interface JEECbtDB extends DBSchema {
     value: ImportedAnalysis;
     indexes: { 'by-attempt': string };
   };
+  bugReports: {
+    key: string;
+    value: BugReport;
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<JEECbtDB>> | null = null;
@@ -52,6 +57,9 @@ function getDB(): Promise<IDBPDatabase<JEECbtDB>> {
         if (!db.objectStoreNames.contains('analyses')) {
           const store = db.createObjectStore('analyses', { keyPath: 'analysisId' });
           store.createIndex('by-attempt', 'attemptId');
+        }
+        if (!db.objectStoreNames.contains('bugReports')) {
+          db.createObjectStore('bugReports', { keyPath: 'reportId' });
         }
       },
     });
@@ -153,28 +161,52 @@ export async function saveAnalysis(analysis: ImportedAnalysis): Promise<void> {
   await db.put('analyses', analysis);
 }
 
+export async function getAllBugReports(): Promise<BugReport[]> {
+  const db = await getDB();
+  const reports = await db.getAll('bugReports');
+  return reports.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveBugReport(report: BugReport): Promise<void> {
+  const db = await getDB();
+  await db.put('bugReports', report);
+}
+
+export async function deleteBugReport(reportId: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('bugReports', reportId);
+}
+
+export async function clearAllBugReports(): Promise<void> {
+  const db = await getDB();
+  await db.clear('bugReports');
+}
+
 export async function getStorageSummary(): Promise<StorageSummary> {
   const db = await getDB();
-  const [paperCount, attemptCount, analysisCount, active] = await Promise.all([
+  const [paperCount, attemptCount, analysisCount, bugReportCount, active] = await Promise.all([
     db.count('papers'),
     db.count('attempts'),
     db.count('analyses'),
+    db.count('bugReports'),
     db.get('inProgress', 'active'),
   ]);
   return {
     paperCount,
     attemptCount,
     analysisCount,
+    bugReportCount,
     hasInProgress: Boolean(active),
   };
 }
 
 export async function exportFullBackup(): Promise<BackupArchive> {
   const db = await getDB();
-  const [papers, attempts, analyses, inProgress] = await Promise.all([
+  const [papers, attempts, analyses, bugReports, inProgress] = await Promise.all([
     db.getAll('papers'),
     db.getAll('attempts'),
     db.getAll('analyses'),
+    db.getAll('bugReports'),
     db.get('inProgress', 'active'),
   ]);
   return {
@@ -184,6 +216,7 @@ export async function exportFullBackup(): Promise<BackupArchive> {
     papers,
     attempts,
     analyses,
+    bugReports,
     inProgress: inProgress ?? null,
   };
 }
@@ -206,11 +239,15 @@ export async function restoreFullBackup(raw: unknown): Promise<StorageSummary> {
   });
 
   const db = await getDB();
-  const tx = db.transaction(['papers', 'attempts', 'analyses', 'inProgress'], 'readwrite');
+  const tx = db.transaction(
+    ['papers', 'attempts', 'analyses', 'bugReports', 'inProgress'],
+    'readwrite'
+  );
   await Promise.all([
     tx.objectStore('papers').clear(),
     tx.objectStore('attempts').clear(),
     tx.objectStore('analyses').clear(),
+    tx.objectStore('bugReports').clear(),
     tx.objectStore('inProgress').clear(),
   ]);
 
@@ -226,6 +263,13 @@ export async function restoreFullBackup(raw: unknown): Promise<StorageSummary> {
     for (const analysis of archive.analyses) {
       if (analysis && analysis.analysisId) {
         await tx.objectStore('analyses').put(analysis);
+      }
+    }
+  }
+  if (Array.isArray(archive.bugReports)) {
+    for (const report of archive.bugReports) {
+      if (report && report.reportId) {
+        await tx.objectStore('bugReports').put(report);
       }
     }
   }

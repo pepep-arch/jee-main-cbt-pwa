@@ -193,10 +193,39 @@ export interface ImportedAnalysis {
   rawData: Record<string, unknown>;
 }
 
+export type BugReportCategory =
+  | 'Question / Answer Key Error'
+  | 'Math / Diagram Rendering'
+  | 'Timer / Strict Mode'
+  | 'Navigation / Scrolling'
+  | 'Import / Export JSON'
+  | 'UI / Layout'
+  | 'Other';
+
+export interface BugReportContext {
+  view: 'dashboard' | 'instructions' | 'exam' | 'review';
+  testId?: string;
+  paperTitle?: string;
+  qNo?: number;
+  questionId?: string;
+  viewport: string;
+  timestamp: string;
+}
+
+export interface BugReport {
+  reportId: string;
+  category: BugReportCategory;
+  description: string;
+  stepsToReproduce?: string;
+  context: BugReportContext;
+  createdAt: number;
+}
+
 export interface StorageSummary {
   paperCount: number;
   attemptCount: number;
   analysisCount: number;
+  bugReportCount: number;
   hasInProgress: boolean;
 }
 
@@ -207,6 +236,7 @@ export interface BackupArchive {
   papers: TestPaper[];
   attempts: ExamAttempt[];
   analyses: ImportedAnalysis[];
+  bugReports?: BugReport[];
   inProgress: InProgressExam | null;
 }
 
