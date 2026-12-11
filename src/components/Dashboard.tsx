@@ -377,9 +377,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               {attempt.autoSubmitted && (
                                 <span className="inline-flex items-center rounded bg-red-50 px-2 py-0.5 text-xs font-semibold text-[#DC2626]">
                                   Auto-Submitted:{' '}
-                                  {attempt.autoSubmitReason === 'strict_mode_exit_timeout_30s'
-                                    ? 'Exit >30s'
-                                    : 'Time Expired'}
+                                  {attempt.autoSubmitReason === 'strict_mode_internet_detected'
+                                    ? 'Internet Detected'
+                                    : attempt.autoSubmitReason === 'strict_mode_exit_timeout_30s'
+                                      ? 'Exit >30s'
+                                      : 'Time Expired'}
                                 </span>
                               )}
                             </div>

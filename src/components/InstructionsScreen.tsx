@@ -9,7 +9,10 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { TestPaper } from '../types/exam';
-import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
+import {
+  verifyActiveInternetConnectivity,
+  verifyDeviceCompletelyOffline,
+} from '../hooks/usePWA';
 import { PaletteSymbol } from './PaletteSymbol';
 
 interface InstructionsScreenProps {
@@ -30,31 +33,33 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   >('idle');
   const [starting, setStarting] = useState(false);
 
-  const checkConnectivity = async () => {
+  const checkOfflineStatus = async () => {
     setConnectivityStatus('checking');
-    const ok = await verifyActiveInternetConnectivity(3500);
-    setConnectivityStatus(ok ? 'online' : 'offline');
-    return ok;
+    const navigatorOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const isOnlineNow = await verifyActiveInternetConnectivity(3500);
+    const completelyOffline = navigatorOffline && !isOnlineNow;
+    setConnectivityStatus(completelyOffline ? 'offline' : 'online');
+    return completelyOffline;
   };
 
   useEffect(() => {
     if (strictChoice === 'yes') {
-      void checkConnectivity();
+      void checkOfflineStatus();
     } else {
       setConnectivityStatus('idle');
     }
   }, [strictChoice]);
 
-  // Listen for browser online/offline changes while on Instructions screen
+  // Auto-recheck offline status on browser online/offline events while on Instructions screen
   useEffect(() => {
     if (strictChoice !== 'yes') return;
-    const handleOnline = () => void checkConnectivity();
-    const handleOffline = () => setConnectivityStatus('offline');
-    window.addEventListener('online', handleOnline);
+    const handleOffline = () => void checkOfflineStatus();
+    const handleOnline = () => void checkOfflineStatus();
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
     return () => {
-      window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
     };
   }, [strictChoice]);
 
@@ -63,9 +68,10 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
     if (strictChoice === 'yes') {
       setStarting(true);
-      const isLive = await checkConnectivity();
+      const isCompletelyOffline = await verifyDeviceCompletelyOffline(2500);
+      setConnectivityStatus(isCompletelyOffline ? 'offline' : 'online');
       setStarting(false);
-      if (!isLive) {
+      if (!isCompletelyOffline) {
         return;
       }
       onStartExam(true);
@@ -78,7 +84,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     agreed &&
     strictChoice !== null &&
     !starting &&
-    (strictChoice === 'no' || connectivityStatus === 'online');
+    (strictChoice === 'no' || connectivityStatus === 'offline');
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] pb-12">
@@ -243,7 +249,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             >
               <span className="text-sm font-bold text-slate-900">Yes (Strict Mode)</span>
               <span className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                Requires active internet connectivity to enter. Leaving the tab, minimizing, or switching apps for more than{' '}
+                Requires device to be <strong>completely offline</strong> (Wi-Fi &amp; mobile data off / Airplane Mode). Restoring internet mid-exam or leaving the app for more than{' '}
                 <strong className="text-[#DC2626]">30 consecutive seconds</strong> automatically submits and terminates the exam.
               </span>
             </button>
@@ -266,49 +272,49 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             </button>
           </div>
 
-          {/* Online-Only Entry Gate Status for Strict Mode */}
+          {/* Offline-Only Entry Gate Status for Strict Mode */}
           {strictChoice === 'yes' && (
             <div className="mt-4">
               {connectivityStatus === 'checking' && (
                 <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-medium text-blue-900">
                   <Loader2 className="h-4 w-4 animate-spin text-[#1E3A8A]" />
-                  Verifying active internet connectivity for Strict Mode entry...
+                  Checking that device is completely offline for Strict Mode entry...
                 </div>
               )}
 
-              {connectivityStatus === 'online' && (
+              {connectivityStatus === 'offline' && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
                   <span className="inline-flex items-center gap-2">
-                    <Wifi className="h-4 w-4 text-[#16A34A]" />
-                    Internet connection verified. Strict Mode entry unlocked (all exam data still saves locally to IndexedDB).
+                    <WifiOff className="h-4 w-4 text-[#16A34A]" />
+                    Device is completely offline. Strict Mode unlocked.
                   </span>
                   <CheckCircle2 className="h-4 w-4 text-[#16A34A] shrink-0" />
                 </div>
               )}
 
-              {connectivityStatus === 'offline' && (
+              {connectivityStatus === 'online' && (
                 <div
                   role="alert"
                   className="flex flex-col justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900 sm:flex-row sm:items-center"
                 >
                   <div className="flex items-start gap-2.5">
-                    <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
+                    <Wifi className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
                     <div>
                       <p className="font-bold text-[#DC2626]">
-                        Strict Mode requires an active internet connection to enter the exam.
+                        Internet connection detected. Turn off Wi-Fi and mobile data (or enable Airplane Mode) to start Strict Mode.
                       </p>
                       <p className="mt-0.5 text-red-800">
-                        Reconnect to the internet and retry, or switch to Standard Mode to attempt this paper offline.
+                        Strict Mode runs strictly offline to prevent external lookups. Switch to Standard Mode if you want to stay online.
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void checkConnectivity()}
+                    onClick={() => void checkOfflineStatus()}
                     className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100 whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    Retry Check
+                    Re-check Offline Status
                   </button>
                 </div>
               )}

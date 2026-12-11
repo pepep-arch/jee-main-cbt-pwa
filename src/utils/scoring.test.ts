@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildResultExportPayload,
   computeDashboardKPIs,
   computeNextPaletteStatus,
   computeRemainingSeconds,
+  computeTimewiseAnalysis,
   createInitialQuestionStates,
   evaluateExamAttempt,
   evaluateStrictExitTimeout,
@@ -274,4 +276,77 @@ test('computeDashboardKPIs and formatCountdown compute accurate metrics', () => 
   const empty = computeDashboardKPIs([]);
   assert.equal(empty.completedAttempts, 0);
   assert.equal(empty.latestScore, null);
+});
+
+test('evaluateExamAttempt separates wall-clock totalTimeSeconds from focused activeQuestionTimeSeconds and away time, and supports strict_mode_internet_detected', () => {
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+
+  // Q1 correct: 40s focused
+  states[paper.questions[0].id] = {
+    selectedAnswer: paper.questions[0].correctAnswer,
+    status: 'answered',
+    activeTimeSeconds: 40,
+    visitCount: 1,
+    markedForReview: false,
+  };
+  // Q2 wrong: 120s focused (slowest)
+  states[paper.questions[1].id] = {
+    selectedAnswer: paper.questions[1].correctAnswer === 'A' ? 'B' : 'A',
+    status: 'answered',
+    activeTimeSeconds: 120,
+    visitCount: 2,
+    markedForReview: false,
+  };
+
+  const startedAt = 1_700_000_000_000;
+  // Wall-clock elapsed: 200 seconds (160s focused on questions + 40s away/overhead)
+  const submittedAt = startedAt + 200_000;
+
+  const attempt = evaluateExamAttempt({
+    paper,
+    session: {
+      id: 'active',
+      sessionId: 'S-TIMEWISE',
+      testId: paper.testId,
+      paperTitle: paper.title,
+      startedAt,
+      lastSavedAt: submittedAt,
+      remainingSeconds: 10600,
+      durationSeconds: 10800,
+      currentQuestionIndex: 1,
+      activeSubject: 'Physics',
+      strictMode: true,
+      strictExitStartedAt: null,
+      focusExitCount: 2,
+      focusExitEvents: [
+        { exitedAt: startedAt + 50_000, returnedAt: startedAt + 65_000, durationSeconds: 15 },
+        { exitedAt: startedAt + 100_000, returnedAt: startedAt + 122_500, durationSeconds: 22.5 },
+      ],
+      questionStates: states,
+    },
+    submittedAt,
+    autoSubmitted: true,
+    autoSubmitReason: 'strict_mode_internet_detected',
+  });
+
+  assert.equal(attempt.totalTimeSeconds, 200);
+  assert.equal(attempt.totalActiveQuestionTimeSeconds, 160);
+  assert.equal(attempt.totalAwayTimeSeconds, 37.5);
+  assert.equal(attempt.autoSubmitReason, 'strict_mode_internet_detected');
+
+  const exported = buildResultExportPayload(attempt);
+  assert.equal(exported.overall.totalTimeSeconds, 200);
+  assert.equal(exported.overall.totalActiveQuestionTimeSeconds, 160);
+  assert.equal(exported.overall.totalAwayTimeSeconds, 37.5);
+  assert.equal(exported.autoSubmitReason, 'strict_mode_internet_detected');
+
+  const analysis = computeTimewiseAnalysis(attempt);
+  assert.equal(analysis.totalTimeSeconds, 200);
+  assert.equal(analysis.totalActiveQuestionTimeSeconds, 160);
+  assert.equal(analysis.totalAwayTimeSeconds, 37.5);
+  assert.equal(analysis.avgCorrectTimeSeconds, 40);
+  assert.equal(analysis.avgWrongTimeSeconds, 120);
+  assert.equal(analysis.slowestQuestion?.qNo, 2);
+  assert.equal(analysis.maxQuestionTimeSeconds, 120);
 });

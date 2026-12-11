@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   FileDown,
   FileUp,
   Gauge,
@@ -20,7 +21,7 @@ import type {
   QuestionResultStatus,
   SubjectName,
 } from '../types/exam';
-import { formatDurationShort } from '../utils/scoring';
+import { computeTimewiseAnalysis, formatDurationShort } from '../utils/scoring';
 import { useOnlineStatus } from '../hooks/usePWA';
 import { MathContent } from './MathContent';
 
@@ -64,6 +65,11 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'All' | QuestionResultStatus>('All');
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(new Set());
 
+  // Timewise Question Analysis controls
+  const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
+  const [timeSubjectFilter, setTimeSubjectFilter] = useState<'All' | SubjectName>('All');
+  const [timeStatusFilter, setTimeStatusFilter] = useState<'All' | QuestionResultStatus>('All');
+
   // Gemini Decision 1 calibrated rubric state (attempt-level + per-question)
   const [attemptDecision, setAttemptDecision] = useState<AttemptDecisionResult | null>(null);
   const [decisionLoading, setDecisionLoading] = useState(false);
@@ -81,6 +87,25 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     const map = new Map(attempt.paperSnapshot.questions.map((q) => [q.id, q]));
     return map;
   }, [attempt.paperSnapshot.questions]);
+
+  const timewiseSummary = useMemo(() => computeTimewiseAnalysis(attempt), [attempt]);
+
+  const timewiseRows = useMemo(() => {
+    const filtered = attempt.questionTelemetry.filter((row) => {
+      if (timeSubjectFilter !== 'All' && row.subject !== timeSubjectFilter) return false;
+      if (timeStatusFilter !== 'All' && row.status !== timeStatusFilter) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (timeSortOrder === 'longest') {
+        return b.activeTimeSeconds - a.activeTimeSeconds || a.qNo - b.qNo;
+      }
+      if (timeSortOrder === 'fastest') {
+        return a.activeTimeSeconds - b.activeTimeSeconds || a.qNo - b.qNo;
+      }
+      return a.qNo - b.qNo;
+    });
+  }, [attempt.questionTelemetry, timeSubjectFilter, timeStatusFilter, timeSortOrder]);
 
   const filteredTelemetry = useMemo(() => {
     return attempt.questionTelemetry.filter((row) => {
@@ -251,9 +276,11 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" />
             <div>
               <p className="font-bold text-[#DC2626]">
-                {attempt.autoSubmitReason === 'strict_mode_exit_timeout_30s'
-                  ? 'Exam Auto-Submitted — Strict Mode 30-Second Exit Limit Exceeded'
-                  : 'Exam Auto-Submitted — Examination Time Expired'}
+                {attempt.autoSubmitReason === 'strict_mode_internet_detected'
+                  ? 'Exam Auto-Submitted — Strict Mode Internet Connection Detected'
+                  : attempt.autoSubmitReason === 'strict_mode_exit_timeout_30s'
+                    ? 'Exam Auto-Submitted — Strict Mode 30-Second Exit Limit Exceeded'
+                    : 'Exam Auto-Submitted — Examination Time Expired'}
               </p>
               <p className="mt-0.5 text-xs text-red-800">
                 Reason code: <code className="font-mono">{attempt.autoSubmitReason}</code> · All
@@ -584,6 +611,251 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </div>
                 </div>
               )}
+            </section>
+
+            {/* Timewise Question Analysis */}
+            <section
+              aria-label="Timewise Question Analysis"
+              className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+            >
+              <div className="flex flex-col justify-between gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-end">
+                <div>
+                  <h2 className="inline-flex items-center gap-2 text-base font-bold text-slate-900">
+                    <Clock className="h-4 w-4 text-[#1E3A8A]" />
+                    Timewise Question Analysis
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Time spent outside the app is excluded from per-question active time and counted in Total Time.
+                  </p>
+                </div>
+
+                {/* Color Legend */}
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 shrink-0">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-[#16A34A]" />
+                    Correct
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-[#DC2626]" />
+                    Wrong
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-slate-400" />
+                    Unattempted
+                  </span>
+                </div>
+              </div>
+
+              {/* 5 Summary Timing KPIs */}
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">Total Time</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                    {formatDurationShort(timewiseSummary.totalTimeSeconds)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Includes away time</p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">Active Question Time</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#1E3A8A] tabular-nums">
+                    {formatDurationShort(timewiseSummary.totalActiveQuestionTimeSeconds)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Focused in-app only</p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">Time Outside App</p>
+                  <p
+                    className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                      timewiseSummary.totalAwayTimeSeconds > 0
+                        ? 'text-[#D97706]'
+                        : 'text-[#16A34A]'
+                    }`}
+                  >
+                    {timewiseSummary.totalAwayTimeSeconds < 60
+                      ? `${timewiseSummary.totalAwayTimeSeconds.toFixed(1)}s`
+                      : formatDurationShort(Math.round(timewiseSummary.totalAwayTimeSeconds))}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {attempt.focusExitCount} focus {attempt.focusExitCount === 1 ? 'exit' : 'exits'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Avg Time (Correct vs. Wrong)
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums">
+                    <span className="text-[#16A34A]">
+                      {timewiseSummary.avgCorrectTimeSeconds !== null
+                        ? formatDurationShort(timewiseSummary.avgCorrectTimeSeconds)
+                        : '—'}
+                    </span>
+                    <span className="mx-1 text-xs font-normal text-slate-400">vs</span>
+                    <span className="text-[#DC2626]">
+                      {timewiseSummary.avgWrongTimeSeconds !== null
+                        ? formatDurationShort(timewiseSummary.avgWrongTimeSeconds)
+                        : '—'}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Per focused question</p>
+                </div>
+
+                <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-1">
+                  <p className="text-[11px] font-semibold text-slate-500">Slowest Question</p>
+                  <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                    {timewiseSummary.slowestQuestion
+                      ? `Q.${timewiseSummary.slowestQuestion.qNo} · ${formatDurationShort(
+                          timewiseSummary.slowestQuestion.activeTimeSeconds
+                        )}`
+                      : '—'}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                    {timewiseSummary.slowestQuestion
+                      ? `${timewiseSummary.slowestQuestion.subject} · ${timewiseSummary.slowestQuestion.chapter}`
+                      : 'No data'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Sort & Filter Toolbar */}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="timewise-sort" className="text-xs font-semibold text-slate-600">
+                    Sort by:
+                  </label>
+                  <select
+                    id="timewise-sort"
+                    value={timeSortOrder}
+                    onChange={(e) =>
+                      setTimeSortOrder(e.target.value as 'longest' | 'qno' | 'fastest')
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-[#1E3A8A] focus:outline-none"
+                  >
+                    <option value="longest">Longest Time First</option>
+                    <option value="qno">Question Order</option>
+                    <option value="fastest">Fastest First</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+                    role="group"
+                    aria-label="Filter timewise analysis by subject"
+                  >
+                    {(['All', 'Physics', 'Chemistry', 'Mathematics'] as const).map((subj) => (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => setTimeSubjectFilter(subj)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          timeSubjectFilter === subj
+                            ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {subj}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+                    role="group"
+                    aria-label="Filter timewise analysis by status"
+                  >
+                    {(
+                      [
+                        { id: 'All', label: 'All' },
+                        { id: 'correct', label: 'Correct' },
+                        { id: 'wrong', label: 'Wrong' },
+                        { id: 'unattempted', label: 'Unattempted' },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setTimeStatusFilter(st.id)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          timeStatusFilter === st.id
+                            ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Question Horizontal Time Bars */}
+              <div className="mt-4 max-h-[420px] space-y-2.5 overflow-y-auto pr-1">
+                {timewiseRows.length === 0 ? (
+                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+                    No questions match the selected subject and status filters.
+                  </p>
+                ) : (
+                  timewiseRows.map((row) => {
+                    const maxSec = Math.max(1, timewiseSummary.maxQuestionTimeSeconds);
+                    const pct =
+                      row.activeTimeSeconds > 0
+                        ? Math.max(2, Math.round((row.activeTimeSeconds / maxSec) * 100))
+                        : 0;
+                    const barColor =
+                      row.status === 'correct'
+                        ? 'bg-[#16A34A]'
+                        : row.status === 'wrong'
+                          ? 'bg-[#DC2626]'
+                          : 'bg-slate-400';
+                    const textColor =
+                      row.status === 'correct'
+                        ? 'text-[#16A34A]'
+                        : row.status === 'wrong'
+                          ? 'text-[#DC2626]'
+                          : 'text-slate-500';
+
+                    return (
+                      <div
+                        key={row.questionId}
+                        className="rounded-lg border border-slate-100 bg-slate-50/50 px-3 py-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                              Q.{row.qNo}
+                            </span>
+                            <span className="truncate font-medium text-slate-700">
+                              {row.chapter}
+                            </span>
+                            <span className="hidden text-[11px] text-slate-400 sm:inline shrink-0">
+                              · {row.subject}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 font-mono text-xs tabular-nums shrink-0">
+                            <span className="text-slate-500">
+                              {row.visitCount} {row.visitCount === 1 ? 'visit' : 'visits'}
+                            </span>
+                            <span className={`font-bold ${textColor}`}>
+                              {formatDurationShort(row.activeTimeSeconds)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+                          <div
+                            className={`h-full rounded-full transition-all ${barColor}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </section>
 
             {/* Question Telemetry & Solutions (75) */}

@@ -424,9 +424,20 @@ export function evaluateExamAttempt(params: {
   const totalAttempted = totalCorrect + totalWrong;
   const accuracy =
     totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0;
-  const elapsedFromTimer = Math.max(0, session.durationSeconds - session.remainingSeconds);
-  const sumQuestionTime = questionTelemetry.reduce((acc, q) => acc + q.activeTimeSeconds, 0);
-  const totalTimeSeconds = Math.max(elapsedFromTimer, sumQuestionTime, 1);
+  // Wall-clock elapsed exam time (includes away time spent outside the app)
+  const totalTimeSeconds = Math.min(
+    session.durationSeconds,
+    Math.max(1, Math.round((submittedAt - session.startedAt) / 1000))
+  );
+  // Focused in-app per-question active time only (excludes away time)
+  const totalActiveQuestionTimeSeconds = questionTelemetry.reduce(
+    (acc, q) => acc + q.activeTimeSeconds,
+    0
+  );
+  // Total away time recorded from focus exit events
+  const totalAwayTimeSeconds = Number(
+    focusExitEvents.reduce((acc, ev) => acc + Math.max(0, ev.durationSeconds), 0).toFixed(1)
+  );
 
   return {
     attemptId: `ATT-${paper.testId}-${submittedAt}`,
@@ -441,6 +452,8 @@ export function evaluateExamAttempt(params: {
     totalWrong,
     totalUnattempted,
     totalTimeSeconds,
+    totalActiveQuestionTimeSeconds,
+    totalAwayTimeSeconds,
     strictMode: session.strictMode,
     autoSubmitted,
     autoSubmitReason,
@@ -449,6 +462,74 @@ export function evaluateExamAttempt(params: {
     subjectStats,
     questionTelemetry,
     paperSnapshot: paper,
+  };
+}
+
+export interface TimewiseAnalysisSummary {
+  totalTimeSeconds: number;
+  totalActiveQuestionTimeSeconds: number;
+  totalAwayTimeSeconds: number;
+  avgCorrectTimeSeconds: number | null;
+  avgWrongTimeSeconds: number | null;
+  slowestQuestion: QuestionTelemetry | null;
+  maxQuestionTimeSeconds: number;
+}
+
+export function computeTimewiseAnalysis(attempt: ExamAttempt): TimewiseAnalysisSummary {
+  const totalActiveQuestionTimeSeconds =
+    typeof attempt.totalActiveQuestionTimeSeconds === 'number'
+      ? attempt.totalActiveQuestionTimeSeconds
+      : attempt.questionTelemetry.reduce((acc, q) => acc + q.activeTimeSeconds, 0);
+
+  const totalAwayTimeSeconds =
+    typeof attempt.totalAwayTimeSeconds === 'number'
+      ? attempt.totalAwayTimeSeconds
+      : Number(
+          attempt.focusExitEvents
+            .reduce((acc, ev) => acc + Math.max(0, ev.durationSeconds), 0)
+            .toFixed(1)
+        );
+
+  const correctRows = attempt.questionTelemetry.filter((q) => q.status === 'correct');
+  const wrongRows = attempt.questionTelemetry.filter((q) => q.status === 'wrong');
+
+  const avgCorrectTimeSeconds =
+    correctRows.length > 0
+      ? Math.round(
+          correctRows.reduce((sum, q) => sum + q.activeTimeSeconds, 0) / correctRows.length
+        )
+      : null;
+
+  const avgWrongTimeSeconds =
+    wrongRows.length > 0
+      ? Math.round(
+          wrongRows.reduce((sum, q) => sum + q.activeTimeSeconds, 0) / wrongRows.length
+        )
+      : null;
+
+  let slowestQuestion: QuestionTelemetry | null = null;
+  let maxQuestionTimeSeconds = 0;
+
+  for (const row of attempt.questionTelemetry) {
+    if (
+      slowestQuestion === null ||
+      row.activeTimeSeconds > slowestQuestion.activeTimeSeconds
+    ) {
+      slowestQuestion = row;
+    }
+    if (row.activeTimeSeconds > maxQuestionTimeSeconds) {
+      maxQuestionTimeSeconds = row.activeTimeSeconds;
+    }
+  }
+
+  return {
+    totalTimeSeconds: attempt.totalTimeSeconds,
+    totalActiveQuestionTimeSeconds,
+    totalAwayTimeSeconds,
+    avgCorrectTimeSeconds,
+    avgWrongTimeSeconds,
+    slowestQuestion,
+    maxQuestionTimeSeconds,
   };
 }
 
@@ -480,6 +561,19 @@ export function computeDashboardKPIs(attempts: ExamAttempt[]): DashboardKPIs {
 }
 
 export function buildResultExportPayload(attempt: ExamAttempt) {
+  const totalActiveQuestionTimeSeconds =
+    typeof attempt.totalActiveQuestionTimeSeconds === 'number'
+      ? attempt.totalActiveQuestionTimeSeconds
+      : attempt.questionTelemetry.reduce((acc, q) => acc + q.activeTimeSeconds, 0);
+  const totalAwayTimeSeconds =
+    typeof attempt.totalAwayTimeSeconds === 'number'
+      ? attempt.totalAwayTimeSeconds
+      : Number(
+          attempt.focusExitEvents
+            .reduce((acc, ev) => acc + Math.max(0, ev.durationSeconds), 0)
+            .toFixed(1)
+        );
+
   return {
     attemptId: attempt.attemptId,
     testId: attempt.testId,
@@ -494,6 +588,8 @@ export function buildResultExportPayload(attempt: ExamAttempt) {
       wrong: attempt.totalWrong,
       unattempted: attempt.totalUnattempted,
       totalTimeSeconds: attempt.totalTimeSeconds,
+      totalActiveQuestionTimeSeconds,
+      totalAwayTimeSeconds,
     },
     strictMode: attempt.strictMode,
     autoSubmitted: attempt.autoSubmitted,

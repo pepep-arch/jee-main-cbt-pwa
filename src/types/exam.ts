@@ -139,6 +139,7 @@ export interface SubjectStats {
 export type AutoSubmitReason =
   | 'time_expired'
   | 'strict_mode_exit_timeout_30s'
+  | 'strict_mode_internet_detected'
   | null;
 
 export interface ExamAttempt {
@@ -154,6 +155,8 @@ export interface ExamAttempt {
   totalWrong: number;
   totalUnattempted: number;
   totalTimeSeconds: number;
+  totalActiveQuestionTimeSeconds?: number;
+  totalAwayTimeSeconds?: number;
   strictMode: boolean;
   autoSubmitted: boolean;
   autoSubmitReason: AutoSubmitReason;

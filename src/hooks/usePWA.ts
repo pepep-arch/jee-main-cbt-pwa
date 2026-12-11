@@ -117,3 +117,15 @@ export async function verifyActiveInternetConnectivity(timeoutMs = 3500): Promis
     return false;
   }
 }
+
+/**
+ * Verifies the device is completely offline for Offline-Only Strict Mode:
+ * requires BOTH navigator.onLine === false AND verifyActiveInternetConnectivity() === false.
+ */
+export async function verifyDeviceCompletelyOffline(timeoutMs = 3500): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
+    return false;
+  }
+  const hasInternet = await verifyActiveInternetConnectivity(timeoutMs);
+  return !hasInternet;
+}

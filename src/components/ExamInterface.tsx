@@ -31,6 +31,7 @@ import {
   saveInProgressExam,
   setStrictExitTimestamp,
 } from '../utils/db';
+import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
 import { MathContent } from './MathContent';
 import { NumericKeypad } from './NumericKeypad';
 import { PaletteSymbol } from './PaletteSymbol';
@@ -71,6 +72,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const sessionRef = useRef<InProgressExam>(session);
   sessionRef.current = session;
   const submittedRef = useRef<boolean>(false);
+  const isAppFocusedRef = useRef<boolean>(
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
   const exitActiveSinceRef = useRef<number | null>(null);
   const strictTimerRef = useRef<number | null>(null);
 
@@ -190,7 +194,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
         const q = paper.questions[prev.currentQuestionIndex];
         const nextStates = { ...prev.questionStates };
-        if (q && document.visibilityState === 'visible') {
+        // Strictly increment per-question active time ONLY while focused in-app and no focus exit is active
+        if (
+          q &&
+          isAppFocusedRef.current === true &&
+          exitActiveSinceRef.current === null &&
+          document.visibilityState === 'visible'
+        ) {
           const cur = nextStates[q.id];
           if (cur) {
             nextStates[q.id] = {
@@ -221,6 +231,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   // Strict Mode & Standard Mode Focus Exit Monitor (visibilitychange, blur, pagehide)
   useEffect(() => {
     const startExit = () => {
+      isAppFocusedRef.current = false;
       if (submittedRef.current || exitActiveSinceRef.current !== null) return;
       const now = Date.now();
       exitActiveSinceRef.current = now;
@@ -266,6 +277,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
 
     const endExit = () => {
+      isAppFocusedRef.current = document.visibilityState === 'visible';
       if (submittedRef.current || exitActiveSinceRef.current === null) return;
       const startedAt = exitActiveSinceRef.current;
       exitActiveSinceRef.current = null;
@@ -310,18 +322,25 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        isAppFocusedRef.current = false;
         startExit();
       } else if (document.visibilityState === 'visible') {
+        isAppFocusedRef.current = true;
         endExit();
         syncWallClockDeadline();
       }
     };
-    const handleBlur = () => startExit();
+    const handleBlur = () => {
+      isAppFocusedRef.current = false;
+      startExit();
+    };
     const handleFocus = () => {
+      isAppFocusedRef.current = true;
       endExit();
       syncWallClockDeadline();
     };
     const handlePageHide = () => {
+      isAppFocusedRef.current = false;
       startExit();
       void saveInProgressExam({ ...sessionRef.current, lastSavedAt: Date.now() });
     };
@@ -341,6 +360,30 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       }
     };
   }, [finalizeSubmit, syncWallClockDeadline]);
+
+  // Strict Mode Offline-Only Guard: if internet connectivity is restored mid-exam, auto-submit immediately
+  useEffect(() => {
+    if (!session.strictMode) return;
+    let checkingOnline = false;
+
+    const handleOnlineRestored = async () => {
+      if (submittedRef.current || checkingOnline) return;
+      checkingOnline = true;
+      try {
+        const hasInternet = await verifyActiveInternetConnectivity(3500);
+        if (hasInternet && !submittedRef.current) {
+          finalizeSubmit(true, 'strict_mode_internet_detected');
+        }
+      } finally {
+        checkingOnline = false;
+      }
+    };
+
+    window.addEventListener('online', handleOnlineRestored);
+    return () => {
+      window.removeEventListener('online', handleOnlineRestored);
+    };
+  }, [finalizeSubmit, session.strictMode]);
 
   // Navigate to a question index while marking visited
   const navigateToQuestion = useCallback(
