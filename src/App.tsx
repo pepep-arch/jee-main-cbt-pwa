@@ -1,0 +1,377 @@
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  ExamAttempt,
+  ImportedAnalysis,
+  InProgressExam,
+  StorageSummary,
+  TestPaper,
+} from './types/exam';
+import {
+  clearInProgressExam,
+  deleteAttempt,
+  deletePaper,
+  exportFullBackup,
+  getAllAnalyses,
+  getAllAttempts,
+  getAllPapers,
+  getInProgressExam,
+  getStorageSummary,
+  normalizeImportedAnalysis,
+  restoreFullBackup,
+  saveAnalysis,
+  saveAttempt,
+  saveInProgressExam,
+  savePaper,
+} from './utils/db';
+import {
+  buildResultExportPayload,
+  createInitialQuestionStates,
+  validateAndNormalizePaper,
+} from './utils/scoring';
+import {
+  SAMPLE_ANALYSIS_01,
+  SAMPLE_TEST_01_RAW,
+  createSeedData,
+} from './data/sampleTest';
+import { Dashboard } from './components/Dashboard';
+import { InstructionsScreen } from './components/InstructionsScreen';
+import { ExamInterface } from './components/ExamInterface';
+import { AttemptReview } from './components/AttemptReview';
+import { OfflineToast } from './components/PWAInstallButton';
+
+type AppView =
+  | { name: 'dashboard' }
+  | { name: 'instructions'; paper: TestPaper }
+  | { name: 'exam'; paper: TestPaper; session: InProgressExam }
+  | { name: 'review'; attemptId: string };
+
+function downloadJsonFile(filename: string, payload: unknown) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function App() {
+  const [loading, setLoading] = useState(true);
+  const [papers, setPapers] = useState<TestPaper[]>([]);
+  const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
+  const [analyses, setAnalyses] = useState<ImportedAnalysis[]>([]);
+  const [inProgress, setInProgress] = useState<InProgressExam | null>(null);
+  const [storageSummary, setStorageSummary] = useState<StorageSummary>({
+    paperCount: 0,
+    attemptCount: 0,
+    analysisCount: 0,
+    hasInProgress: false,
+  });
+  const [view, setView] = useState<AppView>({ name: 'dashboard' });
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+
+  const refreshAllFromDB = useCallback(async () => {
+    const [p, a, an, active, summary] = await Promise.all([
+      getAllPapers(),
+      getAllAttempts(),
+      getAllAnalyses(),
+      getInProgressExam(),
+      getStorageSummary(),
+    ]);
+    setPapers(p);
+    setAttempts(a);
+    setAnalyses(an);
+    setInProgress(active);
+    setStorageSummary(summary);
+    return { papers: p, attempts: a, analyses: an, active };
+  }, []);
+
+  // Boot & seed sample paper + demo attempt once if device storage is empty
+  useEffect(() => {
+    let mounted = true;
+    async function init() {
+      try {
+        const seededFlag = localStorage.getItem('jee_cbt_seeded_v1');
+        const initial = await refreshAllFromDB();
+
+        if (!seededFlag && initial.papers.length === 0 && initial.attempts.length === 0) {
+          const { paper, demoAttempt } = createSeedData();
+          await savePaper(paper);
+          await saveAttempt(demoAttempt);
+          localStorage.setItem('jee_cbt_seeded_v1', '1');
+          const afterSeed = await refreshAllFromDB();
+          if (mounted && afterSeed.active) {
+            const matchedPaper = afterSeed.papers.find((x) => x.testId === afterSeed.active?.testId);
+            if (matchedPaper) {
+              setView({ name: 'exam', paper: matchedPaper, session: afterSeed.active });
+            }
+          }
+        } else if (mounted && initial.active) {
+          // Crash-safe auto-recovery: if user refreshes or reopens PWA mid-exam, restore directly into ExamInterface
+          const matchedPaper = initial.papers.find((x) => x.testId === initial.active?.testId);
+          if (matchedPaper) {
+            setView({ name: 'exam', paper: matchedPaper, session: initial.active });
+          }
+        }
+      } catch (err) {
+        if (mounted) {
+          setFeedback({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'Failed to initialize IndexedDB storage.',
+          });
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    void init();
+    return () => {
+      mounted = false;
+    };
+  }, [refreshAllFromDB]);
+
+  const handleImportTestJson = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const paper = validateAndNormalizePaper(parsed);
+      await savePaper(paper);
+      await refreshAllFromDB();
+      setFeedback({
+        type: 'success',
+        text: `Imported "${paper.title}" (${paper.questions.length} questions, ${paper.totalMarks} marks) to local device storage.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: `Import failed: ${err instanceof Error ? err.message : 'Invalid JSON file.'}`,
+      });
+    }
+  };
+
+  const handleStartPaperInstructions = (paper: TestPaper) => {
+    setFeedback(null);
+    setView({ name: 'instructions', paper });
+  };
+
+  const handleLaunchExam = async (paper: TestPaper, strictMode: boolean) => {
+    const now = Date.now();
+    const durationSeconds = paper.durationMinutes * 60;
+    const newSession: InProgressExam = {
+      id: 'active',
+      sessionId: `SES-${paper.testId}-${now}`,
+      testId: paper.testId,
+      paperTitle: paper.title,
+      startedAt: now,
+      lastSavedAt: now,
+      remainingSeconds: durationSeconds,
+      durationSeconds,
+      currentQuestionIndex: 0,
+      activeSubject: paper.questions[0]?.subject ?? 'Physics',
+      strictMode,
+      strictExitStartedAt: null,
+      focusExitCount: 0,
+      focusExitEvents: [],
+      questionStates: createInitialQuestionStates(paper.questions),
+    };
+    await saveInProgressExam(newSession);
+    await refreshAllFromDB();
+    setView({ name: 'exam', paper, session: newSession });
+  };
+
+  const handleResumeExam = () => {
+    if (!inProgress) return;
+    const paper = papers.find((p) => p.testId === inProgress.testId);
+    if (!paper) {
+      setFeedback({
+        type: 'error',
+        text: 'Original paper for the saved session was deleted. Discarding session.',
+      });
+      void clearInProgressExam().then(() => refreshAllFromDB());
+      return;
+    }
+    setView({ name: 'exam', paper, session: inProgress });
+  };
+
+  const handleDiscardInProgress = async () => {
+    await clearInProgressExam();
+    await refreshAllFromDB();
+    setFeedback({ type: 'success', text: 'Discarded unfinished exam session.' });
+  };
+
+  const handleExamSubmitted = async (attempt: ExamAttempt) => {
+    await saveAttempt(attempt);
+    await clearInProgressExam();
+    await refreshAllFromDB();
+    setView({ name: 'review', attemptId: attempt.attemptId });
+  };
+
+  const handleDeletePaper = async (testId: string) => {
+    await deletePaper(testId);
+    await refreshAllFromDB();
+    setFeedback({ type: 'success', text: 'Paper deleted from local device storage.' });
+  };
+
+  const handleDeleteAttempt = async (attemptId: string) => {
+    await deleteAttempt(attemptId);
+    await refreshAllFromDB();
+    setFeedback({ type: 'success', text: 'Attempt and linked analyses deleted.' });
+  };
+
+  const handleExportAttemptResult = (attempt: ExamAttempt) => {
+    const ts = new Date(attempt.submittedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `Result_${attempt.testId}_${ts}.json`;
+    downloadJsonFile(filename, buildResultExportPayload(attempt));
+    setFeedback({ type: 'success', text: `Exported ${filename}.` });
+  };
+
+  const handleImportAnalysis = async (attemptId: string, file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const analysis = normalizeImportedAnalysis(parsed, attemptId);
+      await saveAnalysis(analysis);
+      await refreshAllFromDB();
+      setFeedback({
+        type: 'success',
+        text: `Attached analysis "${analysis.title}" to attempt.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: `Analysis import failed: ${err instanceof Error ? err.message : 'Invalid JSON.'}`,
+      });
+    }
+  };
+
+  const handleBackupData = async () => {
+    try {
+      const archive = await exportFullBackup();
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      downloadJsonFile(`JEE_Main_CBT_Backup_${ts}.json`, archive);
+      setFeedback({
+        type: 'success',
+        text: `Exported full device backup (${archive.papers.length} papers, ${archive.attempts.length} attempts, ${archive.analyses.length} analyses).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Backup export failed.',
+      });
+    }
+  };
+
+  const handleRestoreData = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const summary = await restoreFullBackup(parsed);
+      await refreshAllFromDB();
+      setFeedback({
+        type: 'success',
+        text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: `Restore failed: ${err instanceof Error ? err.message : 'Invalid backup file.'}`,
+      });
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F6F8]">
+        <div className="text-center">
+          <p className="font-display text-lg font-bold text-[#1E3A8A]">JEE Main CBT</p>
+          <p className="mt-1 text-xs text-slate-500">Opening local IndexedDB storage...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {view.name === 'dashboard' && (
+        <Dashboard
+          papers={papers}
+          attempts={attempts}
+          analyses={analyses}
+          inProgress={inProgress}
+          storageSummary={storageSummary}
+          onImportTestJson={handleImportTestJson}
+          onStartPaper={handleStartPaperInstructions}
+          onResumeExam={handleResumeExam}
+          onDiscardInProgress={handleDiscardInProgress}
+          onDeletePaper={handleDeletePaper}
+          onReviewAttempt={(att) => setView({ name: 'review', attemptId: att.attemptId })}
+          onExportAttemptResult={handleExportAttemptResult}
+          onImportAnalysisForAttempt={handleImportAnalysis}
+          onDeleteAttempt={handleDeleteAttempt}
+          onDownloadSampleTest={() =>
+            downloadJsonFile('Sample Test_01.json', SAMPLE_TEST_01_RAW)
+          }
+          onDownloadSampleAnalysis={() =>
+            downloadJsonFile('Sample Analysis_01.json', SAMPLE_ANALYSIS_01)
+          }
+          onBackupData={handleBackupData}
+          onRestoreData={handleRestoreData}
+          feedbackMessage={feedback}
+          onDismissFeedback={() => setFeedback(null)}
+        />
+      )}
+
+      {view.name === 'instructions' && (
+        <InstructionsScreen
+          paper={view.paper}
+          onCancel={() => setView({ name: 'dashboard' })}
+          onStartExam={(strictMode) => void handleLaunchExam(view.paper, strictMode)}
+        />
+      )}
+
+      {view.name === 'exam' && (
+        <ExamInterface
+          paper={view.paper}
+          initialSession={view.session}
+          onExamSubmitted={(attempt) => void handleExamSubmitted(attempt)}
+        />
+      )}
+
+      {view.name === 'review' && (() => {
+        const activeAttempt = attempts.find((a) => a.attemptId === view.attemptId);
+        if (!activeAttempt) {
+          return (
+            <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6F8] p-6">
+              <p className="text-sm font-semibold text-slate-700">Attempt record not found.</p>
+              <button
+                type="button"
+                onClick={() => setView({ name: 'dashboard' })}
+                className="mt-3 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white"
+              >
+                Return to Dashboard
+              </button>
+            </div>
+          );
+        }
+        const linkedAnalyses = analyses.filter((an) => an.attemptId === activeAttempt.attemptId);
+        return (
+          <AttemptReview
+            attempt={activeAttempt}
+            analyses={linkedAnalyses}
+            onBackToDashboard={() => setView({ name: 'dashboard' })}
+            onExportResult={handleExportAttemptResult}
+            onImportAnalysis={handleImportAnalysis}
+          />
+        );
+      })()}
+
+      <OfflineToast />
+    </>
+  );
+}

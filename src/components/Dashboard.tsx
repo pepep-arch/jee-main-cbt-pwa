@@ -1,0 +1,638 @@
+import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArchiveRestore,
+  Database,
+  Download,
+  FileDown,
+  FileUp,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  ExamAttempt,
+  ImportedAnalysis,
+  InProgressExam,
+  StorageSummary,
+  TestPaper,
+} from '../types/exam';
+import {
+  computeDashboardKPIs,
+  computeRemainingSeconds,
+  formatCountdown,
+  formatDurationShort,
+} from '../utils/scoring';
+import { PWAInstallButton } from './PWAInstallButton';
+import { ScoreAccuracyChart } from './ScoreAccuracyChart';
+
+interface DashboardProps {
+  papers: TestPaper[];
+  attempts: ExamAttempt[];
+  analyses: ImportedAnalysis[];
+  inProgress: InProgressExam | null;
+  storageSummary: StorageSummary;
+  onImportTestJson: (file: File) => Promise<void>;
+  onStartPaper: (paper: TestPaper) => void;
+  onResumeExam: () => void;
+  onDiscardInProgress: () => void;
+  onDeletePaper: (testId: string) => void;
+  onReviewAttempt: (attempt: ExamAttempt) => void;
+  onExportAttemptResult: (attempt: ExamAttempt) => void;
+  onImportAnalysisForAttempt: (attemptId: string, file: File) => Promise<void>;
+  onDeleteAttempt: (attemptId: string) => void;
+  onDownloadSampleTest: () => void;
+  onDownloadSampleAnalysis: () => void;
+  onBackupData: () => Promise<void>;
+  onRestoreData: (file: File) => Promise<void>;
+  feedbackMessage: { type: 'success' | 'error'; text: string } | null;
+  onDismissFeedback: () => void;
+}
+
+export const Dashboard: React.FC<DashboardProps> = ({
+  papers,
+  attempts,
+  analyses,
+  inProgress,
+  storageSummary,
+  onImportTestJson,
+  onStartPaper,
+  onResumeExam,
+  onDiscardInProgress,
+  onDeletePaper,
+  onReviewAttempt,
+  onExportAttemptResult,
+  onImportAnalysisForAttempt,
+  onDeleteAttempt,
+  onDownloadSampleTest,
+  onDownloadSampleAnalysis,
+  onBackupData,
+  onRestoreData,
+  feedbackMessage,
+  onDismissFeedback,
+}) => {
+  const [activeTab, setActiveTab] = useState<'history' | 'library'>('history');
+  const [pendingAnalysisAttemptId, setPendingAnalysisAttemptId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<
+    { kind: 'paper' | 'attempt'; id: string; label: string } | null
+  >(null);
+
+  const testFileInputRef = useRef<HTMLInputElement>(null);
+  const analysisFileInputRef = useRef<HTMLInputElement>(null);
+  const restoreFileInputRef = useRef<HTMLInputElement>(null);
+
+  const kpis = computeDashboardKPIs(attempts);
+  const latestPaper = papers[0] ?? null;
+
+  const analysisCountByAttempt = new Map<string, number>();
+  for (const an of analyses) {
+    analysisCountByAttempt.set(an.attemptId, (analysisCountByAttempt.get(an.attemptId) ?? 0) + 1);
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F4F6F8]">
+      {/* Hidden File Inputs */}
+      <input
+        ref={testFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Import JEE Main test JSON file"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) await onImportTestJson(file);
+        }}
+      />
+      <input
+        ref={analysisFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Import external analysis JSON file"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file && pendingAnalysisAttemptId) {
+            await onImportAnalysisForAttempt(pendingAnalysisAttemptId, file);
+            setPendingAnalysisAttemptId(null);
+          }
+        }}
+      />
+      <input
+        ref={restoreFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Restore backup JSON archive"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) await onRestoreData(file);
+        }}
+      />
+
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+          <h1 className="text-lg font-bold tracking-tight text-[#1E3A8A] sm:text-xl whitespace-nowrap shrink-0">
+            JEE Main CBT
+          </h1>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => testFileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:text-sm whitespace-nowrap shrink-0"
+            >
+              <Upload className="h-4 w-4" />
+              Import JSON
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+        {/* Feedback Banner */}
+        {feedbackMessage && (
+          <div
+            role="status"
+            className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
+              feedbackMessage.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-800'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            <span>{feedbackMessage.text}</span>
+            <button
+              type="button"
+              onClick={onDismissFeedback}
+              className="text-xs font-semibold underline underline-offset-2 hover:opacity-80 shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Resume Unfinished Exam Banner */}
+        {inProgress && (
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+              <div>
+                <h2 className="text-sm font-bold text-amber-950">
+                  In-Progress Exam Saved Locally
+                </h2>
+                <p className="mt-0.5 text-xs text-amber-900">
+                  {inProgress.paperTitle} · Remaining{' '}
+                  <span className="font-mono font-semibold tabular-nums">
+                    {formatCountdown(
+                      computeRemainingSeconds(
+                        inProgress.startedAt,
+                        inProgress.durationSeconds
+                      )
+                    )}
+                  </span>{' '}
+                  · {inProgress.strictMode ? 'Strict Mode' : 'Standard Mode'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onResumeExam}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172D6E] whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Resume Exam
+              </button>
+              {!inProgress.strictMode && (
+                <button
+                  type="button"
+                  onClick={onDiscardInProgress}
+                  className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                >
+                  Discard
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 4 KPI Summary Cards: 2x2 portrait, 4-column landscape/desktop */}
+        <section aria-label="Performance summary metrics">
+          <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+              <p className="text-xs font-medium text-slate-500">Completed Attempts</p>
+              <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums sm:text-3xl">
+                {kpis.completedAttempts}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+              <p className="text-xs font-medium text-slate-500">Latest Score</p>
+              <p className="mt-2 font-mono text-2xl font-bold text-[#1E3A8A] tabular-nums sm:text-3xl">
+                {kpis.latestScore !== null ? `${kpis.latestScore}` : '—'}
+                <span className="text-sm font-medium text-slate-400">
+                  {' '}
+                  / {kpis.latestMaxMarks}
+                </span>
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+              <p className="text-xs font-medium text-slate-500">Average Accuracy</p>
+              <p className="mt-2 font-mono text-2xl font-bold text-[#16A34A] tabular-nums sm:text-3xl">
+                {kpis.completedAttempts > 0 ? `${kpis.averageAccuracy.toFixed(1)}%` : '0.0%'}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+              <p className="text-xs font-medium text-slate-500">Mean Focus Exits</p>
+              <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums sm:text-3xl">
+                {kpis.meanFocusExits.toFixed(1)}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Main Navigation Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2">
+          <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'history'}
+              onClick={() => setActiveTab('history')}
+              className={`rounded-md px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'history'
+                  ? 'bg-white text-[#1E3A8A] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Exam History
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'library'}
+              onClick={() => setActiveTab('library')}
+              className={`rounded-md px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'library'
+                  ? 'bg-white text-[#1E3A8A] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Paper Library ({papers.length})
+            </button>
+          </div>
+
+          {activeTab === 'history' && latestPaper && (
+            <button
+              type="button"
+              onClick={() => onStartPaper(latestPaper)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D] sm:text-sm whitespace-nowrap shrink-0"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              Take Latest Paper
+            </button>
+          )}
+        </div>
+
+        {/* TAB 1: Exam History */}
+        {activeTab === 'history' && (
+          <div className="space-y-6">
+            {/* Score & Accuracy Trend Card */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5">
+              <div className="mb-4">
+                <h2 className="text-base font-bold text-slate-900">
+                  Score &amp; Accuracy Trend
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Hover or focus any attempt marker to inspect exact score (/300) and accuracy (%).
+                </p>
+              </div>
+              <ScoreAccuracyChart attempts={attempts} />
+            </section>
+
+            {/* Exam Attempts List */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-slate-900">
+                  Exam Attempts ({attempts.length})
+                </h2>
+              </div>
+
+              {attempts.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
+                  <p className="text-sm font-semibold text-slate-800">
+                    No exam attempts recorded yet
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Open Paper Library and start a full NTA JEE Main Paper 1 mock test.
+                  </p>
+                  {latestPaper && (
+                    <button
+                      type="button"
+                      onClick={() => onStartPaper(latestPaper)}
+                      className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172D6E]"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Take Latest Paper
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {attempts.map((attempt) => {
+                    const linkedAnalysesCount = analysisCountByAttempt.get(attempt.attemptId) ?? 0;
+                    return (
+                      <article
+                        key={attempt.attemptId}
+                        className="rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300"
+                      >
+                        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                              <h3 className="text-base font-bold text-slate-900">
+                                {attempt.paperTitle}
+                              </h3>
+                              {attempt.strictMode && (
+                                <span className="inline-flex items-center gap-1 rounded bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
+                                  <ShieldAlert className="h-3 w-3" />
+                                  Strict Mode
+                                </span>
+                              )}
+                              {attempt.autoSubmitted && (
+                                <span className="inline-flex items-center rounded bg-red-50 px-2 py-0.5 text-xs font-semibold text-[#DC2626]">
+                                  Auto-Submitted:{' '}
+                                  {attempt.autoSubmitReason === 'strict_mode_exit_timeout_30s'
+                                    ? 'Exit >30s'
+                                    : 'Time Expired'}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
+                              <span>
+                                {new Date(attempt.submittedAt).toLocaleString(undefined, {
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono font-semibold text-[#1E3A8A] tabular-nums">
+                                Score {attempt.totalScore}/{attempt.maxMarks}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono font-semibold text-[#16A34A] tabular-nums">
+                                Accuracy {attempt.accuracy.toFixed(1)}%
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                Time {formatDurationShort(attempt.totalTimeSeconds)}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                Focus Exits: {attempt.focusExitCount}
+                              </span>
+                              {linkedAnalysesCount > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-medium text-[#7C3AED]">
+                                    {linkedAnalysesCount} Analysis Attached
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onReviewAttempt(attempt)}
+                              className="rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
+                            >
+                              Review
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onExportAttemptResult(attempt)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                            >
+                              <FileDown className="h-3.5 w-3.5" />
+                              Export Result
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPendingAnalysisAttemptId(attempt.attemptId);
+                                analysisFileInputRef.current?.click();
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                            >
+                              <FileUp className="h-3.5 w-3.5" />
+                              Import Analysis
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Delete attempt ${attempt.paperTitle}`}
+                              onClick={() =>
+                                setConfirmDelete({
+                                  kind: 'attempt',
+                                  id: attempt.attemptId,
+                                  label: `${attempt.paperTitle} (${attempt.totalScore}/${attempt.maxMarks})`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-red-50 whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: Paper Library */}
+        {activeTab === 'library' && (
+          <div className="space-y-5">
+            {/* Sample Download Bar */}
+            <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Schema Templates &amp; Sample Files
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Download schema-compliant JEE Main 2027 JSON templates to inspect format or author custom mock papers.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onDownloadSampleTest}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#1E3A8A]" />
+                  Download Sample Test_01.json
+                </button>
+                <button
+                  type="button"
+                  onClick={onDownloadSampleAnalysis}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#7C3AED]" />
+                  Download Sample Analysis_01.json
+                </button>
+              </div>
+            </div>
+
+            {/* Imported Papers List */}
+            {papers.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
+                <p className="text-sm font-semibold text-slate-800">
+                  Your offline Paper Library is empty
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Click Import JSON in the header or download Sample Test_01.json above to import a paper.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {papers.map((paper) => (
+                  <article
+                    key={paper.testId}
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <h3 className="text-base font-bold text-slate-900">{paper.title}</h3>
+                      <p className="text-xs text-slate-600 font-mono tabular-nums">
+                        {paper.testId} · {paper.questions.length} Qs ({paper.mcqCount} MCQ /{' '}
+                        {paper.numericalCount} Num) · {paper.durationMinutes} min ·{' '}
+                        {paper.totalMarks} marks · Imported{' '}
+                        {new Date(paper.importedAt).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onStartPaper(paper)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        Start Exam
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete paper ${paper.title}`}
+                        onClick={() =>
+                          setConfirmDelete({
+                            kind: 'paper',
+                            id: paper.testId,
+                            label: paper.title,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-red-50 whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+      </main>
+
+      {/* Footer Storage Summary & Backup/Restore Bar */}
+      <footer className="mt-10 border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-6">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600 font-mono tabular-nums">
+            <Database className="h-3.5 w-3.5 text-[#1E3A8A] shrink-0" />
+            <span>
+              Local Device Storage · {storageSummary.paperCount}{' '}
+              {storageSummary.paperCount === 1 ? 'paper' : 'papers'} ·{' '}
+              {storageSummary.attemptCount}{' '}
+              {storageSummary.attemptCount === 1 ? 'attempt' : 'attempts'} ·{' '}
+              {storageSummary.analysisCount}{' '}
+              {storageSummary.analysisCount === 1 ? 'analysis' : 'analyses'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onBackupData}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Backup Data
+            </button>
+            <button
+              type="button"
+              onClick={() => restoreFileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+            >
+              <ArchiveRestore className="h-3.5 w-3.5" />
+              Restore Data
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Delete Confirmation Modal */}
+      {confirmDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-delete-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 id="confirm-delete-title" className="text-base font-bold text-slate-900">
+              Confirm Deletion
+            </h3>
+            <p className="mt-2 text-sm text-slate-600">
+              Are you sure you want to permanently remove{' '}
+              <strong className="text-slate-900">{confirmDelete.label}</strong> from local device
+              storage?
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmDelete.kind === 'paper') onDeletePaper(confirmDelete.id);
+                  else onDeleteAttempt(confirmDelete.id);
+                  setConfirmDelete(null);
+                }}
+                className="rounded-lg bg-[#DC2626] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B91C1C]"
+              >
+                Delete Permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

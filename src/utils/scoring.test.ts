@@ -1,0 +1,277 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeDashboardKPIs,
+  computeNextPaletteStatus,
+  computeRemainingSeconds,
+  createInitialQuestionStates,
+  evaluateExamAttempt,
+  evaluateStrictExitTimeout,
+  formatCountdown,
+  isAnswerCorrect,
+  resolveQuestionCommit,
+  validateAndNormalizePaper,
+} from './scoring';
+import { SAMPLE_TEST_01_RAW } from '../data/sampleTest';
+
+test('validateAndNormalizePaper parses full 75-question NTA Paper 1 schema', () => {
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  assert.equal(paper.testId, 'JEE-2027-MOCK-01');
+  assert.equal(paper.questions.length, 75);
+  assert.equal(paper.mcqCount, 60);
+  assert.equal(paper.numericalCount, 15);
+  assert.equal(paper.totalMarks, 300);
+  assert.equal(paper.durationMinutes, 180);
+});
+
+test('validateAndNormalizePaper normalizes numeric MCQ option keys 1-4 to A-D and matching correctAnswer', () => {
+  const paper = validateAndNormalizePaper({
+    testId: 'NUMERIC-OPT-TEST',
+    title: 'Numeric Option Keys Paper',
+    durationMinutes: 180,
+    questions: [
+      {
+        id: 'Q1',
+        qNo: 1,
+        subject: 'Physics',
+        section: 'A',
+        type: 'mcq',
+        chapter: 'Kinematics',
+        topic: 'Motion',
+        sourceTag: 'PYQ',
+        questionHtml: 'Find velocity.',
+        options: [
+          { key: '1', html: '10 m/s' },
+          { key: '2', html: '20 m/s' },
+          { key: '3', html: '30 m/s' },
+          { key: '4', html: '40 m/s' },
+        ],
+        correctAnswer: '3',
+        solutionHtml: 'Option 3 is C.',
+      },
+      {
+        id: 'Q2',
+        qNo: 2,
+        subject: 'Mathematics',
+        section: 'B',
+        type: 'numerical',
+        chapter: 'Algebra',
+        topic: 'Roots',
+        sourceTag: 'PYQ',
+        questionHtml: 'Compute $2+2$.',
+        options: [],
+        correctAnswer: '4',
+        solutionHtml: '4',
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    paper.questions[0].options.map((o) => o.key),
+    ['A', 'B', 'C', 'D']
+  );
+  assert.equal(paper.questions[0].correctAnswer, 'C');
+  // Numerical answer "4" must remain "4" (not converted to "D")
+  assert.equal(paper.questions[1].correctAnswer, '4');
+});
+
+test('validateAndNormalizePaper rejects malformed papers cleanly', () => {
+  assert.throws(() => validateAndNormalizePaper({}), /testId/);
+  assert.throws(
+    () => validateAndNormalizePaper({ testId: 'T1', title: 'Test', questions: [] }),
+    /questions/
+  );
+});
+
+test('isAnswerCorrect handles MCQ case-insensitivity and Numerical equivalence', () => {
+  assert.equal(isAnswerCorrect('MCQ', 'b', 'B'), true);
+  assert.equal(isAnswerCorrect('MCQ', 'A', 'C'), false);
+  assert.equal(isAnswerCorrect('NUMERICAL', '4.50', '4.5'), true);
+  assert.equal(isAnswerCorrect('NUMERICAL', '-12.0000', '-12'), true);
+  assert.equal(isAnswerCorrect('NUMERICAL', '4.51', '4.5'), false);
+  assert.equal(isAnswerCorrect('NUMERICAL', '', '4.5'), false);
+});
+
+test('NTA palette state transitions and Mark & Next vs Save & Mark follow official rules', () => {
+  assert.deepEqual(computeNextPaletteStatus('visit', false, 'not_visited'), {
+    status: 'not_answered',
+    markedForReview: false,
+  });
+  assert.deepEqual(computeNextPaletteStatus('save', true, 'not_answered'), {
+    status: 'answered',
+    markedForReview: false,
+  });
+  assert.deepEqual(computeNextPaletteStatus('save_and_mark', true, 'not_answered'), {
+    status: 'answered_and_marked',
+    markedForReview: true,
+  });
+  assert.deepEqual(computeNextPaletteStatus('mark_for_review', false, 'not_answered'), {
+    status: 'marked_for_review',
+    markedForReview: true,
+  });
+  assert.deepEqual(computeNextPaletteStatus('clear', false, 'answered_and_marked'), {
+    status: 'not_answered',
+    markedForReview: false,
+  });
+
+  // Mark & Next must NOT save an unconfirmed draftAnswer when no prior saved answer exists
+  const markUnsaved = resolveQuestionCommit(
+    'mark_for_review',
+    {
+      selectedAnswer: '',
+      status: 'not_answered',
+      activeTimeSeconds: 10,
+      visitCount: 1,
+      markedForReview: false,
+    },
+    'B'
+  );
+  assert.deepEqual(markUnsaved, {
+    selectedAnswer: '',
+    status: 'marked_for_review',
+    markedForReview: true,
+  });
+
+  // Mark & Next preserves a previously saved answer (does not overwrite with unconfirmed draft)
+  const markWithPrior = resolveQuestionCommit(
+    'mark_for_review',
+    {
+      selectedAnswer: 'A',
+      status: 'answered',
+      activeTimeSeconds: 20,
+      visitCount: 2,
+      markedForReview: false,
+    },
+    'C'
+  );
+  assert.deepEqual(markWithPrior, {
+    selectedAnswer: 'A',
+    status: 'answered_and_marked',
+    markedForReview: true,
+  });
+
+  // Save & Mark commits the draftAnswer and sets answered_and_marked
+  const saveAndMark = resolveQuestionCommit(
+    'save_and_mark',
+    {
+      selectedAnswer: '',
+      status: 'not_answered',
+      activeTimeSeconds: 15,
+      visitCount: 1,
+      markedForReview: false,
+    },
+    'B'
+  );
+  assert.deepEqual(saveAndMark, {
+    selectedAnswer: 'B',
+    status: 'answered_and_marked',
+    markedForReview: true,
+  });
+});
+
+test('computeRemainingSeconds tracks wall-clock deadline accurately', () => {
+  const start = 1_700_000_000_000;
+  assert.equal(computeRemainingSeconds(start, 10800, start), 10800);
+  assert.equal(computeRemainingSeconds(start, 10800, start + 60_000), 10740);
+  assert.equal(computeRemainingSeconds(start, 10800, start + 10_799_200), 1);
+  assert.equal(computeRemainingSeconds(start, 10800, start + 10_805_000), 0);
+});
+
+test('evaluateExamAttempt evaluates Answered AND Answered & Marked per NTA rules (+4/-1)', () => {
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+
+  // Q1 (Physics MCQ): correct, answered -> +4
+  states[paper.questions[0].id] = {
+    selectedAnswer: paper.questions[0].correctAnswer,
+    status: 'answered',
+    activeTimeSeconds: 45,
+    visitCount: 1,
+    markedForReview: false,
+  };
+  // Q2 (Physics MCQ): correct, answered_and_marked -> +4 (MUST be evaluated per NTA rules!)
+  states[paper.questions[1].id] = {
+    selectedAnswer: paper.questions[1].correctAnswer,
+    status: 'answered_and_marked',
+    activeTimeSeconds: 60,
+    visitCount: 2,
+    markedForReview: true,
+  };
+  // Q21 (Physics Numerical): wrong, answered -> -1
+  states[paper.questions[20].id] = {
+    selectedAnswer: '9999',
+    status: 'answered',
+    activeTimeSeconds: 90,
+    visitCount: 1,
+    markedForReview: false,
+  };
+  // Q22 (Physics Numerical): correct, answered -> +4
+  states[paper.questions[21].id] = {
+    selectedAnswer: paper.questions[21].correctAnswer,
+    status: 'answered',
+    activeTimeSeconds: 70,
+    visitCount: 1,
+    markedForReview: false,
+  };
+
+  const attempt = evaluateExamAttempt({
+    paper,
+    session: {
+      id: 'active',
+      sessionId: 'S1',
+      testId: paper.testId,
+      paperTitle: paper.title,
+      startedAt: 1000,
+      lastSavedAt: 2000,
+      remainingSeconds: 10000,
+      durationSeconds: 10800,
+      currentQuestionIndex: 0,
+      activeSubject: 'Physics',
+      strictMode: true,
+      strictExitStartedAt: null,
+      focusExitCount: 0,
+      focusExitEvents: [],
+      questionStates: states,
+    },
+    submittedAt: 3000,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+  });
+
+  // 3 correct (+12) + 1 wrong (-1) = 11
+  assert.equal(attempt.totalScore, 11);
+  assert.equal(attempt.totalCorrect, 3);
+  assert.equal(attempt.totalWrong, 1);
+  assert.equal(attempt.totalUnattempted, 71);
+  assert.equal(attempt.accuracy, 75);
+});
+
+test('evaluateStrictExitTimeout triggers auto-submit strictly beyond 30 seconds', () => {
+  const start = 1_000_000;
+  assert.deepEqual(evaluateStrictExitTimeout(true, start, start + 29_900), {
+    shouldAutoSubmit: false,
+    elapsedSeconds: 29.9,
+  });
+  assert.deepEqual(evaluateStrictExitTimeout(true, start, start + 30_000), {
+    shouldAutoSubmit: false,
+    elapsedSeconds: 30,
+  });
+  assert.deepEqual(evaluateStrictExitTimeout(true, start, start + 30_500), {
+    shouldAutoSubmit: true,
+    elapsedSeconds: 30.5,
+  });
+  // Standard mode never auto-submits
+  assert.deepEqual(evaluateStrictExitTimeout(false, start, start + 120_000), {
+    shouldAutoSubmit: false,
+    elapsedSeconds: 0,
+  });
+});
+
+test('computeDashboardKPIs and formatCountdown compute accurate metrics', () => {
+  assert.equal(formatCountdown(10800), '03:00:00');
+  assert.equal(formatCountdown(65), '00:01:05');
+
+  const empty = computeDashboardKPIs([]);
+  assert.equal(empty.completedAttempts, 0);
+  assert.equal(empty.latestScore, null);
+});

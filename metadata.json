@@ -1,0 +1,6 @@
+{
+  "name": "JEE Main CBT",
+  "description": "Offline-first Progressive Web App for taking NTA-pattern JEE Main 2027 Paper 1 mock tests with IndexedDB storage, Strict Mode integrity guard, KaTeX math rendering, and post-exam telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

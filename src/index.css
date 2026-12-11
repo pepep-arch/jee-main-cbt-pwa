@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #F4F6F8;
+    color: #0F172A;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ensure KaTeX display formulas and embedded diagrams never overflow on portrait mobile */
+.math-content .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35rem 0;
+  margin: 0.65rem 0;
+}
+
+.math-content img {
+  max-width: 100%;
+  height: auto;
+}
+
+.math-content svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}
+
+.math-content p {
+  margin-bottom: 0.5rem;
+}
+
+.math-content p:last-child {
+  margin-bottom: 0;
+}
+
+/* Docked Question Palette sidebar on tablets/desktops (>=768px) and landscape phones (>=640px landscape) */
+.palette-docked-sidebar {
+  display: none;
+}
+
+.palette-drawer-backdrop {
+  display: flex;
+}
+
+@media (min-width: 768px), (min-width: 640px) and (orientation: landscape) {
+  .palette-docked-sidebar {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .palette-drawer-backdrop {
+    display: none;
+  }
+}

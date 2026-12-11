@@ -1,0 +1,81 @@
+import React from 'react';
+import type { PaletteStatus } from '../types/exam';
+
+interface PaletteSymbolProps {
+  status: PaletteStatus;
+  label: string | number;
+  isCurrent?: boolean;
+  size?: 'sm' | 'md';
+  onClick?: () => void;
+  ariaLabel?: string;
+}
+
+export const PaletteSymbol: React.FC<PaletteSymbolProps> = ({
+  status,
+  label,
+  isCurrent = false,
+  size = 'md',
+  onClick,
+  ariaLabel,
+}) => {
+  const dimensions = size === 'sm' ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-sm';
+
+  let styleClasses = '';
+  let shapeClasses = 'rounded-md';
+
+  switch (status) {
+    case 'not_visited':
+      styleClasses = 'bg-slate-100 text-slate-700 border border-slate-300';
+      shapeClasses = 'rounded-md';
+      break;
+    case 'not_answered':
+      styleClasses = 'bg-[#DC2626] text-white border border-[#B91C1C]';
+      shapeClasses = 'rounded-t-md rounded-b-xl';
+      break;
+    case 'answered':
+      styleClasses = 'bg-[#16A34A] text-white border border-[#15803D]';
+      shapeClasses = 'rounded-t-xl rounded-b-md';
+      break;
+    case 'marked_for_review':
+      styleClasses = 'bg-[#7C3AED] text-white border border-[#6D28D9]';
+      shapeClasses = 'rounded-full';
+      break;
+    case 'answered_and_marked':
+      styleClasses = 'bg-[#7C3AED] text-white border border-[#6D28D9]';
+      shapeClasses = 'rounded-full';
+      break;
+  }
+
+  const ringClass = isCurrent ? 'ring-2 ring-offset-2 ring-[#1E3A8A]' : '';
+  const baseClass = `relative inline-flex items-center justify-center font-mono font-semibold tabular-nums select-none transition-transform duration-150 ${dimensions} ${styleClasses} ${shapeClasses} ${ringClass}`;
+
+  const dot =
+    status === 'answered_and_marked' ? (
+      <span
+        aria-hidden="true"
+        className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-[#16A34A] border-2 border-white flex items-center justify-center"
+      />
+    ) : null;
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={ariaLabel || `Question ${label}`}
+        aria-current={isCurrent ? 'step' : undefined}
+        className={`${baseClass} cursor-pointer hover:brightness-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-1`}
+      >
+        <span>{label}</span>
+        {dot}
+      </button>
+    );
+  }
+
+  return (
+    <span className={baseClass} aria-hidden="true">
+      <span>{label}</span>
+      {dot}
+    </span>
+  );
+};
