@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyActiveTimeSnapshot,
   buildResultExportPayload,
   computeDashboardKPIs,
   computeNextPaletteStatus,
@@ -361,4 +362,40 @@ test('shouldRecordFocusExit ignores transient sub-1.0s blur blips but records re
   assert.equal(shouldRecordFocusExit(0.2, true, false), true);
   assert.equal(shouldRecordFocusExit(0.1, false, true), true);
 });
+
+test('applyActiveTimeSnapshot merges ref-tracked activeTimeSeconds and wall-clock remainingSeconds', () => {
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+  const q1 = paper.questions[0].id;
+  const q2 = paper.questions[1].id;
+  const start = 1_700_000_000_000;
+
+  const merged = applyActiveTimeSnapshot(
+    {
+      id: 'active',
+      sessionId: 'S-FLUSH',
+      testId: paper.testId,
+      paperTitle: paper.title,
+      startedAt: start,
+      lastSavedAt: start,
+      remainingSeconds: 10800,
+      durationSeconds: 10800,
+      currentQuestionIndex: 1,
+      activeSubject: 'Physics',
+      strictMode: false,
+      strictExitStartedAt: null,
+      focusExitCount: 0,
+      focusExitEvents: [],
+      questionStates: states,
+    },
+    { [q1]: 42, [q2]: 19 },
+    start + 65_000
+  );
+
+  assert.equal(merged.questionStates[q1].activeTimeSeconds, 42);
+  assert.equal(merged.questionStates[q2].activeTimeSeconds, 19);
+  assert.equal(merged.remainingSeconds, 10735);
+  assert.equal(merged.lastSavedAt, start + 65_000);
+});
+
 

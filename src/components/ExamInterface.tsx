@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  Clock,
   LayoutGrid,
   ShieldAlert,
   X,
@@ -19,11 +18,11 @@ import type {
 import {
   STRICT_EXIT_LIMIT_SECONDS,
   SUBJECTS,
+  applyActiveTimeSnapshot,
   computeNextPaletteStatus,
   computeRemainingSeconds,
   evaluateExamAttempt,
   evaluateStrictExitTimeout,
-  formatCountdown,
   resolveQuestionCommit,
   shouldRecordFocusExit,
 } from '../utils/scoring';
@@ -32,7 +31,9 @@ import {
   saveInProgressExam,
   setStrictExitTimestamp,
 } from '../utils/db';
+import { registerOverlayBackHandler } from '../utils/historyNav';
 import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
+import { ExamTimer } from './ExamTimer';
 import { MathContent } from './MathContent';
 import { NumericKeypad } from './NumericKeypad';
 import { OfflineHeaderBadge } from './PWAInstallButton';
@@ -43,6 +44,7 @@ interface ExamInterfaceProps {
   paper: TestPaper;
   initialSession: InProgressExam;
   onExamSubmitted: (attempt: ExamAttempt) => void;
+  backBlockedTick?: number;
 }
 
 const DOCKED_PALETTE_MEDIA_QUERY =
@@ -52,6 +54,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   paper,
   initialSession,
   onExamSubmitted,
+  backBlockedTick = 0,
 }) => {
   const [session, setSession] = useState<InProgressExam>(() => ({
     ...initialSession,
@@ -70,9 +73,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [strictWarningSeconds, setStrictWarningSeconds] = useState<number | null>(null);
+  const [showBackBlockedBanner, setShowBackBlockedBanner] = useState(false);
 
   const sessionRef = useRef<InProgressExam>(session);
   sessionRef.current = session;
+  const activeTimeMapRef = useRef<Record<string, number>>(
+    Object.fromEntries(
+      Object.entries(initialSession.questionStates).map(([qId, st]) => [
+        qId,
+        st.activeTimeSeconds,
+      ])
+    )
+  );
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const backBannerTimerRef = useRef<number | null>(null);
   const submittedRef = useRef<boolean>(false);
   const isAppFocusedRef = useRef<boolean>(
     typeof document === 'undefined' ? true : document.visibilityState === 'visible'
@@ -82,6 +96,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const strictTimerRef = useRef<number | null>(null);
 
   const currentQuestion = paper.questions[session.currentQuestionIndex] ?? paper.questions[0];
+
+  const buildMergedSessionSnapshot = useCallback(
+    (base: InProgressExam, nowMs: number = Date.now()): InProgressExam =>
+      applyActiveTimeSnapshot(base, activeTimeMapRef.current, nowMs),
+    []
+  );
 
   const persistNow = useCallback((next: InProgressExam) => {
     void saveInProgressExam({ ...next, lastSavedAt: Date.now() });
@@ -101,13 +121,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         strictTimerRef.current = null;
       }
 
-      const snap = sessionRef.current;
+      setShowSubmitModal(false);
+      setMobileDrawerOpen(false);
+
+      const now = Date.now();
+      const snap = buildMergedSessionSnapshot(sessionRef.current, now);
+      sessionRef.current = snap;
       setStrictExitTimestamp(snap.sessionId, null);
 
       const attempt = evaluateExamAttempt({
         paper,
         session: snap,
-        submittedAt: Date.now(),
+        submittedAt: now,
         autoSubmitted,
         autoSubmitReason,
         extraExitEvents,
@@ -115,23 +140,74 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       onExamSubmitted(attempt);
     },
-    [onExamSubmitted, paper]
+    [buildMergedSessionSnapshot, onExamSubmitted, paper]
   );
+
+  const handleTimerExpire = useCallback(() => {
+    finalizeSubmit(true, 'time_expired');
+  }, [finalizeSubmit]);
 
   const syncWallClockDeadline = useCallback(() => {
     if (submittedRef.current) return;
     const snap = sessionRef.current;
     const remaining = computeRemainingSeconds(snap.startedAt, snap.durationSeconds, Date.now());
     if (remaining <= 0) {
-      sessionRef.current = { ...snap, remainingSeconds: 0 };
-      setSession((prev) => ({ ...prev, remainingSeconds: 0 }));
       finalizeSubmit(true, 'time_expired');
-      return;
-    }
-    if (remaining !== snap.remainingSeconds) {
-      setSession((prev) => ({ ...prev, remainingSeconds: remaining }));
     }
   }, [finalizeSubmit]);
+
+  const openSubmitModal = useCallback(() => {
+    setSession((prev) => {
+      const merged = buildMergedSessionSnapshot(prev, Date.now());
+      persistNow(merged);
+      return merged;
+    });
+    setShowSubmitModal(true);
+  }, [buildMergedSessionSnapshot, persistNow]);
+
+  // Reset question pane scroll to top immediately when switching questions
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({
+      top: 0,
+      behavior: 'instant' as ScrollBehavior,
+    });
+  }, [session.currentQuestionIndex]);
+
+  // Register overlays on browser history stack so Android Back closes them before anything else
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    return registerOverlayBackHandler('mobile-palette-drawer', () => {
+      setMobileDrawerOpen(false);
+    });
+  }, [mobileDrawerOpen]);
+
+  useEffect(() => {
+    if (!showSubmitModal) return;
+    return registerOverlayBackHandler('submit-exam-modal', () => {
+      setShowSubmitModal(false);
+    });
+  }, [showSubmitModal]);
+
+  // Show brief non-blocking notice when Back is pressed during an active exam with no overlay open
+  useEffect(() => {
+    if (!backBlockedTick) return;
+    setShowBackBlockedBanner(true);
+    if (backBannerTimerRef.current !== null) {
+      window.clearTimeout(backBannerTimerRef.current);
+    }
+    backBannerTimerRef.current = window.setTimeout(() => {
+      setShowBackBlockedBanner(false);
+      backBannerTimerRef.current = null;
+    }, 4000);
+  }, [backBlockedTick]);
+
+  useEffect(() => {
+    return () => {
+      if (backBannerTimerRef.current !== null) {
+        window.clearTimeout(backBannerTimerRef.current);
+      }
+    };
+  }, []);
 
   // Immediately check on mount if a browser kill / PWA reopen exceeded Strict Mode 30s exit limit or wall-clock deadline
   useEffect(() => {
@@ -178,58 +254,33 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     syncWallClockDeadline();
   }, [finalizeSubmit, persistNow, syncWallClockDeadline]);
 
-  // Wall-clock exam countdown + active question time tracker + periodic crash-safe IndexedDB flush
+  // Ref-based per-question active time tracker + silent 10s IndexedDB flush (zero per-second React re-renders)
   useEffect(() => {
     let tickCount = 0;
     const interval = window.setInterval(() => {
       if (submittedRef.current) return;
       tickCount += 1;
-      const now = Date.now();
 
-      setSession((prev) => {
-        const remaining = computeRemainingSeconds(prev.startedAt, prev.durationSeconds, now);
-        if (remaining <= 0) {
-          const expired = { ...prev, remainingSeconds: 0, lastSavedAt: now };
-          sessionRef.current = expired;
-          window.setTimeout(() => finalizeSubmit(true, 'time_expired'), 0);
-          return expired;
-        }
+      const snap = sessionRef.current;
+      const q = paper.questions[snap.currentQuestionIndex];
+      // Strictly increment per-question active time ONLY while focused in-app and no focus exit is active
+      if (
+        q &&
+        isAppFocusedRef.current === true &&
+        exitActiveSinceRef.current === null &&
+        document.visibilityState === 'visible'
+      ) {
+        activeTimeMapRef.current[q.id] = (activeTimeMapRef.current[q.id] ?? 0) + 1;
+      }
 
-        const q = paper.questions[prev.currentQuestionIndex];
-        const nextStates = { ...prev.questionStates };
-        // Strictly increment per-question active time ONLY while focused in-app and no focus exit is active
-        if (
-          q &&
-          isAppFocusedRef.current === true &&
-          exitActiveSinceRef.current === null &&
-          document.visibilityState === 'visible'
-        ) {
-          const cur = nextStates[q.id];
-          if (cur) {
-            nextStates[q.id] = {
-              ...cur,
-              activeTimeSeconds: cur.activeTimeSeconds + 1,
-            };
-          }
-        }
-
-        const updated: InProgressExam = {
-          ...prev,
-          remainingSeconds: remaining,
-          questionStates: nextStates,
-          lastSavedAt: now,
-        };
-
-        // Persist to IndexedDB every 2 seconds
-        if (tickCount % 2 === 0) {
-          void saveInProgressExam(updated);
-        }
-        return updated;
-      });
+      // Silently persist merged snapshot to IndexedDB every 10 seconds without re-rendering ExamInterface
+      if (tickCount % 10 === 0) {
+        void saveInProgressExam(buildMergedSessionSnapshot(snap, Date.now()));
+      }
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [finalizeSubmit, paper.questions]);
+  }, [buildMergedSessionSnapshot, paper.questions]);
 
   // Strict Mode & Standard Mode Focus Exit Monitor (visibilitychange, blur, pagehide)
   useEffect(() => {
@@ -368,7 +419,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     const handlePageHide = () => {
       isAppFocusedRef.current = false;
       startExit(true);
-      void saveInProgressExam({ ...sessionRef.current, lastSavedAt: Date.now() });
+      void saveInProgressExam(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -385,7 +436,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         window.clearInterval(strictTimerRef.current);
       }
     };
-  }, [finalizeSubmit, syncWallClockDeadline]);
+  }, [buildMergedSessionSnapshot, finalizeSubmit, syncWallClockDeadline]);
 
   // Strict Mode Offline-Only Guard: if internet connectivity is restored mid-exam, auto-submit immediately
   useEffect(() => {
@@ -411,7 +462,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
   }, [finalizeSubmit, session.strictMode]);
 
-  // Navigate to a question index while marking visited
+  // Navigate to a question index while marking visited and flushing ref-tracked active time
   const navigateToQuestion = useCallback(
     (targetIdx: number) => {
       const safeIdx = Math.max(0, Math.min(paper.questions.length - 1, targetIdx));
@@ -419,10 +470,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       if (!targetQ) return;
 
       setSession((prev) => {
-        const existing = prev.questionStates[targetQ.id] ?? {
+        const now = Date.now();
+        const flushed = buildMergedSessionSnapshot(prev, now);
+        const existing = flushed.questionStates[targetQ.id] ?? {
           selectedAnswer: '',
           status: 'not_visited' as const,
-          activeTimeSeconds: 0,
+          activeTimeSeconds: activeTimeMapRef.current[targetQ.id] ?? 0,
           visitCount: 0,
           markedForReview: false,
         };
@@ -433,11 +486,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         );
 
         const updated: InProgressExam = {
-          ...prev,
+          ...flushed,
           currentQuestionIndex: safeIdx,
           activeSubject: targetQ.subject,
           questionStates: {
-            ...prev.questionStates,
+            ...flushed.questionStates,
             [targetQ.id]: {
               ...existing,
               status: nextMeta.status,
@@ -445,7 +498,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               visitCount: existing.visitCount + 1,
             },
           },
-          lastSavedAt: Date.now(),
+          lastSavedAt: now,
         };
         persistNow(updated);
         return updated;
@@ -454,7 +507,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const savedTarget = sessionRef.current.questionStates[targetQ.id]?.selectedAnswer ?? '';
       setDraftAnswer(savedTarget);
     },
-    [paper.questions, persistNow]
+    [buildMergedSessionSnapshot, paper.questions, persistNow]
   );
 
   const commitQuestionAction = useCallback(
@@ -472,11 +525,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const nextQ = paper.questions[nextIdx];
 
       setSession((prev) => {
-        const prevState = prev.questionStates[q.id];
+        const now = Date.now();
+        const flushed = buildMergedSessionSnapshot(prev, now);
+        const prevState = flushed.questionStates[q.id];
         const committed = resolveQuestionCommit(action, prevState, draftAnswer);
 
         const nextStates = {
-          ...prev.questionStates,
+          ...flushed.questionStates,
           [q.id]: {
             ...prevState,
             selectedAnswer: committed.selectedAnswer,
@@ -501,11 +556,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         }
 
         const updated: InProgressExam = {
-          ...prev,
+          ...flushed,
           currentQuestionIndex: nextIdx,
-          activeSubject: nextQ ? nextQ.subject : prev.activeSubject,
+          activeSubject: nextQ ? nextQ.subject : flushed.activeSubject,
           questionStates: nextStates,
-          lastSavedAt: Date.now(),
+          lastSavedAt: now,
         };
         persistNow(updated);
         return updated;
@@ -520,7 +575,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         setDraftAnswer(preserved);
       }
     },
-    [draftAnswer, paper.questions, persistNow]
+    [buildMergedSessionSnapshot, draftAnswer, paper.questions, persistNow]
   );
 
   const switchSubject = (subject: SubjectName) => {
@@ -565,7 +620,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     return c;
   }, [paper.questions, session.questionStates]);
 
-  const isLowTime = session.remainingSeconds <= 600;
   const markingRule =
     currentQuestion.type === 'MCQ'
       ? paper.markingScheme.mcq
@@ -633,8 +687,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         <button
           type="button"
           onClick={() => {
-            setMobileDrawerOpen(false);
-            setShowSubmitModal(true);
+            if (mobileDrawerOpen) {
+              setMobileDrawerOpen(false);
+              window.setTimeout(() => openSubmitModal(), 60);
+            } else {
+              openSubmitModal();
+            }
           }}
           className="w-full rounded-lg bg-[#1E3A8A] py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:py-2.5 sm:text-sm"
         >
@@ -648,7 +706,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
       {/* Top NTA CBT Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E3A8A] text-white">
-        <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
+        <div className="exam-header-inner flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <img
               src="/assets/aistudio/1796991996817_b594f91a.png"
@@ -669,16 +727,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Live Countdown Timer */}
-            <div
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
-                isLowTime ? 'bg-[#DC2626] text-white' : 'bg-white/15 text-white'
-              }`}
-              aria-label={`Time remaining ${formatCountdown(session.remainingSeconds)}`}
-            >
-              <Clock className="h-4 w-4 shrink-0" />
-              <span>{formatCountdown(session.remainingSeconds)}</span>
-            </div>
+            {/* Isolated Wall-Clock Countdown Timer */}
+            <ExamTimer
+              startedAt={session.startedAt}
+              durationSeconds={session.durationSeconds}
+              onExpire={handleTimerExpire}
+            />
 
             {/* Palette Drawer / Sidebar Toggle */}
             <button
@@ -699,7 +753,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
             <button
               type="button"
-              onClick={() => setShowSubmitModal(true)}
+              onClick={openSubmitModal}
               className="rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#15803D] sm:text-sm whitespace-nowrap"
             >
               Submit
@@ -726,10 +780,33 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       )}
 
+      {/* Brief Non-Blocking Notice When Back Button Is Pressed Mid-Exam */}
+      {showBackBlockedBanner && (
+        <div
+          role="status"
+          className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 sm:text-sm"
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>Back button is disabled during an active exam — tap Submit to finish</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBackBlockedBanner(false)}
+              aria-label="Dismiss notice"
+              className="rounded p-0.5 text-amber-700 hover:bg-amber-200/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Subject Navigation Bar */}
       <nav
         aria-label="Exam subjects"
-        className="border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
+        className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
       >
         <div className="flex items-center gap-2 overflow-x-auto">
           {subjectProgress.map(({ subject, answeredCount, total }) => {
@@ -762,8 +839,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       {/* Main Split Workspace: Left Question Stage (~70%) + Right Collapsible Palette (~30%) */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left Question Column */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-none">
-          <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-1 flex-col p-4 sm:p-6">
+        <main
+          ref={mainScrollRef}
+          className="exam-scroll-container flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-none"
+        >
+          <div className="exam-card-container mx-auto flex w-full max-w-4xl min-w-0 flex-1 flex-col p-4 sm:p-6">
             {/* Question Header Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -864,7 +944,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
 
           {/* Sticky NTA Bottom Action Bar */}
-          <div className="sticky bottom-0 z-20 border-t border-slate-200 bg-white px-3 py-2 sm:px-5 sm:py-3">
+          <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white px-3 py-2 sm:px-5 sm:py-3">
             <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-1.5 sm:gap-2">
               <button
                 type="button"

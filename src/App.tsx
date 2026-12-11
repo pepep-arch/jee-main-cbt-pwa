@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ExamAttempt,
   ImportedAnalysis,
@@ -39,6 +39,7 @@ import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { LockScreen } from './components/LockScreen';
 import { persistSessionUnlocked, readSessionUnlocked } from './utils/entryLock';
+import { consumeOverlayPopstate } from './utils/historyNav';
 
 type AppView =
   | { name: 'dashboard' }
@@ -74,9 +75,98 @@ export default function App() {
     hasInProgress: false,
   });
   const [view, setView] = useState<AppView>({ name: 'dashboard' });
+  const [examBackBlockedTick, setExamBackBlockedTick] = useState(0);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  const viewRef = useRef<AppView>(view);
+  viewRef.current = view;
+
+  const syncHistory = useCallback(
+    (mode: 'push' | 'replace', nextView: AppView['name'], attemptId?: string) => {
+      if (typeof window === 'undefined') return;
+      const state = attemptId
+        ? { jeeCbtView: nextView, attemptId }
+        : { jeeCbtView: nextView };
+      try {
+        if (mode === 'push') {
+          const cur = window.history.state as { jeeCbtView?: string; attemptId?: string } | null;
+          if (cur?.jeeCbtView === nextView && cur?.attemptId === attemptId) {
+            return;
+          }
+          window.history.pushState(state, '');
+        } else {
+          window.history.replaceState(state, '');
+        }
+      } catch {
+        // Ignore history restrictions in sandboxed environments
+      }
+    },
+    []
+  );
+
+  const navigateBackToDashboard = useCallback(() => {
+    const cur =
+      typeof window !== 'undefined'
+        ? (window.history.state as { jeeCbtView?: string } | null)
+        : null;
+    if (cur?.jeeCbtView === 'instructions' || cur?.jeeCbtView === 'review') {
+      window.history.back();
+    } else {
+      setView({ name: 'dashboard' });
+      window.scrollTo(0, 0);
+    }
+  }, []);
+
+  // Stamp root dashboard history entry on initial load
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const cur = window.history.state as { jeeCbtView?: string; jeeCbtOverlay?: string } | null;
+    if (!cur?.jeeCbtView && !cur?.jeeCbtOverlay) {
+      syncHistory('replace', 'dashboard');
+    }
+  }, [syncHistory]);
+
+  // Android / Browser Back-Button navigation handler
+  useEffect(() => {
+    const handlePopState = () => {
+      const overlayOutcome = consumeOverlayPopstate();
+      if (overlayOutcome === 'ignored' || overlayOutcome === 'overlay_closed') {
+        return;
+      }
+
+      const currentView = viewRef.current;
+      if (currentView.name === 'instructions' || currentView.name === 'review') {
+        setView({ name: 'dashboard' });
+        window.scrollTo(0, 0);
+        return;
+      }
+
+      if (currentView.name === 'exam') {
+        // Never allow accidental back-button exit during an active exam
+        try {
+          window.history.pushState({ jeeCbtView: 'exam' }, '');
+        } catch {
+          // Ignore history restrictions
+        }
+        setExamBackBlockedTick((n) => n + 1);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  // Reset window scroll position when transitioning between top-level views
+  const activeReviewId = view.name === 'review' ? view.attemptId : '';
+  useEffect(() => {
+    if (view.name === 'dashboard' || view.name === 'instructions' || view.name === 'review') {
+      window.scrollTo(0, 0);
+    }
+  }, [view.name, activeReviewId]);
 
   const refreshAllFromDB = useCallback(async () => {
     const [p, a, an, active, summary] = await Promise.all([
@@ -111,6 +201,8 @@ export default function App() {
           if (mounted && afterSeed.active) {
             const matchedPaper = afterSeed.papers.find((x) => x.testId === afterSeed.active?.testId);
             if (matchedPaper) {
+              syncHistory('replace', 'dashboard');
+              syncHistory('push', 'exam');
               setView({ name: 'exam', paper: matchedPaper, session: afterSeed.active });
             }
           }
@@ -118,6 +210,8 @@ export default function App() {
           // Crash-safe auto-recovery: if user refreshes or reopens PWA mid-exam, restore directly into ExamInterface
           const matchedPaper = initial.papers.find((x) => x.testId === initial.active?.testId);
           if (matchedPaper) {
+            syncHistory('replace', 'dashboard');
+            syncHistory('push', 'exam');
             setView({ name: 'exam', paper: matchedPaper, session: initial.active });
           }
         }
@@ -136,7 +230,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [refreshAllFromDB]);
+  }, [refreshAllFromDB, syncHistory]);
 
   const handleImportTestJson = async (file: File) => {
     try {
@@ -159,6 +253,7 @@ export default function App() {
 
   const handleStartPaperInstructions = (paper: TestPaper) => {
     setFeedback(null);
+    syncHistory('push', 'instructions');
     setView({ name: 'instructions', paper });
   };
 
@@ -184,6 +279,7 @@ export default function App() {
     };
     await saveInProgressExam(newSession);
     await refreshAllFromDB();
+    syncHistory('replace', 'exam');
     setView({ name: 'exam', paper, session: newSession });
   };
 
@@ -198,6 +294,7 @@ export default function App() {
       void clearInProgressExam().then(() => refreshAllFromDB());
       return;
     }
+    syncHistory('push', 'exam');
     setView({ name: 'exam', paper, session: inProgress });
   };
 
@@ -211,6 +308,7 @@ export default function App() {
     await saveAttempt(attempt);
     await clearInProgressExam();
     await refreshAllFromDB();
+    syncHistory('replace', 'review', attempt.attemptId);
     setView({ name: 'review', attemptId: attempt.attemptId });
   };
 
@@ -326,7 +424,10 @@ export default function App() {
           onResumeExam={handleResumeExam}
           onDiscardInProgress={handleDiscardInProgress}
           onDeletePaper={handleDeletePaper}
-          onReviewAttempt={(att) => setView({ name: 'review', attemptId: att.attemptId })}
+          onReviewAttempt={(att) => {
+            syncHistory('push', 'review', att.attemptId);
+            setView({ name: 'review', attemptId: att.attemptId });
+          }}
           onExportAttemptResult={handleExportAttemptResult}
           onImportAnalysisForAttempt={handleImportAnalysis}
           onDeleteAttempt={handleDeleteAttempt}
@@ -347,7 +448,7 @@ export default function App() {
       {view.name === 'instructions' && (
         <InstructionsScreen
           paper={view.paper}
-          onCancel={() => setView({ name: 'dashboard' })}
+          onCancel={navigateBackToDashboard}
           onStartExam={(strictMode) => void handleLaunchExam(view.paper, strictMode)}
         />
       )}
@@ -357,6 +458,7 @@ export default function App() {
           paper={view.paper}
           initialSession={view.session}
           onExamSubmitted={(attempt) => void handleExamSubmitted(attempt)}
+          backBlockedTick={examBackBlockedTick}
         />
       )}
 
@@ -368,7 +470,7 @@ export default function App() {
               <p className="text-sm font-semibold text-slate-700">Attempt record not found.</p>
               <button
                 type="button"
-                onClick={() => setView({ name: 'dashboard' })}
+                onClick={navigateBackToDashboard}
                 className="mt-3 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white"
               >
                 Return to Dashboard
@@ -381,7 +483,7 @@ export default function App() {
           <AttemptReview
             attempt={activeAttempt}
             analyses={linkedAnalyses}
-            onBackToDashboard={() => setView({ name: 'dashboard' })}
+            onBackToDashboard={navigateBackToDashboard}
             onExportResult={handleExportAttemptResult}
             onImportAnalysis={handleImportAnalysis}
           />

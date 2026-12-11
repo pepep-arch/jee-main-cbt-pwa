@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { registerOverlayBackHandler } from '../utils/historyNav';
 
 interface DiagramLightboxProps {
   src: string;
@@ -11,6 +12,8 @@ interface DiagramLightboxProps {
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
 const STEP_SCALE = 0.5;
+const DOUBLE_TAP_WINDOW_MS = 320;
+const DOUBLE_TAP_MAX_DRIFT_PX = 24;
 
 function clampScale(value: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(value.toFixed(2))));
@@ -30,7 +33,12 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
   const [scale, setScale] = useState(1);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartScaleRef = useRef<number>(1);
+  const touchStartPointRef = useRef<{ x: number; y: number } | null>(null);
+  const touchMovedRef = useRef<boolean>(false);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const zoomIn = useCallback(() => {
     setScale((prev) => clampScale(prev + STEP_SCALE));
@@ -44,6 +52,17 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
     setScale(1);
   }, []);
 
+  const toggleDoubleZoom = useCallback(() => {
+    setScale((prev) => (prev > 1 ? 1 : 2));
+  }, []);
+
+  // Register on browser Back stack so Android Back closes the lightbox first
+  useEffect(() => {
+    return registerOverlayBackHandler('diagram-lightbox', () => {
+      onCloseRef.current();
+    });
+  }, []);
+
   useEffect(() => {
     closeButtonRef.current?.focus();
 
@@ -53,7 +72,7 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         zoomIn();
@@ -71,12 +90,20 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClose, resetZoom, zoomIn, zoomOut]);
+  }, [resetZoom, zoomIn, zoomOut]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
       pinchStartDistRef.current = getTouchDistance(e.touches);
       pinchStartScaleRef.current = scale;
+      touchStartPointRef.current = null;
+      touchMovedRef.current = true;
+    } else if (e.touches.length === 1) {
+      touchStartPointRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+      };
+      touchMovedRef.current = false;
     }
   };
 
@@ -85,6 +112,14 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
       const dist = getTouchDistance(e.touches);
       const ratio = dist / pinchStartDistRef.current;
       setScale(clampScale(pinchStartScaleRef.current * ratio));
+      return;
+    }
+    if (e.touches.length === 1 && touchStartPointRef.current) {
+      const dx = Math.abs(e.touches[0].clientX - touchStartPointRef.current.x);
+      const dy = Math.abs(e.touches[0].clientY - touchStartPointRef.current.y);
+      if (dx > 10 || dy > 10) {
+        touchMovedRef.current = true;
+      }
     }
   };
 
@@ -92,6 +127,29 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
     if (e.touches.length < 2) {
       pinchStartDistRef.current = null;
     }
+
+    // Detect single-finger double-tap on the image to toggle 1x / 2x zoom cleanly
+    if (
+      e.touches.length === 0 &&
+      !touchMovedRef.current &&
+      touchStartPointRef.current &&
+      e.target instanceof HTMLImageElement
+    ) {
+      const now = Date.now();
+      const pt = touchStartPointRef.current;
+      const prevTap = lastTapRef.current;
+      if (
+        prevTap &&
+        now - prevTap.time <= DOUBLE_TAP_WINDOW_MS &&
+        Math.hypot(pt.x - prevTap.x, pt.y - prevTap.y) <= DOUBLE_TAP_MAX_DRIFT_PX
+      ) {
+        lastTapRef.current = null;
+        toggleDoubleZoom();
+      } else {
+        lastTapRef.current = { time: now, x: pt.x, y: pt.y };
+      }
+    }
+    touchStartPointRef.current = null;
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -166,9 +224,10 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
         </div>
       </div>
 
-      {/* Scrollable / Pinch-Zoomable Stage */}
+      {/* Scrollable / Pinch-Zoomable / Pan-Friendly Stage */}
       <div
-        className="flex flex-1 overflow-auto p-4 sm:p-6"
+        className="exam-scroll-container flex flex-1 overflow-auto p-4 sm:p-6"
+        style={{ touchAction: 'pan-x pan-y' }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -189,7 +248,7 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
           <img
             src={src}
             alt={alt}
-            onDoubleClick={() => setScale((prev) => (prev > 1 ? 1 : 2))}
+            onDoubleClick={toggleDoubleZoom}
             className="block h-auto w-auto select-none object-contain"
             style={
               scale > 1

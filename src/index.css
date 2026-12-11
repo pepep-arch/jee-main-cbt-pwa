@@ -28,22 +28,50 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Ensure KaTeX inline/display formulas and embedded diagrams never clip on portrait mobile */
+/* Smooth native momentum scrolling on mobile touch containers */
+.exam-scroll-container {
+  -webkit-overflow-scrolling: touch;
+}
+
+/*
+ * Math & diagram layout:
+ * - No overflow-x on .math-content itself (prevents nested scrollbars on options and preserves vertical touch scrolling)
+ * - Short inline .katex formulas stay together as an intact unit and wrap cleanly onto the next line
+ * - Only wide individual .katex expressions scroll horizontally inside themselves without pushing surrounding text off-screen
+ * - .katex-display gets compact vertical spacing and horizontal-only scroll so \begin{cases} never shows vertical scrollbars
+ */
 .math-content {
-  overflow-x: auto;
   max-width: 100%;
   overflow-wrap: break-word;
 }
 
 .math-content .katex {
+  display: inline-block;
   max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding-block: 0.15em;
+  margin-block: -0.15em;
 }
 
 .math-content .katex-display {
+  display: block;
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0.35rem 0;
-  margin: 0.65rem 0;
+  margin: 0.4rem 0;
+  padding: 0.25rem 0;
+}
+
+.math-content .katex-display > .katex {
+  display: inline-block;
+  max-width: none;
+  overflow: visible;
+  padding-block: 0;
+  margin-block: 0;
+  vertical-align: baseline;
 }
 
 .math-content img {
@@ -97,5 +125,28 @@ button[role="radio"] .math-content img {
 
   .palette-drawer-backdrop {
     display: none;
+  }
+}
+
+/* Compact ExamInterface bars on short landscape phones to maximize readable question card height */
+@media (max-height: 500px) and (orientation: landscape) {
+  .exam-header-inner {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+
+  .exam-subject-bar {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .exam-card-container {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .exam-action-bar {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
   }
 }

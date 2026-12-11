@@ -112,7 +112,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
       <main className="mx-auto max-w-4xl space-y-6 px-4 pt-6 sm:px-6">
         {/* 1. Paper Structure & Marking Scheme Table */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
           <h2 className="text-base font-bold text-slate-900">
             1. Paper Structure &amp; Marking Scheme
           </h2>
@@ -124,14 +124,18 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           </p>
 
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+            <table className="w-full border-collapse text-left text-[11px] sm:text-sm">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                  <th className="px-3.5 py-2.5">Subject</th>
-                  <th className="px-3.5 py-2.5">Section A (MCQ)</th>
-                  <th className="px-3.5 py-2.5">Section B (Numerical)</th>
-                  <th className="px-3.5 py-2.5">Marking Scheme</th>
-                  <th className="px-3.5 py-2.5 text-right">Max Marks</th>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 sm:text-xs">
+                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">Subject</th>
+                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">
+                    Sec A<span className="block font-normal text-[10px] text-slate-500 sm:inline sm:ml-1 sm:font-semibold sm:text-xs sm:text-slate-700">(MCQ)</span>
+                  </th>
+                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">
+                    Sec B<span className="block font-normal text-[10px] text-slate-500 sm:inline sm:ml-1 sm:font-semibold sm:text-xs sm:text-slate-700">(Num.)</span>
+                  </th>
+                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">Marking</th>
+                  <th className="px-1 py-2 text-right sm:px-3.5 sm:py-2.5">Marks</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-slate-800">
@@ -147,34 +151,45 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                     secB * paper.markingScheme.numerical.correct;
                   return (
                     <tr key={subj}>
-                      <td className="px-3.5 py-2.5 font-semibold">{subj}</td>
-                      <td className="px-3.5 py-2.5 font-mono tabular-nums">
-                        {secA} Qs (Compulsory)
+                      <td className="px-1 py-2 font-semibold sm:px-3.5 sm:py-2.5">{subj}</td>
+                      <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                        {secA} Qs{' '}
+                        <span className="block font-sans text-[9.5px] leading-tight text-slate-500 sm:inline sm:text-xs">
+                          (Compulsory)
+                        </span>
                       </td>
-                      <td className="px-3.5 py-2.5 font-mono tabular-nums">
-                        {secB} Qs (Compulsory)
+                      <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                        {secB} Qs{' '}
+                        <span className="block font-sans text-[9.5px] leading-tight text-slate-500 sm:inline sm:text-xs">
+                          (Compulsory)
+                        </span>
                       </td>
-                      <td className="px-3.5 py-2.5 font-mono tabular-nums">
-                        +{paper.markingScheme.mcq.correct} / {paper.markingScheme.mcq.wrong}
+                      <td className="px-1 py-2 font-mono whitespace-nowrap tabular-nums sm:px-3.5 sm:py-2.5">
+                        +{paper.markingScheme.mcq.correct}/{paper.markingScheme.mcq.wrong}
                       </td>
-                      <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums">
+                      <td className="px-1 py-2 text-right font-mono font-semibold tabular-nums sm:px-3.5 sm:py-2.5">
                         {max}
                       </td>
                     </tr>
                   );
                 })}
                 <tr className="bg-slate-50 font-bold text-slate-900">
-                  <td className="px-3.5 py-2.5">Total</td>
-                  <td className="px-3.5 py-2.5 font-mono tabular-nums">
+                  <td className="px-1 py-2 sm:px-3.5 sm:py-2.5">Total</td>
+                  <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
                     {paper.mcqCount} MCQs
                   </td>
-                  <td className="px-3.5 py-2.5 font-mono tabular-nums">
-                    {paper.numericalCount} Numericals
+                  <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                    {paper.numericalCount} Num.
                   </td>
-                  <td className="px-3.5 py-2.5 font-mono tabular-nums">
-                    +{paper.markingScheme.mcq.correct} Correct · {paper.markingScheme.mcq.wrong} Wrong · 0 Unattempted
+                  <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                    <span className="whitespace-nowrap sm:hidden">
+                      +{paper.markingScheme.mcq.correct}/{paper.markingScheme.mcq.wrong}/0
+                    </span>
+                    <span className="hidden sm:inline">
+                      +{paper.markingScheme.mcq.correct} Correct · {paper.markingScheme.mcq.wrong} Wrong · 0 Unattempted
+                    </span>
                   </td>
-                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                  <td className="px-1 py-2 text-right font-mono tabular-nums sm:px-3.5 sm:py-2.5">
                     {paper.totalMarks}
                   </td>
                 </tr>

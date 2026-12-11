@@ -656,3 +656,33 @@ export function shouldRecordFocusExit(
   return durationSeconds >= MIN_TRANSIENT_BLUR_SECONDS;
 }
 
+/**
+ * Merges ref-tracked per-question focused activeTimeSeconds and current wall-clock
+ * remainingSeconds into an InProgressExam snapshot for persistence or final grading.
+ */
+export function applyActiveTimeSnapshot(
+  session: InProgressExam,
+  activeTimes: Record<string, number>,
+  nowMs = Date.now()
+): InProgressExam {
+  const nextStates: Record<string, QuestionRuntimeState> = {};
+  for (const [qId, state] of Object.entries(session.questionStates)) {
+    const refSeconds = activeTimes[qId];
+    nextStates[qId] = {
+      ...state,
+      activeTimeSeconds:
+        typeof refSeconds === 'number' && Number.isFinite(refSeconds)
+          ? Math.max(state.activeTimeSeconds, Math.round(refSeconds))
+          : state.activeTimeSeconds,
+    };
+  }
+
+  return {
+    ...session,
+    remainingSeconds: computeRemainingSeconds(session.startedAt, session.durationSeconds, nowMs),
+    questionStates: nextStates,
+    lastSavedAt: nowMs,
+  };
+}
+
+
