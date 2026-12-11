@@ -137,9 +137,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <h1 className="text-lg font-bold tracking-tight text-[#1E3A8A] sm:text-xl whitespace-nowrap shrink-0">
-            JEE Main CBT
-          </h1>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <img
+              src="/assets/aistudio/1796991996817_b594f91a.png"
+              alt="JEE Main CBT logo"
+              className="h-9 w-9 rounded-lg object-cover shrink-0 shadow-xs"
+            />
+            <h1 className="text-lg font-bold tracking-tight text-[#1E3A8A] sm:text-xl whitespace-nowrap">
+              JEE Main CBT
+            </h1>
+          </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
             <PWAInstallButton />

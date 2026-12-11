@@ -85,11 +85,18 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
       {/* Top Institutional Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-[#1E3A8A] text-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="min-w-0">
-            <h1 className="truncate text-base font-bold sm:text-lg">
-              General Instructions — NTA JEE Main Paper 1 (CBT)
-            </h1>
-            <p className="truncate text-xs text-blue-100">{paper.title}</p>
+          <div className="flex min-w-0 items-center gap-3">
+            <img
+              src="/assets/aistudio/1796991996817_b594f91a.png"
+              alt="JEE Main CBT logo"
+              className="h-8 w-8 rounded-lg object-cover shrink-0 ring-1 ring-white/20"
+            />
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold sm:text-lg">
+                General Instructions — NTA JEE Main Paper 1 (CBT)
+              </h1>
+              <p className="truncate text-xs text-blue-100">{paper.title}</p>
+            </div>
           </div>
           <span className="font-mono text-xs font-semibold tabular-nums text-blue-100 whitespace-nowrap shrink-0">
             {paper.durationMinutes} min · {paper.totalMarks} marks

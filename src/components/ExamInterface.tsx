@@ -581,6 +581,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E3A8A] text-white">
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
+            <img
+              src="/assets/aistudio/1796991996817_b594f91a.png"
+              alt="JEE Main CBT logo"
+              className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
+            />
             <h1 className="truncate text-sm font-bold sm:text-base">{paper.title}</h1>
             {session.strictMode && (
               <span className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white whitespace-nowrap shrink-0">

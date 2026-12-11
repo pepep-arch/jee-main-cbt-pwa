@@ -1,9 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="96" fill="#1E3A8A"/>
-  <rect x="44" y="44" width="424" height="424" rx="68" fill="none" stroke="#60A5FA" stroke-opacity="0.3" stroke-width="6"/>
-  <g fill="#FFFFFF" font-family="system-ui, -apple-system, sans-serif" font-weight="800" text-anchor="middle">
-    <text x="256" y="238" font-size="144" letter-spacing="-4">JEE</text>
-    <text x="256" y="340" font-size="68" fill="#BFDBFE" letter-spacing="8">CBT</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0F2942"/>
+  <g>
+    <!-- Geometric bold white "JEE" -->
+    <path
+      fill="#FFFFFF"
+      d="M165 166h37v79c0 31-18 47-47 47-26 0-40-15-40-40v-8h34v6c0 9 3 13 9 13 5 0 7-4 7-14v-83z"
+    />
+    <path
+      fill="#FFFFFF"
+      d="M214 166h85v30h-49v17h41v29h-41v18h49v30h-85V166z"
+    />
+    <path
+      fill="#FFFFFF"
+      d="M311 166h85v30h-49v17h41v29h-41v18h49v30h-85V166z"
+    />
+    <!-- Teal-green rounded pill bar + circular dot -->
+    <rect x="160" y="326" width="152" height="24" rx="12" fill="#26AF8B"/>
+    <circle cx="342" cy="338" r="12" fill="#26AF8B"/>
   </g>
-  <rect x="136" y="376" width="240" height="14" rx="7" fill="#16A34A"/>
 </svg>
