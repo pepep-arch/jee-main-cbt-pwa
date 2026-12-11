@@ -33,7 +33,14 @@
 
 .math-content img {
   max-width: 100%;
+  max-height: 220px;
+  width: auto;
   height: auto;
+  object-fit: contain;
+}
+
+button[role="radio"] .math-content img {
+  max-height: 120px;
 }
 
 .math-content svg {

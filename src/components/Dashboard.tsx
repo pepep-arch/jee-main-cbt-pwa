@@ -6,6 +6,7 @@ import {
   Download,
   FileDown,
   FileUp,
+  Lock,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -49,6 +50,7 @@ interface DashboardProps {
   onRestoreData: (file: File) => Promise<void>;
   feedbackMessage: { type: 'success' | 'error'; text: string } | null;
   onDismissFeedback: () => void;
+  onLockApp: () => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -72,6 +74,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onRestoreData,
   feedbackMessage,
   onDismissFeedback,
+  onLockApp,
 }) => {
   const [activeTab, setActiveTab] = useState<'history' | 'library'>('history');
   const [pendingAnalysisAttemptId, setPendingAnalysisAttemptId] = useState<string | null>(null);
@@ -148,15 +151,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
             <button
               type="button"
               onClick={() => testFileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:text-sm whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:px-4 sm:text-sm whitespace-nowrap shrink-0"
             >
               <Upload className="h-4 w-4" />
               Import JSON
+            </button>
+            <button
+              type="button"
+              onClick={onLockApp}
+              aria-label="Lock app"
+              title="Lock app"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F2942] shrink-0"
+            >
+              <Lock className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>

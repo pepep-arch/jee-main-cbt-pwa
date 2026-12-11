@@ -14,17 +14,13 @@ function renderLatexSegment(expr: string, displayMode: boolean): string {
   }
 }
 
-/**
- * Renders inline ($...$, \(...\)) and display ($$...$$, \[...\]) LaTeX expressions
- * while preserving embedded HTML, <svg> diagrams, and base64 <img> tags, then
- * sanitizes the final HTML with DOMPurify to block XSS vectors.
- */
-export function renderMathHtml(rawHtml: string): string {
+export function renderLatexOutsideTags(rawHtml: string): string {
   if (!rawHtml) return '';
 
-  // Protect SVG and HTML tags so we don't accidentally match $ inside attributes
+  // Protect SVG and real HTML tags (opening/closing tags starting with a letter)
+  // so math inequalities like `$x^2 < 25$ and $y > 3$` are never mistaken for HTML tags.
   const tagPlaceholders: string[] = [];
-  const withoutTags = rawHtml.replace(/<(svg)[\s\S]*?<\/\1>|<[^>]+>/gi, (match) => {
+  const withoutTags = rawHtml.replace(/<(svg)[\s\S]*?<\/\1>|<\/?[a-zA-Z][^>]*>/gi, (match) => {
     const idx = tagPlaceholders.length;
     tagPlaceholders.push(match);
     return `@@HTML_TAG_${idx}@@`;
@@ -51,6 +47,18 @@ export function renderMathHtml(rawHtml: string): string {
     const idx = Number(idxStr);
     return tagPlaceholders[idx] ?? '';
   });
+
+  return processed;
+}
+
+/**
+ * Renders inline ($...$, \(...\)) and display ($$...$$, \[...\]) LaTeX expressions
+ * while preserving embedded HTML, <svg> diagrams, and base64 <img> tags, then
+ * sanitizes the final HTML with DOMPurify to block XSS vectors.
+ */
+export function renderMathHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+  const processed = renderLatexOutsideTags(rawHtml);
 
   // Strict DOMPurify sanitization supporting KaTeX MathML/HTML, inline SVG diagrams, and base64 data images
   const sanitized = DOMPurify.sanitize(processed, {

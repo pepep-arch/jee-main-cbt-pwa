@@ -38,6 +38,8 @@ import { InstructionsScreen } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { OfflineToast } from './components/PWAInstallButton';
+import { LockScreen } from './components/LockScreen';
+import { persistSessionUnlocked, readSessionUnlocked } from './utils/entryLock';
 
 type AppView =
   | { name: 'dashboard' }
@@ -60,6 +62,7 @@ function downloadJsonFile(filename: string, payload: unknown) {
 }
 
 export default function App() {
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => readSessionUnlocked());
   const [loading, setLoading] = useState(true);
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
@@ -285,6 +288,20 @@ export default function App() {
     }
   };
 
+  const handleUnlock = useCallback(() => {
+    persistSessionUnlocked(true);
+    setIsUnlocked(true);
+  }, []);
+
+  const handleLock = useCallback(() => {
+    persistSessionUnlocked(false);
+    setIsUnlocked(false);
+  }, []);
+
+  if (!isUnlocked) {
+    return <LockScreen onUnlock={handleUnlock} />;
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F4F6F8]">
@@ -324,6 +341,7 @@ export default function App() {
           onRestoreData={handleRestoreData}
           feedbackMessage={feedback}
           onDismissFeedback={() => setFeedback(null)}
+          onLockApp={handleLock}
         />
       )}
 
