@@ -12,6 +12,7 @@ import {
   formatCountdown,
   isAnswerCorrect,
   resolveQuestionCommit,
+  shouldRecordFocusExit,
   validateAndNormalizePaper,
 } from './scoring';
 import { SAMPLE_TEST_01_RAW } from '../data/sampleTest';
@@ -350,3 +351,14 @@ test('evaluateExamAttempt separates wall-clock totalTimeSeconds from focused act
   assert.equal(analysis.slowestQuestion?.qNo, 2);
   assert.equal(analysis.maxQuestionTimeSeconds, 120);
 });
+
+test('shouldRecordFocusExit ignores transient sub-1.0s blur blips but records real exits and hidden tabs', () => {
+  assert.equal(shouldRecordFocusExit(0.2, false, false), false);
+  assert.equal(shouldRecordFocusExit(0.3, false, false), false);
+  assert.equal(shouldRecordFocusExit(0.9, false, false), false);
+  assert.equal(shouldRecordFocusExit(1.0, false, false), true);
+  assert.equal(shouldRecordFocusExit(2.4, false, false), true);
+  assert.equal(shouldRecordFocusExit(0.2, true, false), true);
+  assert.equal(shouldRecordFocusExit(0.1, false, true), true);
+});
+

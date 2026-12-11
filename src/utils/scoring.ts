@@ -637,3 +637,22 @@ export function formatDurationShort(seconds: number): string {
   const remMins = mins % 60;
   return `${hrs}h ${remMins}m`;
 }
+
+export const MIN_TRANSIENT_BLUR_SECONDS = 1.0;
+
+/**
+ * Determines whether a focus-away interval should be recorded as a real FocusExitEvent.
+ * Transient sub-1.0s `window.blur` blips (e.g., mobile browser chrome/system overlays)
+ * are ignored unless the document actually became hidden or triggered an auto-submit timeout.
+ */
+export function shouldRecordFocusExit(
+  durationSeconds: number,
+  wasDocumentHidden: boolean,
+  isAutoSubmit = false
+): boolean {
+  if (isAutoSubmit || wasDocumentHidden) {
+    return true;
+  }
+  return durationSeconds >= MIN_TRANSIENT_BLUR_SECONDS;
+}
+

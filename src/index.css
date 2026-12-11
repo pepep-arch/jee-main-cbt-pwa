@@ -7,6 +7,11 @@
 }
 
 @layer base {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #F4F6F8;
@@ -23,7 +28,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Ensure KaTeX display formulas and embedded diagrams never overflow on portrait mobile */
+/* Ensure KaTeX inline/display formulas and embedded diagrams never clip on portrait mobile */
+.math-content {
+  overflow-x: auto;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.math-content .katex {
+  max-width: 100%;
+}
+
 .math-content .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
@@ -37,13 +52,20 @@
   width: auto;
   height: auto;
   object-fit: contain;
+  cursor: zoom-in;
+  border-radius: 0.5rem;
+  transition: opacity 150ms ease;
+}
+
+.math-content img:hover {
+  opacity: 0.92;
 }
 
 button[role="radio"] .math-content img {
   max-height: 120px;
 }
 
-.math-content svg {
+.math-content svg:not(.katex svg) {
   display: block;
   width: 100%;
   height: auto;

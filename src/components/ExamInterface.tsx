@@ -25,6 +25,7 @@ import {
   evaluateStrictExitTimeout,
   formatCountdown,
   resolveQuestionCommit,
+  shouldRecordFocusExit,
 } from '../utils/scoring';
 import {
   getStrictExitTimestamp,
@@ -34,6 +35,7 @@ import {
 import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
 import { MathContent } from './MathContent';
 import { NumericKeypad } from './NumericKeypad';
+import { OfflineHeaderBadge } from './PWAInstallButton';
 import { PaletteSymbol } from './PaletteSymbol';
 import { SubmitExamModal } from './SubmitExamModal';
 
@@ -76,6 +78,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     typeof document === 'undefined' ? true : document.visibilityState === 'visible'
   );
   const exitActiveSinceRef = useRef<number | null>(null);
+  const exitWasDocumentHiddenRef = useRef<boolean>(false);
   const strictTimerRef = useRef<number | null>(null);
 
   const currentQuestion = paper.questions[session.currentQuestionIndex] ?? paper.questions[0];
@@ -230,21 +233,26 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
   // Strict Mode & Standard Mode Focus Exit Monitor (visibilitychange, blur, pagehide)
   useEffect(() => {
-    const startExit = () => {
+    const startExit = (triggeredByHidden = false) => {
       isAppFocusedRef.current = false;
+      if (triggeredByHidden) {
+        exitWasDocumentHiddenRef.current = true;
+      }
       if (submittedRef.current || exitActiveSinceRef.current !== null) return;
       const now = Date.now();
       exitActiveSinceRef.current = now;
+      exitWasDocumentHiddenRef.current =
+        triggeredByHidden || document.visibilityState === 'hidden';
 
       const snap = sessionRef.current;
-      // Synchronously persist exit timestamp to localStorage + IndexedDB
+      // Synchronously persist exit timestamp to localStorage + IndexedDB for crash/reopen recovery
+      // without prematurely incrementing focusExitCount for transient < 1.0s mobile blur blips.
       setStrictExitTimestamp(snap.sessionId, now);
 
       setSession((prev) => {
         const updated: InProgressExam = {
           ...prev,
           strictExitStartedAt: now,
-          focusExitCount: prev.focusExitCount + 1,
           lastSavedAt: now,
         };
         void saveInProgressExam(updated);
@@ -270,6 +278,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               durationSeconds: check.elapsedSeconds,
             };
             exitActiveSinceRef.current = null;
+            exitWasDocumentHiddenRef.current = false;
             finalizeSubmit(true, 'strict_mode_exit_timeout_30s', [ev]);
           }
         }, 1000);
@@ -280,7 +289,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       isAppFocusedRef.current = document.visibilityState === 'visible';
       if (submittedRef.current || exitActiveSinceRef.current === null) return;
       const startedAt = exitActiveSinceRef.current;
+      const wasHidden = exitWasDocumentHiddenRef.current;
       exitActiveSinceRef.current = null;
+      exitWasDocumentHiddenRef.current = false;
 
       if (strictTimerRef.current !== null) {
         window.clearInterval(strictTimerRef.current);
@@ -304,10 +315,25 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         return;
       }
 
+      if (!shouldRecordFocusExit(durationSeconds, wasHidden, false)) {
+        // Ignore transient < 1.0s window.blur blips from mobile browser chrome/dialogs
+        setSession((prev) => {
+          const updated: InProgressExam = {
+            ...prev,
+            strictExitStartedAt: null,
+            lastSavedAt: now,
+          };
+          void saveInProgressExam(updated);
+          return updated;
+        });
+        return;
+      }
+
       setSession((prev) => {
         const updated: InProgressExam = {
           ...prev,
           strictExitStartedAt: null,
+          focusExitCount: prev.focusExitCount + 1,
           focusExitEvents: [...prev.focusExitEvents, exitEvent],
           lastSavedAt: now,
         };
@@ -315,7 +341,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         return updated;
       });
 
-      if (snap.strictMode && durationSeconds >= 0.3) {
+      if (snap.strictMode) {
         setStrictWarningSeconds(durationSeconds);
       }
     };
@@ -323,7 +349,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         isAppFocusedRef.current = false;
-        startExit();
+        startExit(true);
       } else if (document.visibilityState === 'visible') {
         isAppFocusedRef.current = true;
         endExit();
@@ -332,7 +358,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
     const handleBlur = () => {
       isAppFocusedRef.current = false;
-      startExit();
+      startExit(false);
     };
     const handleFocus = () => {
       isAppFocusedRef.current = true;
@@ -341,7 +367,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
     const handlePageHide = () => {
       isAppFocusedRef.current = false;
-      startExit();
+      startExit(true);
       void saveInProgressExam({ ...sessionRef.current, lastSavedAt: Date.now() });
     };
 
@@ -619,7 +645,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   );
 
   return (
-    <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden bg-[#F4F6F8]">
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
       {/* Top NTA CBT Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E3A8A] text-white">
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
@@ -637,6 +663,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 <span className="hidden sm:inline">Strict Mode</span>
               </span>
             )}
+            <span className="hidden lg:inline-flex shrink-0">
+              <OfflineHeaderBadge variant="dark" />
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -733,8 +762,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       {/* Main Split Workspace: Left Question Stage (~70%) + Right Collapsible Palette (~30%) */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left Question Column */}
-        <main className="flex flex-1 flex-col overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col p-4 sm:p-6">
+        <main className="flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-none">
+          <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-1 flex-col p-4 sm:p-6">
             {/* Question Header Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -760,16 +789,16 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             </div>
 
             {/* Question Card Body */}
-            <div className="flex-1 rounded-b-xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-5 sm:p-6">
               <MathContent
                 html={currentQuestion.questionHtml}
-                className="text-base sm:text-[17px]"
+                className="min-w-0 text-base sm:text-[17px]"
               />
 
               {/* Section A: MCQ Options */}
               {currentQuestion.type === 'MCQ' ? (
                 <div
-                  className="mt-6 space-y-3"
+                  className="mt-6 space-y-3 min-w-0"
                   role="radiogroup"
                   aria-label={`Options for Question ${currentQuestion.qNo}`}
                 >
@@ -782,7 +811,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                         role="radio"
                         aria-checked={selected}
                         onClick={() => setDraftAnswer(opt.key)}
-                        className={`flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
+                        className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
                           selected
                             ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
                             : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
@@ -797,7 +826,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                         >
                           {opt.key}
                         </span>
-                        <MathContent html={opt.html} className="flex-1 text-sm sm:text-base" />
+                        <MathContent html={opt.html} className="min-w-0 flex-1 text-sm sm:text-base" />
                       </button>
                     );
                   })}

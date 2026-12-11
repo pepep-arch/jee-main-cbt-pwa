@@ -8,21 +8,17 @@ import {
   Clock,
   FileDown,
   FileUp,
-  Gauge,
-  Loader2,
   ShieldAlert,
-  WifiOff,
 } from 'lucide-react';
 import type {
-  AttemptDecisionResult,
   ExamAttempt,
   ImportedAnalysis,
-  QuestionDecisionResult,
+  Question,
   QuestionResultStatus,
+  QuestionTelemetry,
   SubjectName,
 } from '../types/exam';
 import { computeTimewiseAnalysis, formatDurationShort } from '../utils/scoring';
-import { useOnlineStatus } from '../hooks/usePWA';
 import { MathContent } from './MathContent';
 
 interface AttemptReviewProps {
@@ -33,22 +29,6 @@ interface AttemptReviewProps {
   onImportAnalysis: (attemptId: string, file: File) => Promise<void>;
 }
 
-const BOTTLENECK_LABELS: Record<string, string> = {
-  conceptual_gaps: 'Conceptual & Syllabus Gaps',
-  negative_marking: 'Negative Marking Drag',
-  time_management: 'Time Allocation & Pacing',
-  focus_discipline: 'Focus & Exam Discipline',
-  balanced_strong: 'Balanced High Performance',
-};
-
-const ERROR_CATEGORY_LABELS: Record<string, string> = {
-  concept_gap: 'Concept Gap',
-  rushed_silly_error: 'Rushed / Silly Error',
-  time_sink_trap: 'Time-Sink Trap',
-  strategic_skip: 'Strategic Skip',
-  mastered_clean: 'Mastered Cleanly',
-};
-
 export const AttemptReview: React.FC<AttemptReviewProps> = ({
   attempt,
   analyses,
@@ -56,7 +36,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   onExportResult,
   onImportAnalysis,
 }) => {
-  const isOnline = useOnlineStatus();
   const analysisInputRef = useRef<HTMLInputElement>(null);
 
   const [activeView, setActiveView] = useState<'scorecard' | 'analysis'>('scorecard');
@@ -69,19 +48,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
   const [timeSubjectFilter, setTimeSubjectFilter] = useState<'All' | SubjectName>('All');
   const [timeStatusFilter, setTimeStatusFilter] = useState<'All' | QuestionResultStatus>('All');
-
-  // Gemini Decision 1 calibrated rubric state (attempt-level + per-question)
-  const [attemptDecision, setAttemptDecision] = useState<AttemptDecisionResult | null>(null);
-  const [decisionLoading, setDecisionLoading] = useState(false);
-  const [decisionError, setDecisionError] = useState<string | null>(null);
-
-  const [questionDecisions, setQuestionDecisions] = useState<
-    Record<string, QuestionDecisionResult>
-  >({});
-  const [questionDecisionLoading, setQuestionDecisionLoading] = useState<Record<string, boolean>>(
-    {}
-  );
-  const [questionDecisionError, setQuestionDecisionError] = useState<Record<string, string>>({});
 
   const questionLookup = useMemo(() => {
     const map = new Map(attempt.paperSnapshot.questions.map((q) => [q.id, q]));
@@ -124,94 +90,52 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     });
   };
 
-  const runAttemptDecision = async () => {
-    if (!isOnline) return;
-    setDecisionLoading(true);
-    setDecisionError(null);
-    try {
-      const res = await fetch('/api/decisions/triage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'attempt',
-          summary: {
-            paperTitle: attempt.paperTitle,
-            totalScore: attempt.totalScore,
-            maxMarks: attempt.maxMarks,
-            accuracyPercent: attempt.accuracy,
-            correct: attempt.totalCorrect,
-            wrong: attempt.totalWrong,
-            unattempted: attempt.totalUnattempted,
-            totalTimeMinutes: Number((attempt.totalTimeSeconds / 60).toFixed(1)),
-            strictMode: attempt.strictMode,
-            autoSubmitted: attempt.autoSubmitted,
-            autoSubmitReason: attempt.autoSubmitReason,
-            focusExitCount: attempt.focusExitCount,
-            subjects: attempt.subjectStats,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Calibrated rubric evaluation failed.');
-      }
-      setAttemptDecision(data as AttemptDecisionResult);
-    } catch (err) {
-      setDecisionError(err instanceof Error ? err.message : 'Unable to evaluate attempt.');
-    } finally {
-      setDecisionLoading(false);
-    }
-  };
+  const renderExpandedSolutionPanel = (row: QuestionTelemetry, fullQ: Question) => (
+    <div className="min-w-0 space-y-4">
+      <div className="min-w-0">
+        <p className="mb-1.5 text-xs font-semibold text-slate-500">
+          Question {fullQ.qNo} · {fullQ.subject} · {fullQ.chapter} ({fullQ.topic})
+        </p>
+        <MathContent html={fullQ.questionHtml} className="min-w-0 text-sm sm:text-base" />
+      </div>
 
-  const runQuestionDecision = async (qId: string) => {
-    if (!isOnline) return;
-    const row = attempt.questionTelemetry.find((r) => r.questionId === qId);
-    const fullQ = questionLookup.get(qId);
-    if (!row || !fullQ) return;
+      {fullQ.type === 'MCQ' && fullQ.options.length > 0 && (
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+          {fullQ.options.map((opt) => {
+            const isKey = opt.key === fullQ.correctAnswer;
+            const isChosen = opt.key === row.selectedAnswer;
+            let boxClass = 'border-slate-200 bg-white';
+            if (isKey) {
+              boxClass = 'border-emerald-400 bg-emerald-50/80';
+            } else if (isChosen && !isKey) {
+              boxClass = 'border-red-300 bg-red-50/80';
+            }
+            return (
+              <div
+                key={opt.key}
+                className={`flex min-w-0 items-start gap-2.5 rounded-lg border p-3 text-sm ${boxClass}`}
+              >
+                <span className="mt-0.5 shrink-0 font-mono text-xs font-bold text-slate-700">
+                  ({opt.key})
+                </span>
+                <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
+                {isKey && (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A]" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-    setQuestionDecisionLoading((prev) => ({ ...prev, [qId]: true }));
-    setQuestionDecisionError((prev) => {
-      const next = { ...prev };
-      delete next[qId];
-      return next;
-    });
-
-    try {
-      const res = await fetch('/api/decisions/triage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'question',
-          questionContext: {
-            qNo: row.qNo,
-            subject: row.subject,
-            section: row.section,
-            type: row.type,
-            chapter: row.chapter,
-            topic: row.topic,
-            status: row.status,
-            marks: row.marks,
-            activeTimeSeconds: row.activeTimeSeconds,
-            visitCount: row.visitCount,
-            markedForReview: row.markedForReview,
-            questionExcerpt: fullQ.questionHtml.replace(/<[^>]+>/g, ' ').slice(0, 400),
-          },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Question classification failed.');
-      }
-      setQuestionDecisions((prev) => ({ ...prev, [qId]: data as QuestionDecisionResult }));
-    } catch (err) {
-      setQuestionDecisionError((prev) => ({
-        ...prev,
-        [qId]: err instanceof Error ? err.message : 'Classification failed.',
-      }));
-    } finally {
-      setQuestionDecisionLoading((prev) => ({ ...prev, [qId]: false }));
-    }
-  };
+      <div className="min-w-0 rounded-lg border border-blue-200 bg-white p-3.5 sm:p-4">
+        <p className="mb-1.5 text-xs font-bold text-[#1E3A8A]">
+          Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
+        </p>
+        <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] pb-12">
@@ -476,141 +400,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </div>
                 )}
               </div>
-            </section>
-
-            {/* Calibrated Exam Readiness & Bottleneck Rubric (Gemini Decision 1) */}
-            <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Calibrated Readiness &amp; Bottleneck Scoring
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Runs calibrated rubric scoring and bottleneck classification over your attempt telemetry when online.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={!isOnline || decisionLoading}
-                  onClick={runAttemptDecision}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {decisionLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : !isOnline ? (
-                    <WifiOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Gauge className="h-3.5 w-3.5" />
-                  )}
-                  {attemptDecision ? 'Re-evaluate Rubric' : 'Run Calibrated Rubric'}
-                </button>
-              </div>
-
-              {decisionError && (
-                <div
-                  role="alert"
-                  className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
-                >
-                  {decisionError}
-                </div>
-              )}
-
-              {attemptDecision && (
-                <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-                  {/* Readiness Rubric Score */}
-                  {attemptDecision.answers.readiness_band && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-                      <p className="text-xs font-semibold text-slate-500">Readiness Tier</p>
-                      <p className="mt-1 font-mono text-xl font-bold text-[#1E3A8A] tabular-nums">
-                        {(
-                          (attemptDecision.answers.readiness_band.score /
-                            Math.max(1, attemptDecision.readinessCriteria.length - 1)) *
-                          100
-                        ).toFixed(0)}
-                        %{' '}
-                        <span className="text-xs font-normal text-slate-500">
-                          (index {attemptDecision.answers.readiness_band.score.toFixed(2)} /{' '}
-                          {attemptDecision.readinessCriteria.length - 1})
-                        </span>
-                      </p>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
-                        {
-                          attemptDecision.answers.readiness_band.legend[
-                            String(Math.round(attemptDecision.answers.readiness_band.score))
-                          ]
-                        }
-                      </p>
-                      <p className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
-                        Confidence: {(attemptDecision.answers.readiness_band.confidence * 100).toFixed(1)}%
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Primary Bottleneck */}
-                  {attemptDecision.answers.primary_bottleneck && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-                      <p className="text-xs font-semibold text-slate-500">Primary Bottleneck</p>
-                      <p className="mt-1 text-base font-bold text-slate-900">
-                        {BOTTLENECK_LABELS[attemptDecision.answers.primary_bottleneck.choice] ??
-                          attemptDecision.answers.primary_bottleneck.choice}
-                      </p>
-                      <div className="mt-2.5 space-y-1.5">
-                        {Object.entries(attemptDecision.answers.primary_bottleneck.probabilities)
-                          .sort(([, a], [, b]) => b - a)
-                          .slice(0, 3)
-                          .map(([key, prob]) => (
-                            <div key={key} className="space-y-0.5">
-                              <div className="flex justify-between text-[11px] text-slate-600">
-                                <span>{BOTTLENECK_LABELS[key] ?? key}</span>
-                                <span className="font-mono tabular-nums">
-                                  {(prob * 100).toFixed(1)}%
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                                <div
-                                  className="h-full rounded-full bg-[#1E3A8A]"
-                                  style={{ width: `${Math.min(100, prob * 100)}%` }}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Strict Mode Temperament & Priority Subject */}
-                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-                    {attemptDecision.answers.strict_mode_ready && (
-                      <div>
-                        <p className="text-xs font-semibold text-slate-500">
-                          Exam-Hall Temperament Check
-                        </p>
-                        <p className="mt-1 font-mono text-base font-bold text-[#16A34A] tabular-nums">
-                          P(Ready) = {(attemptDecision.answers.strict_mode_ready.noul * 100).toFixed(1)}%
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {attemptDecision.answers.strict_mode_ready.noul >= 0.5
-                            ? 'Disciplined pacing & focus control'
-                            : 'Needs stricter focus & guessing discipline'}
-                        </p>
-                      </div>
-                    )}
-                    {attemptDecision.answers.subject_priority && (
-                      <div className="border-t border-slate-200 pt-2.5">
-                        <p className="text-xs font-semibold text-slate-500">
-                          Next 7-Day Subject Priority
-                        </p>
-                        <p className="mt-0.5 text-sm font-bold text-[#1E3A8A]">
-                          {attemptDecision.answers.subject_priority.choice}{' '}
-                          <span className="font-mono text-xs font-normal text-slate-500 tabular-nums">
-                            ({(attemptDecision.answers.subject_priority.confidence * 100).toFixed(0)}%)
-                          </span>
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
             </section>
 
             {/* Timewise Question Analysis */}
@@ -919,8 +708,89 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
-              {/* Questions Table / Accordion */}
-              <div className="mt-4 overflow-x-auto">
+              {/* Mobile (< md) Stacked Full-Width Cards so Expanded Solutions Never Clip */}
+              <div className="mt-4 space-y-3 md:hidden">
+                {filteredTelemetry.map((row) => {
+                  const isExpanded = expandedQuestionIds.has(row.questionId);
+                  const fullQ = questionLookup.get(row.questionId);
+
+                  return (
+                    <article
+                      key={row.questionId}
+                      className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+                    >
+                      <div className="p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                                Q.{row.qNo}
+                              </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                                Sec {row.section}
+                              </span>
+                              <span className="text-xs font-medium text-slate-600">
+                                {row.subject}
+                              </span>
+                            </div>
+                            <p className="mt-1 truncate text-xs text-slate-500">{row.chapter}</p>
+                          </div>
+
+                          <span
+                            className={`shrink-0 font-mono text-sm font-bold tabular-nums ${
+                              row.status === 'correct'
+                                ? 'text-[#16A34A]'
+                                : row.status === 'wrong'
+                                  ? 'text-[#DC2626]'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {row.marks > 0 ? `+${row.marks}` : row.marks}
+                          </span>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+                            <span>
+                              Ans: <strong className="text-slate-900">{row.selectedAnswer || '—'}</strong>
+                            </span>
+                            <span>
+                              Key: <strong className="text-[#16A34A]">{row.correctAnswer}</strong>
+                            </span>
+                            <span>{formatDurationShort(row.activeTimeSeconds)}</span>
+                            <span>
+                              {row.visitCount} {row.visitCount === 1 ? 'visit' : 'visits'}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleQuestion(row.questionId)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 whitespace-nowrap shrink-0"
+                          >
+                            Solution
+                            {isExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && fullQ && (
+                        <div className="min-w-0 border-t border-slate-200 bg-slate-50/80 p-3.5">
+                          {renderExpandedSolutionPanel(row, fullQ)}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* Desktop (>= md) Questions Table / Accordion */}
+              <div className="mt-4 hidden overflow-x-auto md:block">
                 <table className="w-full min-w-[740px] border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -940,9 +810,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     {filteredTelemetry.map((row) => {
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
-                      const qDecision = questionDecisions[row.questionId];
-                      const qLoading = Boolean(questionDecisionLoading[row.questionId]);
-                      const qError = questionDecisionError[row.questionId];
 
                       return (
                         <React.Fragment key={row.questionId}>
@@ -1000,98 +867,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                           {isExpanded && fullQ && (
                             <tr className="bg-slate-50/80">
                               <td colSpan={10} className="p-4 sm:p-5">
-                                <div className="space-y-4">
-                                  <div>
-                                    <p className="mb-1.5 text-xs font-semibold text-slate-500">
-                                      Question {fullQ.qNo} · {fullQ.subject} · {fullQ.chapter} (
-                                      {fullQ.topic})
-                                    </p>
-                                    <MathContent html={fullQ.questionHtml} className="text-sm sm:text-base" />
-                                  </div>
-
-                                  {fullQ.type === 'MCQ' && fullQ.options.length > 0 && (
-                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                      {fullQ.options.map((opt) => {
-                                        const isKey = opt.key === fullQ.correctAnswer;
-                                        const isChosen = opt.key === row.selectedAnswer;
-                                        let boxClass = 'border-slate-200 bg-white';
-                                        if (isKey) {
-                                          boxClass = 'border-emerald-400 bg-emerald-50/80';
-                                        } else if (isChosen && !isKey) {
-                                          boxClass = 'border-red-300 bg-red-50/80';
-                                        }
-                                        return (
-                                          <div
-                                            key={opt.key}
-                                            className={`flex items-start gap-2.5 rounded-lg border p-3 text-sm ${boxClass}`}
-                                          >
-                                            <span className="font-mono text-xs font-bold text-slate-700 mt-0.5">
-                                              ({opt.key})
-                                            </span>
-                                            <MathContent html={opt.html} className="flex-1 text-sm" />
-                                            {isKey && (
-                                              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A]" />
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-
-                                  <div className="rounded-lg border border-blue-200 bg-white p-4">
-                                    <p className="mb-1.5 text-xs font-bold text-[#1E3A8A]">
-                                      Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
-                                    </p>
-                                    <MathContent html={fullQ.solutionHtml} className="text-sm" />
-                                  </div>
-
-                                  {/* Per-question Gemini Decision 1 Mistake Triage */}
-                                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-                                    <div className="text-xs text-slate-600">
-                                      {qDecision?.answers.error_category ? (
-                                        <span className="font-medium text-slate-800">
-                                          Calibrated Triage:{' '}
-                                          <strong className="text-[#1E3A8A]">
-                                            {ERROR_CATEGORY_LABELS[
-                                              qDecision.answers.error_category.choice
-                                            ] ?? qDecision.answers.error_category.choice}
-                                          </strong>{' '}
-                                          (
-                                          {(
-                                            qDecision.answers.error_category.confidence * 100
-                                          ).toFixed(0)}
-                                          % conf.)
-                                          {qDecision.answers.needs_reattempt && (
-                                            <>
-                                              {' · '}Error Notebook Priority:{' '}
-                                              <strong className="font-mono">
-                                                {(
-                                                  qDecision.answers.needs_reattempt.noul * 100
-                                                ).toFixed(0)}
-                                                %
-                                              </strong>
-                                            </>
-                                          )}
-                                        </span>
-                                      ) : qError ? (
-                                        <span className="text-red-700">{qError}</span>
-                                      ) : (
-                                        <span>
-                                          Optional: Classify error pattern &amp; re-attempt priority via Decision API.
-                                        </span>
-                                      )}
-                                    </div>
-                                    <button
-                                      type="button"
-                                      disabled={!isOnline || qLoading}
-                                      onClick={() => runQuestionDecision(row.questionId)}
-                                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-                                    >
-                                      {qLoading && <Loader2 className="h-3 w-3 animate-spin" />}
-                                      Classify Error
-                                    </button>
-                                  </div>
-                                </div>
+                                {renderExpandedSolutionPanel(row, fullQ)}
                               </td>
                             </tr>
                           )}

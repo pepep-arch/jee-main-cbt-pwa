@@ -37,7 +37,6 @@ import { Dashboard } from './components/Dashboard';
 import { InstructionsScreen } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
-import { OfflineToast } from './components/PWAInstallButton';
 import { LockScreen } from './components/LockScreen';
 import { persistSessionUnlocked, readSessionUnlocked } from './utils/entryLock';
 
@@ -388,8 +387,6 @@ export default function App() {
           />
         );
       })()}
-
-      <OfflineToast />
     </>
   );
 }

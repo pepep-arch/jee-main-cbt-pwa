@@ -26,7 +26,7 @@ import {
   formatCountdown,
   formatDurationShort,
 } from '../utils/scoring';
-import { PWAInstallButton } from './PWAInstallButton';
+import { OfflineHeaderBadge, PWAInstallButton } from './PWAInstallButton';
 import { ScoreAccuracyChart } from './ScoreAccuracyChart';
 
 interface DashboardProps {
@@ -152,6 +152,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <OfflineHeaderBadge />
             <PWAInstallButton />
             <button
               type="button"
