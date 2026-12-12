@@ -6,16 +6,14 @@ import {
   ChevronDown,
   Clock,
   FolderUp,
-  LogIn,
-  Mail,
   MonitorCheck,
   WifiOff,
 } from 'lucide-react';
 import { MathContent } from './MathContent';
-import { ACCESS_REQUEST_EMAIL, RequestAccessModal } from './RequestAccessModal';
+import { SUPPORT_EMAIL } from '../utils/bugReportEmail';
 
 interface LandingPageProps {
-  onSignIn: () => void;
+  onStartPractising: () => void;
 }
 
 interface PreviewSample {
@@ -115,23 +113,24 @@ const FEATURES = [
   },
 ] as const;
 
-const ACCESS_STEPS = [
+const START_STEPS = [
   {
     step: '01',
-    title: 'Request your username',
-    description: `Email ${ACCESS_REQUEST_EMAIL} with your name and target JEE year to request invite-only access.`,
+    title: 'Open the app right away',
+    description:
+      'Tap Start Practising to open your dashboard immediately—no account, username, or password needed.',
   },
   {
     step: '02',
-    title: 'Receive your authorized username',
+    title: 'Pick or import a mock paper',
     description:
-      'Once approved, your personal username is enabled and sent directly back to your email address.',
+      'Try the built-in sample paper right away, or import your own 75-question practice papers onto your device.',
   },
   {
     step: '03',
-    title: 'Set your password & start practicing',
+    title: 'Practise & review your score',
     description:
-      'Tap Sign In, create your own offline password on your device once, and start taking full NTA-style mocks.',
+      'Take timed NTA-style mocks even without internet, then inspect subject scores, accuracy, and solutions.',
   },
 ] as const;
 
@@ -147,8 +146,9 @@ const FAQS = [
       'It follows the NTA-style 75-question JEE Main Paper 1 format (25 questions each in Physics, Chemistry, and Mathematics: 20 Section A MCQs + 5 compulsory Section B Numericals), timed at 180 minutes with +4 / −1 marking for both MCQs and Numericals.',
   },
   {
-    question: 'How do I get an authorized username to try the app?',
-    answer: `Access is currently invite-only. Tap "Request Access" to email ${ACCESS_REQUEST_EMAIL} with your name and target JEE year. Once your username is added, return to this site, tap "Sign In", and set your own password on your device.`,
+    question: 'Do I need an account or password to use the app?',
+    answer:
+      'No. The app is free and open to everyone with no sign-up, username, or password required. Your papers, attempts, and scores stay saved privately on your own device.',
   },
   {
     question: 'Which devices and screen sizes are supported?',
@@ -157,8 +157,7 @@ const FAQS = [
   },
 ] as const;
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
-  const [requestModalOpen, setRequestModalOpen] = useState(false);
+export const LandingPage: React.FC<LandingPageProps> = ({ onStartPractising }) => {
   const [activeSubjectIndex, setActiveSubjectIndex] = useState(0);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({
     Physics: 'A',
@@ -215,22 +214,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
             </a>
           </nav>
 
-          {/* Header Actions */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Header Action */}
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
-              onClick={() => setRequestModalOpen(true)}
-              className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0F2942] sm:px-3.5 sm:py-2 sm:text-sm whitespace-nowrap"
+              onClick={onStartPractising}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:px-4 sm:py-2 sm:text-sm whitespace-nowrap"
             >
-              Request Access
-            </button>
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:px-4 sm:py-2 sm:text-sm whitespace-nowrap"
-            >
-              <LogIn className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
-              Sign In
+              Start Practising
+              <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -259,28 +251,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
                 Full 75-question mocks with a 3-hour timer, question palette and offline practice.
               </p>
 
-              {/* Dual CTAs */}
+              {/* Primary CTA */}
               <div className="mt-4 flex flex-col gap-2.5 sm:mt-7 sm:flex-row sm:items-center sm:gap-3">
                 <button
                   type="button"
-                  onClick={onSignIn}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#172D6E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 sm:py-3 whitespace-nowrap"
+                  onClick={onStartPractising}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#172D6E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 sm:px-6 sm:py-3 whitespace-nowrap"
                 >
-                  Sign In
+                  Start Practising
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRequestModalOpen(true)}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 sm:py-3 whitespace-nowrap"
-                >
-                  <Mail className="h-4 w-4 text-[#1E3A8A]" aria-hidden="true" />
-                  Request Access via Email
                 </button>
               </div>
 
               <p className="mt-2 text-xs font-medium text-slate-500">
-                Free · Invite-only
+                Free · No account required
               </p>
 
               {/* Quiet Unboxed Spec Metadata (desktop/tablet only) */}
@@ -522,7 +506,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
           </div>
         </section>
 
-        {/* How Access Works (3-Step Strip) */}
+        {/* How It Works (3-Step Strip) */}
         <section
           id="how-it-works"
           className="border-y border-slate-200 bg-white py-14 lg:py-16"
@@ -530,23 +514,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div className="max-w-xl">
-                <p className="font-mono text-xs font-semibold text-[#1E3A8A]">How Access Works</p>
+                <p className="font-mono text-xs font-semibold text-[#1E3A8A]">How It Works</p>
                 <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#0F2942] [text-wrap:balance] sm:text-3xl">
                   Get started in three simple steps
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setRequestModalOpen(true)}
-                className="inline-flex w-fit items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#0F2942] transition-colors hover:bg-slate-50 whitespace-nowrap"
+                onClick={onStartPractising}
+                className="inline-flex w-fit items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
               >
-                <Mail className="h-4 w-4 text-[#1E3A8A]" aria-hidden="true" />
-                Request Access
+                Start Practising
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
             <ol className="mt-8 grid gap-6 md:grid-cols-3">
-              {ACCESS_STEPS.map((item) => (
+              {START_STEPS.map((item) => (
                 <li
                   key={item.step}
                   className="rounded-xl border border-slate-200 bg-[#F4F6F8] p-6"
@@ -621,12 +605,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Free · Invite-only · Contact:{' '}
+              Free · Open to all · Contact:{' '}
               <a
-                href={`mailto:${ACCESS_REQUEST_EMAIL}`}
+                href={`mailto:${SUPPORT_EMAIL}`}
                 className="font-mono text-slate-700 underline underline-offset-2 hover:text-[#1E3A8A]"
               >
-                {ACCESS_REQUEST_EMAIL}
+                {SUPPORT_EMAIL}
               </a>
             </p>
             <p className="text-xs text-slate-500">
@@ -637,28 +621,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setRequestModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
-            >
-              Request Access
-            </button>
-            <button
-              type="button"
-              onClick={onSignIn}
+              onClick={onStartPractising}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
             >
-              Sign In
+              Start Practising
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
       </footer>
-
-      {requestModalOpen && (
-        <RequestAccessModal
-          onClose={() => setRequestModalOpen(false)}
-          onGoToSignIn={onSignIn}
-        />
-      )}
     </div>
   );
 };

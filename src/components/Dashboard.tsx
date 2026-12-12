@@ -7,8 +7,6 @@ import {
   Download,
   FileDown,
   FileUp,
-  KeyRound,
-  Lock,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -30,16 +28,13 @@ import {
   formatCountdown,
   formatDurationShort,
 } from '../utils/scoring';
-import { type AuthorizedUsername } from '../utils/entryLock';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { BugReportsDrawer } from './BugReportsDrawer';
-import { ChangePasswordModal } from './ChangePasswordModal';
 import { ExportResultModal } from './ExportResultModal';
 import { OfflineHeaderBadge, PWAInstallButton } from './PWAInstallButton';
 import { ScoreAccuracyChart } from './ScoreAccuracyChart';
 
 interface DashboardProps {
-  currentUser: AuthorizedUsername;
   papers: TestPaper[];
   attempts: ExamAttempt[];
   analyses: ImportedAnalysis[];
@@ -64,14 +59,11 @@ interface DashboardProps {
   onDownloadAllBugReports: () => void;
   onDeleteBugReport: (reportId: string) => void;
   onClearAllBugReports: () => void;
-  onPasswordChanged: () => void;
   feedbackMessage: { type: 'success' | 'warning' | 'error'; text: string } | null;
   onDismissFeedback: () => void;
-  onLockApp: () => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
-  currentUser,
   papers,
   attempts,
   analyses,
@@ -96,10 +88,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDownloadAllBugReports,
   onDeleteBugReport,
   onClearAllBugReports,
-  onPasswordChanged,
   feedbackMessage,
   onDismissFeedback,
-  onLockApp,
 }) => {
   const [activeTab, setActiveTab] = useState<'history' | 'library'>('history');
   const [pendingAnalysisAttemptId, setPendingAnalysisAttemptId] = useState<string | null>(null);
@@ -108,7 +98,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   >(null);
   const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   const testFileInputRef = useRef<HTMLInputElement>(null);
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
@@ -208,24 +197,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#1E3A8A] sm:h-9 sm:w-9"
             >
               <Bug className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setChangePasswordOpen(true)}
-              aria-label="Change password"
-              title="Change password"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F2942] sm:h-9 sm:w-9"
-            >
-              <KeyRound className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onLockApp}
-              aria-label="Lock app"
-              title="Lock app"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F2942] sm:h-9 sm:w-9"
-            >
-              <Lock className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -759,15 +730,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onDownloadAllReports={onDownloadAllBugReports}
           onDeleteReport={onDeleteBugReport}
           onClearAllReports={onClearAllBugReports}
-        />
-      )}
-
-      {/* Change Password Modal */}
-      {changePasswordOpen && (
-        <ChangePasswordModal
-          currentUser={currentUser}
-          onClose={() => setChangePasswordOpen(false)}
-          onPasswordChanged={onPasswordChanged}
         />
       )}
     </div>

@@ -2,12 +2,6 @@ import type { BugReport } from '../types/exam';
 
 export const SUPPORT_EMAIL = 'jeeanalysis25@gmail.com';
 
-export const ACCESS_REQUEST_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
-  'Request Access - JEE Main CBT App'
-)}&body=${encodeURIComponent(
-  'Hi,\n\nI would like to request a username to try the JEE Main CBT Mock Test App.\n\nName: \nTarget JEE Year: '
-)}`;
-
 const MAX_MAILTO_URL_LENGTH = 1900;
 
 function truncateForMailto(text: string, maxChars: number): string {

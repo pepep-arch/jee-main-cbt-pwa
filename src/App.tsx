@@ -46,17 +46,32 @@ import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { BugReportModal } from './components/BugReportModal';
 import { LandingPage } from './components/LandingPage';
-import { LockScreen } from './components/LockScreen';
-import {
-  type AuthorizedUsername,
-  isReturningDeviceUser,
-  markReturningDeviceUser,
-  persistSessionUnlocked,
-  readSessionUnlocked,
-  readSessionUser,
-} from './utils/entryLock';
 import { consumeOverlayPopstate } from './utils/historyNav';
 import { pwaUpdateController } from './utils/pwaUpdate';
+
+const ENTERED_APP_STORAGE_KEY = 'jee_cbt_entered_app';
+
+function hasEnteredAppBefore(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.localStorage.getItem(ENTERED_APP_STORAGE_KEY) === '1' ||
+      window.localStorage.getItem('jee_cbt_seeded_v1') === '1' ||
+      window.localStorage.getItem('jee_cbt_returning_user') === 'true'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function markEnteredApp(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ENTERED_APP_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
 
 type AppView =
   | { name: 'dashboard' }
@@ -79,13 +94,7 @@ function downloadJsonFile(filename: string, payload: unknown) {
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<AuthorizedUsername | null>(() =>
-    readSessionUnlocked() ? readSessionUser() : null
-  );
-  const [authView, setAuthView] = useState<'landing' | 'signin'>(() =>
-    isReturningDeviceUser() ? 'signin' : 'landing'
-  );
-  const isUnlocked = currentUser !== null;
+  const [showLanding, setShowLanding] = useState<boolean>(() => !hasEnteredAppBefore());
   const [loading, setLoading] = useState(true);
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
@@ -112,10 +121,8 @@ export default function App() {
 
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
-  const isUnlockedRef = useRef<boolean>(isUnlocked);
-  isUnlockedRef.current = isUnlocked;
-  const authViewRef = useRef<'landing' | 'signin'>(authView);
-  authViewRef.current = authView;
+  const showLandingRef = useRef<boolean>(showLanding);
+  showLandingRef.current = showLanding;
 
   const syncHistory = useCallback(
     (mode: 'push' | 'replace', nextView: AppView['name'], attemptId?: string) => {
@@ -153,12 +160,20 @@ export default function App() {
     }
   }, []);
 
-  // Stamp root dashboard history entry on initial load
+  // Stamp root history entry on initial load
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const cur = window.history.state as { jeeCbtView?: string; jeeCbtOverlay?: string } | null;
     if (!cur?.jeeCbtView && !cur?.jeeCbtOverlay) {
-      syncHistory('replace', 'dashboard');
+      if (showLandingRef.current) {
+        try {
+          window.history.replaceState({ jeeCbtView: 'landing' }, '');
+        } catch {
+          // Ignore history restrictions
+        }
+      } else {
+        syncHistory('replace', 'dashboard');
+      }
     }
   }, [syncHistory]);
 
@@ -170,18 +185,18 @@ export default function App() {
         return;
       }
 
-      if (!isUnlockedRef.current) {
-        const state = window.history.state as { jeeCbtAuth?: string } | null;
-        if (state?.jeeCbtAuth === 'signin') {
-          setAuthView('signin');
-          window.scrollTo(0, 0);
-        } else if (state?.jeeCbtAuth === 'landing') {
-          setAuthView('landing');
-          window.scrollTo(0, 0);
-        } else {
-          setAuthView(isReturningDeviceUser() ? 'signin' : 'landing');
+      const histState = window.history.state as { jeeCbtView?: string } | null;
+      if (showLandingRef.current) {
+        if (histState?.jeeCbtView === 'dashboard') {
+          setShowLanding(false);
           window.scrollTo(0, 0);
         }
+        return;
+      }
+
+      if (histState?.jeeCbtView === 'landing' && viewRef.current.name === 'dashboard') {
+        setShowLanding(true);
+        window.scrollTo(0, 0);
         return;
       }
 
@@ -263,6 +278,7 @@ export default function App() {
           if (mounted && afterSeed.active) {
             const matchedPaper = afterSeed.papers.find((x) => x.testId === afterSeed.active?.testId);
             if (matchedPaper) {
+              setShowLanding(false);
               syncHistory('replace', 'dashboard');
               syncHistory('push', 'exam');
               setView({ name: 'exam', paper: matchedPaper, session: afterSeed.active });
@@ -272,6 +288,7 @@ export default function App() {
           // Crash-safe auto-recovery: if user refreshes or reopens PWA mid-exam, restore directly into ExamInterface
           const matchedPaper = initial.papers.find((x) => x.testId === initial.active?.testId);
           if (matchedPaper) {
+            setShowLanding(false);
             pwaUpdateController.setExamState('exam');
             syncHistory('replace', 'dashboard');
             syncHistory('push', 'exam');
@@ -511,75 +528,15 @@ export default function App() {
     setFeedback({ type: 'success', text: 'Cleared all saved bug reports.' });
   };
 
-  const handlePasswordChanged = () => {
-    setFeedback({
-      type: 'success',
-      text: currentUser
-        ? `Entry password updated for ${currentUser} on this device.`
-        : 'Entry password updated on this device.',
-    });
-  };
-
-  const handleGoToSignIn = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cur = window.history.state as { jeeCbtAuth?: string } | null;
-        if (cur?.jeeCbtAuth === 'landing' && isReturningDeviceUser()) {
-          window.history.back();
-          window.scrollTo(0, 0);
-          return;
-        }
-        if (cur?.jeeCbtAuth !== 'signin') {
-          window.history.pushState({ jeeCbtAuth: 'signin' }, '');
-        }
-      } catch {
-        // Ignore history restrictions
-      }
-      window.scrollTo(0, 0);
-    }
-    setAuthView('signin');
-  }, []);
-
-  const handleBackToLanding = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cur = window.history.state as { jeeCbtAuth?: string } | null;
-        if (cur?.jeeCbtAuth === 'signin') {
-          window.history.back();
-          return;
-        }
-        window.history.pushState({ jeeCbtAuth: 'landing' }, '');
-      } catch {
-        // Ignore history restrictions
-      }
-      window.scrollTo(0, 0);
-    }
-    setAuthView('landing');
-  }, []);
-
-  const handleUnlock = useCallback(
-    (username: AuthorizedUsername) => {
-      markReturningDeviceUser();
-      persistSessionUnlocked(true, undefined, username);
-      setCurrentUser(username);
-      syncHistory('replace', 'dashboard');
-      if (typeof window !== 'undefined') window.scrollTo(0, 0);
-    },
-    [syncHistory]
-  );
-
-  const handleLock = useCallback(() => {
-    persistSessionUnlocked(false);
-    setCurrentUser(null);
-    setAuthView('signin');
+  const handleEnterApp = useCallback(() => {
+    markEnteredApp();
+    setShowLanding(false);
+    syncHistory('push', 'dashboard');
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
-  }, []);
+  }, [syncHistory]);
 
-  if (!isUnlocked || !currentUser) {
-    if (authView === 'landing') {
-      return <LandingPage onSignIn={handleGoToSignIn} />;
-    }
-    return <LockScreen onUnlock={handleUnlock} onBackToHome={handleBackToLanding} />;
+  if (showLanding) {
+    return <LandingPage onStartPractising={handleEnterApp} />;
   }
 
   if (loading) {
@@ -587,7 +544,7 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#F4F6F8]">
         <div className="text-center">
           <p className="font-display text-lg font-bold text-[#1E3A8A]">JEE Main CBT</p>
-          <p className="mt-1 text-xs text-slate-500">Opening local IndexedDB storage...</p>
+          <p className="mt-1 text-xs text-slate-500">Opening local device storage...</p>
         </div>
       </div>
     );
@@ -597,7 +554,6 @@ export default function App() {
     <>
       {view.name === 'dashboard' && (
         <Dashboard
-          currentUser={currentUser}
           papers={papers}
           attempts={attempts}
           analyses={analyses}
@@ -629,10 +585,8 @@ export default function App() {
           onDownloadAllBugReports={handleDownloadAllBugReports}
           onDeleteBugReport={(id) => void handleDeleteBugReport(id)}
           onClearAllBugReports={() => void handleClearAllBugReports()}
-          onPasswordChanged={handlePasswordChanged}
           feedbackMessage={feedback}
           onDismissFeedback={() => setFeedback(null)}
-          onLockApp={handleLock}
         />
       )}
 

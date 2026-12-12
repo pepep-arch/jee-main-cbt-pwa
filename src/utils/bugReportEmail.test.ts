@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { BugReport } from '../types/exam';
 import {
-  ACCESS_REQUEST_MAILTO,
   SUPPORT_EMAIL,
   buildAllBugReportsMailto,
   buildBugReportEmailBody,
@@ -26,10 +25,8 @@ const sampleReport: BugReport = {
   createdAt: 1734000000000,
 };
 
-test('SUPPORT_EMAIL and ACCESS_REQUEST_MAILTO target jeeanalysis25@gmail.com', () => {
+test('SUPPORT_EMAIL targets jeeanalysis25@gmail.com', () => {
   assert.equal(SUPPORT_EMAIL, 'jeeanalysis25@gmail.com');
-  assert.ok(ACCESS_REQUEST_MAILTO.startsWith('mailto:jeeanalysis25@gmail.com?'));
-  assert.ok(!ACCESS_REQUEST_MAILTO.includes('suv.22012010'));
 });
 
 test('buildBugReportMailto formats subject, description, steps, and context for jeeanalysis25@gmail.com', () => {

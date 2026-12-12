@@ -14,7 +14,6 @@ export default defineConfig(() => {
         registerType: 'prompt',
         includeAssets: [
           'icon.svg',
-          'assets/aistudio/1796991996817_b594f91a.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
@@ -54,7 +53,7 @@ export default defineConfig(() => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
-          clientsClaim: false,
+          clientsClaim: true,
           skipWaiting: false,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}'],
