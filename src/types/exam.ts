@@ -229,6 +229,16 @@ export interface StorageSummary {
   hasInProgress: boolean;
 }
 
+export interface SkippedBackupPaper {
+  testId?: string;
+  title?: string;
+  reason: string;
+}
+
+export interface RestoreBackupResult extends StorageSummary {
+  skippedPapers: SkippedBackupPaper[];
+}
+
 export interface BackupArchive {
   schemaVersion: 1;
   app: 'JEE Main CBT';

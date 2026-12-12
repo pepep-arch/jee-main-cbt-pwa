@@ -441,3 +441,270 @@ test('buildResultExportPayload always includes question type and optionally incl
   assert.equal(firstFull.solutionHtml, paper.questions[0].solutionHtml);
   assert.equal(Array.isArray(firstFull.options), true);
 });
+
+test('incomplete numerical drafts ("-", ".", "-.") are treated as empty in save/mark actions and unattempted during evaluation', () => {
+  const incompleteValues = ['-', '.', '-.', '  -  ', ' . ', ' -. '];
+
+  for (const draft of incompleteValues) {
+    assert.equal(isAnswerCorrect('NUMERICAL', draft, '4'), false);
+    assert.equal(isAnswerCorrect('NUMERICAL', draft, draft.trim()), false);
+
+    // Save & Next treats incomplete numerical draft as empty -> not_answered
+    const saveRes = resolveQuestionCommit(
+      'save',
+      {
+        selectedAnswer: '',
+        status: 'not_answered',
+        activeTimeSeconds: 5,
+        visitCount: 1,
+        markedForReview: false,
+      },
+      draft
+    );
+    assert.deepEqual(saveRes, {
+      selectedAnswer: '',
+      status: 'not_answered',
+      markedForReview: false,
+    });
+
+    // Save & Mark treats incomplete numerical draft as empty -> marked_for_review (not answered_and_marked)
+    const saveMarkRes = resolveQuestionCommit(
+      'save_and_mark',
+      {
+        selectedAnswer: '',
+        status: 'not_answered',
+        activeTimeSeconds: 5,
+        visitCount: 1,
+        markedForReview: false,
+      },
+      draft
+    );
+    assert.deepEqual(saveMarkRes, {
+      selectedAnswer: '',
+      status: 'marked_for_review',
+      markedForReview: true,
+    });
+
+    // Mark & Next also cleans legacy incomplete previously saved answers
+    const markRes = resolveQuestionCommit(
+      'mark_for_review',
+      {
+        selectedAnswer: draft,
+        status: 'answered',
+        activeTimeSeconds: 5,
+        visitCount: 1,
+        markedForReview: false,
+      },
+      draft
+    );
+    assert.deepEqual(markRes, {
+      selectedAnswer: '',
+      status: 'marked_for_review',
+      markedForReview: true,
+    });
+  }
+
+  // Even if an older in-progress session stored "-", ".", or "-." with status "answered",
+  // evaluateExamAttempt must treat it as unattempted (0 marks, NOT -1)
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+  const numQs = paper.questions.filter((q) => q.type === 'NUMERICAL');
+
+  states[numQs[0].id] = {
+    selectedAnswer: '-',
+    status: 'answered',
+    activeTimeSeconds: 20,
+    visitCount: 1,
+    markedForReview: false,
+  };
+  states[numQs[1].id] = {
+    selectedAnswer: '.',
+    status: 'answered_and_marked',
+    activeTimeSeconds: 15,
+    visitCount: 1,
+    markedForReview: true,
+  };
+  states[numQs[2].id] = {
+    selectedAnswer: '-.',
+    status: 'answered',
+    activeTimeSeconds: 10,
+    visitCount: 1,
+    markedForReview: false,
+  };
+
+  const attempt = evaluateExamAttempt({
+    paper,
+    session: {
+      id: 'active',
+      sessionId: 'S-INCOMPLETE-NUM',
+      testId: paper.testId,
+      paperTitle: paper.title,
+      startedAt: 1000,
+      lastSavedAt: 5000,
+      remainingSeconds: 10796,
+      durationSeconds: 10800,
+      currentQuestionIndex: 0,
+      activeSubject: 'Physics',
+      strictMode: false,
+      strictExitStartedAt: null,
+      focusExitCount: 0,
+      focusExitEvents: [],
+      questionStates: states,
+    },
+    submittedAt: 5000,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+  });
+
+  assert.equal(attempt.totalScore, 0);
+  assert.equal(attempt.totalWrong, 0);
+  assert.equal(attempt.totalUnattempted, paper.questions.length);
+
+  for (let i = 0; i < 3; i += 1) {
+    const telemetry = attempt.questionTelemetry.find((t) => t.questionId === numQs[i].id);
+    assert.equal(telemetry?.status, 'unattempted');
+    assert.equal(telemetry?.marks, 0);
+    assert.equal(telemetry?.selectedAnswer, '');
+  }
+});
+
+test('validateAndNormalizePaper rejects invalid MCQ options, invalid answers, and duplicate ids or qNos with question number and reason', () => {
+  const validMcq = (overrides: Record<string, unknown> = {}) => ({
+    id: 'Q1',
+    qNo: 1,
+    subject: 'Physics',
+    section: 'A',
+    type: 'MCQ',
+    chapter: 'Kinematics',
+    topic: 'Motion',
+    questionHtml: 'Find speed.',
+    options: [
+      { key: 'A', html: '1' },
+      { key: 'B', html: '2' },
+      { key: 'C', html: '3' },
+      { key: 'D', html: '4' },
+    ],
+    correctAnswer: 'A',
+    solutionHtml: 'A',
+    ...overrides,
+  });
+
+  const validNum = (overrides: Record<string, unknown> = {}) => ({
+    id: 'Q2',
+    qNo: 2,
+    subject: 'Mathematics',
+    section: 'B',
+    type: 'NUMERICAL',
+    chapter: 'Algebra',
+    topic: 'Roots',
+    questionHtml: 'Find x.',
+    options: [],
+    correctAnswer: '12.5',
+    solutionHtml: '12.5',
+    ...overrides,
+  });
+
+  const wrap = (questions: unknown[]) => ({
+    testId: 'VAL-TEST',
+    title: 'Validation Paper',
+    durationMinutes: 180,
+    questions,
+  });
+
+  // 1. MCQ does not have 4 options
+  assert.throws(
+    () =>
+      validateAndNormalizePaper(
+        wrap([
+          validMcq({
+            qNo: 7,
+            options: [
+              { key: 'A', html: '1' },
+              { key: 'B', html: '2' },
+              { key: 'C', html: '3' },
+            ],
+          }),
+        ])
+      ),
+    /Question 7.*4 options/i
+  );
+
+  // 2. MCQ has duplicate option keys
+  assert.throws(
+    () =>
+      validateAndNormalizePaper(
+        wrap([
+          validMcq({
+            qNo: 8,
+            options: [
+              { key: 'A', html: '1' },
+              { key: 'A', html: '2' },
+              { key: 'C', html: '3' },
+              { key: 'D', html: '4' },
+            ],
+          }),
+        ])
+      ),
+    /Question 8.*duplicate option key/i
+  );
+
+  // 3. MCQ has invalid option key outside A-D
+  assert.throws(
+    () =>
+      validateAndNormalizePaper(
+        wrap([
+          validMcq({
+            qNo: 9,
+            options: [
+              { key: 'A', html: '1' },
+              { key: 'B', html: '2' },
+              { key: 'C', html: '3' },
+              { key: 'E', html: '4' },
+            ],
+          }),
+        ])
+      ),
+    /Question 9.*invalid key/i
+  );
+
+  // 4. MCQ correctAnswer is not A-D (after 1-4 mapping)
+  assert.throws(
+    () => validateAndNormalizePaper(wrap([validMcq({ qNo: 10, correctAnswer: 'E' })])),
+    /Question 10.*correctAnswer/i
+  );
+  assert.throws(
+    () => validateAndNormalizePaper(wrap([validMcq({ qNo: 11, correctAnswer: '5' })])),
+    /Question 11.*correctAnswer/i
+  );
+  assert.throws(
+    () => validateAndNormalizePaper(wrap([validMcq({ qNo: 12, correctAnswer: '' })])),
+    /Question 12.*correctAnswer/i
+  );
+
+  // 5. Numerical correctAnswer is blank or not a finite number
+  for (const badAnswer of ['', '   ', '-', '.', '-.', 'abc', 'NaN', 'Infinity', '-Infinity']) {
+    assert.throws(
+      () => validateAndNormalizePaper(wrap([validNum({ qNo: 21, correctAnswer: badAnswer })])),
+      /Question 21.*finite number/i
+    );
+  }
+
+  // 6. Repeated question id
+  assert.throws(
+    () =>
+      validateAndNormalizePaper(
+        wrap([validMcq({ id: 'DUP-ID', qNo: 1 }), validNum({ id: 'DUP-ID', qNo: 2 })])
+      ),
+    /Question 2.*duplicate question id/i
+  );
+
+  // 7. Repeated qNo
+  assert.throws(
+    () =>
+      validateAndNormalizePaper(
+        wrap([validMcq({ id: 'Q-A', qNo: 5 }), validNum({ id: 'Q-B', qNo: 5 })])
+      ),
+    /Question 5.*duplicate question number/i
+  );
+});
+

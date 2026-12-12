@@ -5,12 +5,10 @@ import {
   BarChart3,
   ChevronDown,
   Clock,
-  FileJson2,
   FolderUp,
   LogIn,
   Mail,
   MonitorCheck,
-  Sigma,
   WifiOff,
 } from 'lucide-react';
 import { MathContent } from './MathContent';
@@ -93,39 +91,27 @@ const MINI_PALETTE: ReadonlyArray<{ num: number; status: 'answered' | 'not-answe
 const FEATURES = [
   {
     icon: MonitorCheck,
-    title: 'Authentic NTA CBT Interface',
+    title: 'Real Exam Interface',
     description:
-      'Practice with the official Question Palette statuses, Mark for Review workflow, on-screen numeric keypad for Section B, and a wall-clock 180-minute countdown timer.',
+      'NTA-style question palette, mark-for-review, numeric keypad, and a 3-hour countdown timer.',
   },
   {
     icon: WifiOff,
-    title: '100% Offline-First PWA',
+    title: 'Works Offline',
     description:
-      'Install directly on Android, iOS, or desktop. Papers, in-progress exams, and history persist in local IndexedDB with an Offline-Only Strict Mode for distraction-free mocks.',
-  },
-  {
-    icon: Sigma,
-    title: 'Crisp KaTeX Math & Zoomable Diagrams',
-    description:
-      'Equations, inequalities, organic structures, and inline SVG physics diagrams render cleanly across mobile and desktop with tap-to-zoom lightbox inspection.',
-  },
-  {
-    icon: FolderUp,
-    title: 'Custom JSON Paper Library',
-    description:
-      'Import any 75-question JEE Main Paper 1 JSON mock test in seconds, organize papers locally, and back up or restore your entire library between devices.',
+      'Install on your phone or laptop to practise without internet, with progress saved on your device.',
   },
   {
     icon: BarChart3,
-    title: 'Deep Post-Exam Telemetry',
+    title: 'Detailed Result Analysis',
     description:
-      'Review per-question active time spent, visit counts, subject-wise accuracy trends, negative-marking impact, and step-by-step solutions immediately after submission.',
+      'Review subject scores, accuracy, time spent per question, and step-by-step solutions.',
   },
   {
-    icon: FileJson2,
-    title: 'AI-Ready Result Export',
+    icon: FolderUp,
+    title: 'Import Your Own Papers',
     description:
-      'Export structured Result JSON files—lightweight telemetry or full question text and solutions—to build personalized error notebooks and spaced-repetition plans.',
+      'Add your own 75-question mock papers and back up or restore your library anytime.',
   },
 ] as const;
 
@@ -145,29 +131,29 @@ const ACCESS_STEPS = [
     step: '03',
     title: 'Set your password & start practicing',
     description:
-      'Tap Sign In, create your own offline password on your device once, and start taking full NTA-pattern mocks.',
+      'Tap Sign In, create your own offline password on your device once, and start taking full NTA-style mocks.',
   },
 ] as const;
 
 const FAQS = [
   {
-    question: 'How do I install the app as an offline PWA?',
+    question: 'How do I install the app to practise offline?',
     answer:
-      'Open the site in Chrome, Edge, or Safari and tap "Install App" (or "Add to Home Screen" on iOS). Once installed, the interface, KaTeX math fonts, and all imported mock papers run locally with zero internet required—even in Airplane Mode.',
+      'Open the site in Chrome, Edge, or Safari and tap "Install App" (or "Add to Home Screen" on iPhone). Once installed, the exam screen, math equations, and all your imported mock papers work without internet—even in Airplane Mode.',
   },
   {
     question: 'Which JEE Main exam format and marking scheme are supported?',
     answer:
-      'It follows the official 75-question JEE Main Paper 1 format (25 questions each in Physics, Chemistry, and Mathematics: 20 Section A MCQs + 5 compulsory Section B Numericals), timed at 180 minutes with +4 / −1 marking for both MCQs and Numericals.',
+      'It follows the NTA-style 75-question JEE Main Paper 1 format (25 questions each in Physics, Chemistry, and Mathematics: 20 Section A MCQs + 5 compulsory Section B Numericals), timed at 180 minutes with +4 / −1 marking for both MCQs and Numericals.',
   },
   {
     question: 'How do I get an authorized username to try the app?',
-    answer: `Access is currently invite-only. Tap "Request Access" to email ${ACCESS_REQUEST_EMAIL} with your name and target JEE year. Once your username is added, return to this site, tap "Sign In", and set your own password locally.`,
+    answer: `Access is currently invite-only. Tap "Request Access" to email ${ACCESS_REQUEST_EMAIL} with your name and target JEE year. Once your username is added, return to this site, tap "Sign In", and set your own password on your device.`,
   },
   {
     question: 'Which devices and screen sizes are supported?',
     answer:
-      'The CBT engine works on desktop laptops, tablets, and phones (both portrait and landscape). On wide screens and landscape tablets, the Question Palette docks permanently on the right; on portrait phones, it opens in a responsive drawer with touch-friendly controls.',
+      'The app works on laptops, tablets, and phones in both portrait and landscape modes. On wider screens, the question palette stays open on the right; on portrait phones, it opens in a slide-out panel with touch-friendly buttons.',
   },
 ] as const;
 
@@ -179,7 +165,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
     Chemistry: 'B',
     Mathematics: 'B',
   });
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
 
   const activeSample = PREVIEW_SAMPLES[activeSubjectIndex];
   const currentSelected = selectedOptions[activeSample.subject] ?? activeSample.selectedKey;
@@ -253,7 +239,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
       <main id="top" className="flex-1">
         {/* Hero Section */}
         <section className="border-b border-slate-200 bg-white">
-          <div className="mx-auto grid max-w-6xl items-center gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:gap-10 lg:py-16">
+          <div className="mx-auto grid max-w-6xl items-center gap-5 px-4 py-6 sm:gap-8 sm:px-6 sm:py-10 lg:grid-cols-12 lg:gap-10 lg:py-16">
             {/* Left Value Proposition */}
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -261,43 +247,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
               transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
               className="min-w-0 lg:col-span-6"
             >
-              <p className="font-mono text-xs font-medium text-[#1E3A8A] tabular-nums">
-                NTA Paper 1 Format · 75 Questions · 100% Offline PWA
+              <p className="font-mono text-[11px] font-medium text-[#1E3A8A] tabular-nums sm:text-xs">
+                NTA-Style Paper 1 · 75 Questions · Works Offline
               </p>
 
-              <h1 className="mt-3 font-display text-3xl font-extrabold leading-[1.14] tracking-tight text-[#0F2942] [text-wrap:balance] sm:text-4xl lg:text-[2.65rem]">
-                Authentic NTA-Pattern JEE Main CBT Mock Tests — Built for Serious Prep
+              <h1 className="mt-2 font-display text-[1.75rem] font-extrabold leading-[1.14] tracking-tight text-[#0F2942] [text-wrap:balance] sm:mt-3 sm:text-4xl lg:text-[2.65rem]">
+                Practise JEE Main like the real CBT
               </h1>
 
-              <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
-                Take full 75-question Physics, Chemistry, and Mathematics Computer Based Tests
-                completely offline. Built with a real NTA Question Palette, KaTeX math rendering,
-                Offline-Only Strict Mode, and per-question time telemetry stored locally on your
-                device.
+              <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-slate-600 sm:mt-4 sm:text-base">
+                Full 75-question mocks with a 3-hour timer, question palette and offline practice.
               </p>
 
               {/* Dual CTAs */}
-              <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="mt-4 flex flex-col gap-2.5 sm:mt-7 sm:flex-row sm:items-center sm:gap-3">
                 <button
                   type="button"
                   onClick={onSignIn}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#172D6E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#172D6E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 sm:py-3 whitespace-nowrap"
                 >
-                  Existing User? Sign In
+                  Sign In
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setRequestModalOpen(true)}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 sm:py-3 whitespace-nowrap"
                 >
                   <Mail className="h-4 w-4 text-[#1E3A8A]" aria-hidden="true" />
                   Request Access via Email
                 </button>
               </div>
 
-              {/* Quiet Unboxed Spec Metadata */}
-              <dl className="mt-8 grid grid-cols-3 gap-2 border-t border-slate-200 pt-6 sm:gap-4">
+              <p className="mt-2 text-xs font-medium text-slate-500">
+                Free · Invite-only
+              </p>
+
+              {/* Quiet Unboxed Spec Metadata (desktop/tablet only) */}
+              <dl className="mt-6 hidden grid-cols-3 gap-2 border-t border-slate-200 pt-6 sm:grid sm:gap-4">
                 <div className="min-w-0">
                   <dt className="text-xs font-medium text-slate-500">Exam Format</dt>
                   <dd className="mt-0.5 font-mono text-xs font-semibold text-[#0F2942] tabular-nums sm:text-sm">
@@ -313,13 +300,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
                 <div className="min-w-0">
                   <dt className="text-xs font-medium text-slate-500">Storage</dt>
                   <dd className="mt-0.5 font-mono text-xs font-semibold text-[#0F2942] sm:text-sm">
-                    Local IndexedDB
+                    On your device
                   </dd>
                 </div>
               </dl>
             </motion.div>
 
-            {/* Right Interactive Miniature NTA CBT Mockup */}
+            {/* Right Interactive Miniature NTA-Style CBT Mockup */}
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
@@ -327,18 +314,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
               className="min-w-0 lg:col-span-6"
             >
               <div
-                aria-label="Interactive NTA CBT Exam Interface preview"
+                aria-label="Interactive NTA-style CBT Exam Interface preview"
                 className="overflow-hidden rounded-2xl border border-slate-200 bg-[#F4F6F8] shadow-sm"
               >
                 {/* Mini NTA Top Bar */}
-                <div className="flex items-center justify-between gap-2 bg-[#1E3A8A] px-4 py-2.5 text-white">
+                <div className="flex items-center justify-between gap-2 bg-[#1E3A8A] px-3 py-2 text-white sm:px-4 sm:py-2.5">
                   <div className="min-w-0">
                     <p className="truncate font-display text-xs font-bold tracking-tight sm:text-sm">
                       JEE Main Paper 1 — Full Mock Test
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2 py-1 font-mono text-xs font-semibold tabular-nums sm:px-2.5">
                       <Clock className="h-3.5 w-3.5 text-[#26AF8B]" aria-hidden="true" />
                       02:41:18
                     </span>
@@ -349,7 +336,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
                 <div
                   role="tablist"
                   aria-label="Preview exam subjects"
-                  className="flex items-center gap-1 border-b border-slate-200 bg-white px-3 py-2 overflow-x-auto"
+                  className="grid grid-cols-3 gap-1 border-b border-slate-200 bg-white px-2 py-2 sm:flex sm:items-center sm:gap-1 sm:px-3"
                 >
                   {PREVIEW_SAMPLES.map((item, idx) => {
                     const isActive = idx === activeSubjectIndex;
@@ -360,15 +347,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setActiveSubjectIndex(idx)}
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`inline-flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1.5 text-[11px] leading-tight font-semibold transition-colors sm:shrink-0 sm:flex-row sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs sm:whitespace-nowrap ${
                           isActive
                             ? 'bg-[#1E3A8A] text-white'
                             : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
                         }`}
                       >
-                        <span>{item.subject}</span>
+                        <span className="truncate max-w-full">{item.subject}</span>
                         <span
-                          className={`font-mono text-[11px] tabular-nums ${
+                          className={`font-mono text-[10px] tabular-nums sm:text-[11px] ${
                             isActive ? 'text-blue-100' : 'text-slate-500'
                           }`}
                         >
@@ -496,19 +483,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
         </section>
 
         {/* Key Features Grid */}
-        <section id="features" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:py-16">
+        <section id="features" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-14 lg:py-16">
           <div className="max-w-2xl">
-            <p className="font-mono text-xs font-semibold text-[#1E3A8A]">Core Capabilities</p>
+            <p className="font-mono text-xs font-semibold text-[#1E3A8A]">Key Features</p>
             <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#0F2942] [text-wrap:balance] sm:text-3xl">
-              Engineered to replicate real JEE Main exam conditions
+              Built for focused JEE Main exam practice
             </h2>
             <p className="mt-2.5 text-sm leading-relaxed text-slate-600 sm:text-base">
-              Every screen—from the permanent Question Palette to offline crash-safe timer recovery
-              and post-exam analytics—is designed around speed, accuracy, and zero distractions.
+              Everything from the NTA-style question palette and saved timer progress to detailed
+              result analysis is designed for distraction-free practice.
             </p>
           </div>
 
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-7 grid grid-cols-2 gap-3 sm:mt-8 sm:gap-5 lg:grid-cols-4">
             {FEATURES.map((feature, index) => {
               const Icon = feature.icon;
               return (
@@ -518,15 +505,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true, amount: 0.2 }}
                   transition={{ duration: 0.3, delay: index * 0.04 }}
-                  className="flex flex-col rounded-xl border border-slate-200 bg-white p-6 transition-colors hover:border-slate-300"
+                  className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-3.5 transition-colors hover:border-slate-300 sm:p-6"
                 >
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#1E3A8A]/10 text-[#1E3A8A]">
-                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E3A8A]/10 text-[#1E3A8A] sm:h-10 sm:w-10">
+                    <Icon className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                   </div>
-                  <h3 className="mt-4 font-display text-base font-bold text-[#0F2942]">
+                  <h3 className="mt-3 font-display text-sm font-bold leading-snug text-[#0F2942] sm:mt-4 sm:text-base">
                     {feature.title}
                   </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:mt-2 sm:text-sm">
                     {feature.description}
                   </p>
                 </motion.article>
@@ -634,13 +621,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onSignIn }) => {
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Invite-only offline PWA · Contact:{' '}
+              Free · Invite-only · Contact:{' '}
               <a
                 href={`mailto:${ACCESS_REQUEST_EMAIL}`}
                 className="font-mono text-slate-700 underline underline-offset-2 hover:text-[#1E3A8A]"
               >
                 {ACCESS_REQUEST_EMAIL}
               </a>
+            </p>
+            <p className="text-xs text-slate-500">
+              Independent practice tool. Not affiliated with NTA.
             </p>
           </div>
 

@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bug, Check, Copy, Download, Trash2, X } from 'lucide-react';
+import { Bug, Check, Copy, Download, Send, Trash2, X } from 'lucide-react';
 import type { BugReport } from '../types/exam';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import {
+  SUPPORT_EMAIL,
+  buildAllBugReportsMailto,
+  buildBugReportMailto,
+} from '../utils/bugReportEmail';
 
 interface BugReportsDrawerProps {
   reports: BugReport[];
@@ -103,7 +108,14 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
           </button>
 
           {reports.length > 0 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <a
+                href={buildAllBugReportsMailto(reports)}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-100"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                Email All
+              </a>
               <button
                 type="button"
                 onClick={onDownloadAllReports}
@@ -130,7 +142,8 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-6 text-center">
               <p className="text-sm font-semibold text-slate-800">No bug reports logged yet</p>
               <p className="mt-1 text-xs text-slate-500">
-                Use Report Bug from the Dashboard, Exam, or Scorecard anytime to log issues offline.
+                Use Report Bug from the Dashboard, Exam, or Scorecard anytime to log issues offline
+                and email them to <span className="font-mono text-slate-700">{SUPPORT_EMAIL}</span>.
               </p>
             </div>
           ) : (
@@ -178,7 +191,14 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
                     <span>{report.context.viewport}</span>
                   </div>
 
-                  <div className="flex items-center gap-2 border-t border-slate-100 pt-2">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
+                    <a
+                      href={buildBugReportMailto(report)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#1E3A8A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#172D6E]"
+                    >
+                      <Send className="h-3 w-3" aria-hidden="true" />
+                      Send Email
+                    </a>
                     <button
                       type="button"
                       onClick={() => void copySingleReport(report)}

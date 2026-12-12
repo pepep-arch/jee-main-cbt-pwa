@@ -56,6 +56,7 @@ import {
   readSessionUser,
 } from './utils/entryLock';
 import { consumeOverlayPopstate } from './utils/historyNav';
+import { pwaUpdateController } from './utils/pwaUpdate';
 
 type AppView =
   | { name: 'dashboard' }
@@ -104,9 +105,10 @@ export default function App() {
     BugReportContext,
     'viewport' | 'timestamp'
   > | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null
-  );
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
 
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
@@ -215,6 +217,17 @@ export default function App() {
     }
   }, [view.name, activeReviewId]);
 
+  // Keep PWA SW update controller synchronized with exam lifecycle
+  useEffect(() => {
+    if (loading) {
+      pwaUpdateController.setExamState('booting');
+    } else if (view.name === 'exam') {
+      pwaUpdateController.setExamState('exam');
+    } else {
+      pwaUpdateController.setExamState('idle');
+    }
+  }, [loading, view.name]);
+
   const refreshAllFromDB = useCallback(async () => {
     const [p, a, an, br, active, summary] = await Promise.all([
       getAllPapers(),
@@ -259,9 +272,21 @@ export default function App() {
           // Crash-safe auto-recovery: if user refreshes or reopens PWA mid-exam, restore directly into ExamInterface
           const matchedPaper = initial.papers.find((x) => x.testId === initial.active?.testId);
           if (matchedPaper) {
+            pwaUpdateController.setExamState('exam');
             syncHistory('replace', 'dashboard');
             syncHistory('push', 'exam');
             setView({ name: 'exam', paper: matchedPaper, session: initial.active });
+          }
+        } else if (mounted && typeof window !== 'undefined') {
+          const histState = window.history.state as
+            | { jeeCbtView?: string; attemptId?: string }
+            | null;
+          if (
+            histState?.jeeCbtView === 'review' &&
+            histState.attemptId &&
+            initial.attempts.some((a) => a.attemptId === histState.attemptId)
+          ) {
+            setView({ name: 'review', attemptId: histState.attemptId });
           }
         }
       } catch (err) {
@@ -328,6 +353,7 @@ export default function App() {
     };
     await saveInProgressExam(newSession);
     await refreshAllFromDB();
+    pwaUpdateController.setExamState('exam');
     syncHistory('replace', 'exam');
     setView({ name: 'exam', paper, session: newSession });
   };
@@ -343,6 +369,7 @@ export default function App() {
       void clearInProgressExam().then(() => refreshAllFromDB());
       return;
     }
+    pwaUpdateController.setExamState('exam');
     syncHistory('push', 'exam');
     setView({ name: 'exam', paper, session: inProgress });
   };
@@ -360,6 +387,7 @@ export default function App() {
     await refreshAllFromDB();
     syncHistory('replace', 'review', attempt.attemptId);
     setView({ name: 'review', attemptId: attempt.attemptId });
+    void pwaUpdateController.applyDeferredUpdateAfterExam();
   };
 
   const handleDeletePaper = async (testId: string) => {
@@ -429,10 +457,20 @@ export default function App() {
       const parsed = JSON.parse(text);
       const summary = await restoreFullBackup(parsed);
       await refreshAllFromDB();
-      setFeedback({
-        type: 'success',
-        text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses, ${summary.bugReportCount} bug reports.`,
-      });
+      if (summary.skippedPapers.length > 0) {
+        const skippedDetails = summary.skippedPapers
+          .map((sp) => `${sp.title || sp.testId || 'Untitled paper'} (${sp.reason})`)
+          .join('; ');
+        setFeedback({
+          type: 'warning',
+          text: `Restored backup with warnings: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses, ${summary.bugReportCount} bug reports. Skipped ${summary.skippedPapers.length} invalid paper(s) while keeping all attempts: ${skippedDetails}`,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses, ${summary.bugReportCount} bug reports.`,
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'error',

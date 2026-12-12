@@ -8,10 +8,12 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Send,
   X,
 } from 'lucide-react';
 import type { BugReport, BugReportCategory, BugReportContext } from '../types/exam';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { SUPPORT_EMAIL, buildBugReportMailto } from '../utils/bugReportEmail';
 
 export const BUG_REPORT_CATEGORIES: ReadonlyArray<{
   id: BugReportCategory;
@@ -384,42 +386,61 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                 <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#16A34A]" />
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-emerald-950">
-                    Bug Report Saved Locally
+                    Bug Report Saved &amp; Ready to Send
                   </h3>
                   <p className="mt-0.5 text-xs text-emerald-800">
-                    Saved under <strong className="font-mono">{savedReport.reportId}</strong> (
-                    {savedReport.category}). You can copy or download the JSON below, or access it
-                    later in Dashboard &rarr; Saved Bug Reports.
+                    Saved locally under <strong className="font-mono">{savedReport.reportId}</strong> (
+                    {savedReport.category}). Send it to{' '}
+                    <strong className="font-mono">{SUPPORT_EMAIL}</strong> below, or copy/download the
+                    JSON anytime from Dashboard &rarr; Saved Bug Reports.
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyJson()}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              {savedReport.context.view === 'exam' && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  In an active exam? Your report is safely saved on this device—you can email it
+                  after submitting from Dashboard &rarr; Saved Bug Reports so you don&apos;t leave
+                  the exam screen.
+                </p>
+              )}
+
+              <div className="space-y-2">
+                <a
+                  href={buildBugReportMailto(savedReport)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
                 >
-                  {copied ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-[#16A34A]" />
-                      Copied JSON
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy Report JSON
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDownloadReport(savedReport)}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download Bug Report (.json)
-                </button>
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                  Send to {SUPPORT_EMAIL}
+                </a>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyJson()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#16A34A]" />
+                        Copied JSON
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy Report JSON
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDownloadReport(savedReport)}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Bug Report (.json)
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-end pt-1">

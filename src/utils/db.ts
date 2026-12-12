@@ -5,6 +5,8 @@ import type {
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
+  RestoreBackupResult,
+  SkippedBackupPaper,
   StorageSummary,
   TestPaper,
 } from '../types/exam';
@@ -221,7 +223,21 @@ export async function exportFullBackup(): Promise<BackupArchive> {
   };
 }
 
-export async function restoreFullBackup(raw: unknown): Promise<StorageSummary> {
+export interface PreparedBackupRestore {
+  papers: TestPaper[];
+  attempts: ExamAttempt[];
+  analyses: ImportedAnalysis[];
+  bugReports: BugReport[];
+  inProgress: InProgressExam | null;
+  skippedPapers: SkippedBackupPaper[];
+}
+
+/**
+ * Validates a backup archive completely before any IndexedDB data is cleared.
+ * Invalid legacy papers are skipped (with warning metadata) while keeping all valid
+ * papers, attempts (including attempts linked to skipped papers), analyses, and bug reports.
+ */
+export function prepareBackupRestore(raw: unknown): PreparedBackupRestore {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Invalid backup archive format.');
   }
@@ -229,14 +245,99 @@ export async function restoreFullBackup(raw: unknown): Promise<StorageSummary> {
   if (!Array.isArray(archive.papers) || !Array.isArray(archive.attempts)) {
     throw new Error('Backup JSON must contain "papers" and "attempts" arrays.');
   }
+  if (archive.analyses !== undefined && !Array.isArray(archive.analyses)) {
+    throw new Error('Backup JSON "analyses" field must be an array.');
+  }
+  if (archive.bugReports !== undefined && !Array.isArray(archive.bugReports)) {
+    throw new Error('Backup JSON "bugReports" field must be an array.');
+  }
+  if (
+    archive.inProgress !== undefined &&
+    archive.inProgress !== null &&
+    typeof archive.inProgress !== 'object'
+  ) {
+    throw new Error('Backup JSON "inProgress" field is invalid.');
+  }
 
-  const normalizedPapers = archive.papers.map((p) => {
-    const normalized = validateAndNormalizePaper(p);
-    return {
-      ...normalized,
-      importedAt: typeof p.importedAt === 'number' ? p.importedAt : Date.now(),
-    };
-  });
+  const papers: TestPaper[] = [];
+  const skippedPapers: SkippedBackupPaper[] = [];
+
+  for (let i = 0; i < archive.papers.length; i += 1) {
+    const rawPaper = archive.papers[i] as Partial<TestPaper> | null | undefined;
+    try {
+      const normalized = validateAndNormalizePaper(rawPaper);
+      papers.push({
+        ...normalized,
+        importedAt:
+          rawPaper && typeof rawPaper.importedAt === 'number'
+            ? rawPaper.importedAt
+            : Date.now(),
+      });
+    } catch (err) {
+      skippedPapers.push({
+        testId:
+          rawPaper && typeof rawPaper.testId === 'string' && rawPaper.testId.trim()
+            ? rawPaper.testId.trim()
+            : undefined,
+        title:
+          rawPaper && typeof rawPaper.title === 'string' && rawPaper.title.trim()
+            ? rawPaper.title.trim()
+            : undefined,
+        reason: err instanceof Error ? err.message : 'Invalid paper format.',
+      });
+    }
+  }
+
+  const attempts = archive.attempts.filter(
+    (attempt): attempt is ExamAttempt =>
+      Boolean(
+        attempt &&
+          typeof attempt === 'object' &&
+          typeof attempt.attemptId === 'string' &&
+          attempt.attemptId.trim()
+      )
+  );
+
+  const analyses = Array.isArray(archive.analyses)
+    ? archive.analyses.filter(
+        (analysis): analysis is ImportedAnalysis =>
+          Boolean(
+            analysis &&
+              typeof analysis === 'object' &&
+              typeof analysis.analysisId === 'string' &&
+              analysis.analysisId.trim()
+          )
+      )
+    : [];
+
+  const bugReports = Array.isArray(archive.bugReports)
+    ? archive.bugReports.filter(
+        (report): report is BugReport =>
+          Boolean(
+            report &&
+              typeof report === 'object' &&
+              typeof report.reportId === 'string' &&
+              report.reportId.trim()
+          )
+      )
+    : [];
+
+  const inProgress =
+    archive.inProgress && archive.inProgress.id === 'active' ? archive.inProgress : null;
+
+  return {
+    papers,
+    attempts,
+    analyses,
+    bugReports,
+    inProgress,
+    skippedPapers,
+  };
+}
+
+export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResult> {
+  // Validate and prepare everything before opening or clearing any IndexedDB object stores.
+  const prepared = prepareBackupRestore(raw);
 
   const db = await getDB();
   const tx = db.transaction(
@@ -251,34 +352,28 @@ export async function restoreFullBackup(raw: unknown): Promise<StorageSummary> {
     tx.objectStore('inProgress').clear(),
   ]);
 
-  for (const paper of normalizedPapers) {
+  for (const paper of prepared.papers) {
     await tx.objectStore('papers').put(paper);
   }
-  for (const attempt of archive.attempts) {
-    if (attempt && attempt.attemptId) {
-      await tx.objectStore('attempts').put(attempt);
-    }
+  for (const attempt of prepared.attempts) {
+    await tx.objectStore('attempts').put(attempt);
   }
-  if (Array.isArray(archive.analyses)) {
-    for (const analysis of archive.analyses) {
-      if (analysis && analysis.analysisId) {
-        await tx.objectStore('analyses').put(analysis);
-      }
-    }
+  for (const analysis of prepared.analyses) {
+    await tx.objectStore('analyses').put(analysis);
   }
-  if (Array.isArray(archive.bugReports)) {
-    for (const report of archive.bugReports) {
-      if (report && report.reportId) {
-        await tx.objectStore('bugReports').put(report);
-      }
-    }
+  for (const report of prepared.bugReports) {
+    await tx.objectStore('bugReports').put(report);
   }
-  if (archive.inProgress && archive.inProgress.id === 'active') {
-    await tx.objectStore('inProgress').put(archive.inProgress);
+  if (prepared.inProgress) {
+    await tx.objectStore('inProgress').put(prepared.inProgress);
   }
   await tx.done;
 
-  return getStorageSummary();
+  const summary = await getStorageSummary();
+  return {
+    ...summary,
+    skippedPapers: prepared.skippedPapers,
+  };
 }
 
 export function normalizeImportedAnalysis(

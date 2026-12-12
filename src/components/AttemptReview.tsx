@@ -39,7 +39,7 @@ interface AttemptReviewProps {
     qNo?: number;
     questionId?: string;
   }) => void;
-  feedbackMessage?: { type: 'success' | 'error'; text: string } | null;
+  feedbackMessage?: { type: 'success' | 'warning' | 'error'; text: string } | null;
   onDismissFeedback?: () => void;
 }
 
@@ -247,7 +247,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
               feedbackMessage.type === 'error'
                 ? 'border-red-200 bg-red-50 text-red-800'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : feedbackMessage.type === 'warning'
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
             }`}
           >
             <span>{feedbackMessage.text}</span>

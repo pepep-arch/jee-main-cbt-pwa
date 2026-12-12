@@ -14,41 +14,162 @@ function renderLatexSegment(expr: string, displayMode: boolean): string {
   }
 }
 
+function isEscaped(str: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && str[i] === '\\'; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function findUnescapedDelimiter(
+  str: string,
+  delimiter: string,
+  fromIndex: number,
+  allowNewline: boolean
+): number {
+  let i = fromIndex;
+  while (i < str.length) {
+    const ch = str[i];
+    if (!allowNewline && ch === '\n') {
+      return -1;
+    }
+    if (str.startsWith(delimiter, i) && !isEscaped(str, i)) {
+      return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+const SVG_BLOCK_RE =
+  /^<svg(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\s*(?:\/>|>[\s\S]*?<\/svg\s*>)/i;
+const HTML_COMMENT_RE = /^<!--[\s\S]*?-->/;
+const HTML_TAG_RE =
+  /^<\/?[a-zA-Z][a-zA-Z0-9:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\s*\/?>/;
+
+/**
+ * Single-pass left-to-right scanner that preserves real HTML, SVG, and <img> tags
+ * while rendering math delimiters ($$...$$, \[...\], $...$, \(...\)) before any
+ * `<` or `>` inside math expressions can be mistaken for an HTML tag.
+ */
 export function renderLatexOutsideTags(rawHtml: string): string {
   if (!rawHtml) return '';
 
-  // Protect SVG and real HTML tags (opening/closing tags starting with a letter)
-  // so math inequalities like `$x^2 < 25$ and $y > 3$` are never mistaken for HTML tags.
-  const tagPlaceholders: string[] = [];
-  const withoutTags = rawHtml.replace(/<(svg)[\s\S]*?<\/\1>|<\/?[a-zA-Z][^>]*>/gi, (match) => {
-    const idx = tagPlaceholders.length;
-    tagPlaceholders.push(match);
-    return `@@HTML_TAG_${idx}@@`;
-  });
+  let out = '';
+  let i = 0;
+  const len = rawHtml.length;
 
-  // 1. Display math: $$...$$ and \[...\]
-  let processed = withoutTags.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) =>
-    renderLatexSegment(expr, true)
-  );
-  processed = processed.replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr: string) =>
-    renderLatexSegment(expr, true)
-  );
+  while (i < len) {
+    const ch = rawHtml[i];
 
-  // 2. Inline math: $...$ (avoid matching empty $$ or escaped \$) and \(...\)
-  processed = processed.replace(/(?<!\\)\$([^$\n]+?)(?<!\\)\$/g, (_m, expr: string) =>
-    renderLatexSegment(expr, false)
-  );
-  processed = processed.replace(/\\\(([\s\S]+?)\\\)/g, (_m, expr: string) =>
-    renderLatexSegment(expr, false)
-  );
+    // 1. Real SVG blocks, HTML comments, and HTML tags (outside math delimiters)
+    if (ch === '<') {
+      const rest = rawHtml.slice(i);
+      const svgMatch = SVG_BLOCK_RE.exec(rest);
+      if (svgMatch) {
+        out += svgMatch[0];
+        i += svgMatch[0].length;
+        continue;
+      }
 
-  // Restore original HTML/SVG tags
-  processed = processed.replace(/@@HTML_TAG_(\d+)@@/g, (_m, idxStr: string) => {
-    const idx = Number(idxStr);
-    return tagPlaceholders[idx] ?? '';
-  });
+      const commentMatch = HTML_COMMENT_RE.exec(rest);
+      if (commentMatch) {
+        out += commentMatch[0];
+        i += commentMatch[0].length;
+        continue;
+      }
 
-  return processed;
+      const tagMatch = HTML_TAG_RE.exec(rest);
+      if (tagMatch) {
+        out += tagMatch[0];
+        i += tagMatch[0].length;
+        continue;
+      }
+
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    // 2. Backslash-prefixed math delimiters: \[...\], \(...\), and escaped \$
+    if (ch === '\\') {
+      if (rawHtml[i + 1] === '$' && !isEscaped(rawHtml, i)) {
+        out += '\\$';
+        i += 2;
+        continue;
+      }
+
+      if (rawHtml[i + 1] === '[' && !isEscaped(rawHtml, i)) {
+        const closeIdx = findUnescapedDelimiter(rawHtml, '\\]', i + 2, true);
+        if (closeIdx > i + 2) {
+          out += renderLatexSegment(rawHtml.slice(i + 2, closeIdx), true);
+          i = closeIdx + 2;
+          continue;
+        }
+        out += '\\[';
+        i += 2;
+        continue;
+      }
+
+      if (rawHtml[i + 1] === '(' && !isEscaped(rawHtml, i)) {
+        const closeIdx = findUnescapedDelimiter(rawHtml, '\\)', i + 2, true);
+        if (closeIdx > i + 2) {
+          out += renderLatexSegment(rawHtml.slice(i + 2, closeIdx), false);
+          i = closeIdx + 2;
+          continue;
+        }
+        out += '\\(';
+        i += 2;
+        continue;
+      }
+
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    // 3. Dollar-prefixed math delimiters: $$...$$ (display) and $...$ (inline)
+    if (ch === '$' && !isEscaped(rawHtml, i)) {
+      if (rawHtml[i + 1] === '$') {
+        const closeIdx = findUnescapedDelimiter(rawHtml, '$$', i + 2, true);
+        if (closeIdx > i + 2) {
+          out += renderLatexSegment(rawHtml.slice(i + 2, closeIdx), true);
+          i = closeIdx + 2;
+          continue;
+        }
+        out += '$$';
+        i += 2;
+        continue;
+      }
+
+      const closeIdx = findUnescapedDelimiter(rawHtml, '$', i + 1, false);
+      if (closeIdx > i + 1) {
+        out += renderLatexSegment(rawHtml.slice(i + 1, closeIdx), false);
+        i = closeIdx + 1;
+        continue;
+      }
+
+      out += '$';
+      i += 1;
+      continue;
+    }
+
+    // 4. Plain text run up to next special character
+    let nextSpecial = i + 1;
+    while (
+      nextSpecial < len &&
+      rawHtml[nextSpecial] !== '<' &&
+      rawHtml[nextSpecial] !== '$' &&
+      rawHtml[nextSpecial] !== '\\'
+    ) {
+      nextSpecial += 1;
+    }
+    out += rawHtml.slice(i, nextSpecial);
+    i = nextSpecial;
+  }
+
+  return out;
 }
 
 /**

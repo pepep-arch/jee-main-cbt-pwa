@@ -52,6 +52,16 @@ export function normalizeOptionKey(
   return letters[fallbackIndex] ?? 'A';
 }
 
+const INCOMPLETE_NUMERICAL_ANSWERS = new Set(['-', '.', '-.']);
+
+export function sanitizeSavedAnswer(rawAnswer: string | undefined | null): string {
+  const trimmed = String(rawAnswer ?? '').trim();
+  if (!trimmed || INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 export function normalizeCorrectAnswer(type: QuestionType, rawAnswer: unknown): string {
   const trimmed = String(rawAnswer ?? '').trim();
   if (type === 'MCQ') {
@@ -118,15 +128,34 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
 
   let mcqCount = 0;
   let numericalCount = 0;
+  const seenIds = new Set<string>();
+  const seenQNos = new Set<number>();
 
   const questions: Question[] = data.questions.map((q, idx) => {
     if (!q || typeof q !== 'object') {
-      throw new Error(`Question at index ${idx} is invalid.`);
+      throw new Error(`Question ${idx + 1}: invalid question object.`);
     }
+
+    const qNo =
+      typeof q.qNo === 'number' && Number.isFinite(q.qNo) ? q.qNo : idx + 1;
+    if (seenQNos.has(qNo)) {
+      throw new Error(`Question ${qNo}: duplicate question number (qNo ${qNo}).`);
+    }
+    seenQNos.add(qNo);
+
+    const id =
+      typeof q.id === 'string' && q.id.trim()
+        ? q.id.trim()
+        : `${data.testId!.trim()}-Q${idx + 1}`;
+    if (seenIds.has(id)) {
+      throw new Error(`Question ${qNo}: duplicate question id "${id}".`);
+    }
+    seenIds.add(id);
+
     const subject = q.subject;
     if (subject !== 'Physics' && subject !== 'Chemistry' && subject !== 'Mathematics') {
       throw new Error(
-        `Question ${q.qNo ?? idx + 1} has invalid subject "${String(subject)}". Expected Physics, Chemistry, or Mathematics.`
+        `Question ${qNo}: invalid subject "${String(subject)}". Expected Physics, Chemistry, or Mathematics.`
       );
     }
     const section = q.section === 'B' ? 'B' : 'A';
@@ -134,20 +163,70 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
     if (type === 'MCQ') mcqCount += 1;
     else numericalCount += 1;
 
-    const options = Array.isArray(q.options)
-      ? q.options.map((opt, optIdx) => ({
-          key: normalizeOptionKey(opt.key, optIdx),
-          html: String(opt.html ?? ''),
-        }))
-      : [];
+    let options: Array<{ key: 'A' | 'B' | 'C' | 'D'; html: string }> = [];
+    if (type === 'MCQ') {
+      if (!Array.isArray(q.options) || q.options.length !== 4) {
+        const foundCount = Array.isArray(q.options) ? q.options.length : 0;
+        throw new Error(
+          `Question ${qNo}: MCQ must have exactly 4 options with unique keys A-D (found ${foundCount}).`
+        );
+      }
 
-    if (type === 'MCQ' && options.length < 2) {
-      throw new Error(`MCQ question ${q.qNo ?? idx + 1} must provide options.`);
+      const seenOptionKeys = new Set<'A' | 'B' | 'C' | 'D'>();
+      options = q.options.map((opt) => {
+        if (!opt || typeof opt !== 'object') {
+          throw new Error(
+            `Question ${qNo}: MCQ option must be an object with key A-D.`
+          );
+        }
+        const cleanedKey = String(opt.key ?? '').trim().toUpperCase();
+        if (!(cleanedKey in NUMERIC_TO_LETTER_OPTION)) {
+          throw new Error(
+            `Question ${qNo}: MCQ option has invalid key "${String(opt.key ?? '')}". Expected unique keys A-D.`
+          );
+        }
+        const normalizedKey = NUMERIC_TO_LETTER_OPTION[cleanedKey];
+        if (seenOptionKeys.has(normalizedKey)) {
+          throw new Error(
+            `Question ${qNo}: MCQ has duplicate option key "${normalizedKey}". Expected unique keys A-D.`
+          );
+        }
+        seenOptionKeys.add(normalizedKey);
+        return {
+          key: normalizedKey,
+          html: String(opt.html ?? ''),
+        };
+      });
+    } else if (Array.isArray(q.options)) {
+      options = q.options.map((opt, optIdx) => ({
+        key: normalizeOptionKey(opt?.key, optIdx),
+        html: String(opt?.html ?? ''),
+      }));
+    }
+
+    const correctAnswer = normalizeCorrectAnswer(type, q.correctAnswer);
+    if (type === 'MCQ') {
+      if (
+        correctAnswer !== 'A' &&
+        correctAnswer !== 'B' &&
+        correctAnswer !== 'C' &&
+        correctAnswer !== 'D'
+      ) {
+        throw new Error(
+          `Question ${qNo}: MCQ correctAnswer "${String(q.correctAnswer ?? '')}" must be one of A-D (or 1-4).`
+        );
+      }
+    } else {
+      if (!correctAnswer || !Number.isFinite(Number(correctAnswer))) {
+        throw new Error(
+          `Question ${qNo}: numerical correctAnswer "${String(q.correctAnswer ?? '')}" must be a non-blank finite number.`
+        );
+      }
     }
 
     return {
-      id: String(q.id || `${data.testId}-Q${idx + 1}`),
-      qNo: typeof q.qNo === 'number' ? q.qNo : idx + 1,
+      id,
+      qNo,
       subject,
       section,
       type,
@@ -156,7 +235,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       sourceTag: String(q.sourceTag || 'NTA Pattern'),
       questionHtml: String(q.questionHtml || ''),
       options,
-      correctAnswer: normalizeCorrectAnswer(type, q.correctAnswer),
+      correctAnswer,
       solutionHtml: String(q.solutionHtml || 'Solution not provided.'),
     };
   });
@@ -184,7 +263,7 @@ export function isAnswerCorrect(
   selectedAnswer: string,
   correctAnswer: string
 ): boolean {
-  const cleanSelected = selectedAnswer.trim();
+  const cleanSelected = sanitizeSavedAnswer(selectedAnswer);
   const cleanCorrect = correctAnswer.trim();
   if (!cleanSelected) return false;
 
@@ -263,7 +342,7 @@ export function resolveQuestionCommit(
   prevState: QuestionRuntimeState | undefined,
   draftAnswer: string
 ): { selectedAnswer: string; status: PaletteStatus; markedForReview: boolean } {
-  const prevSaved = prevState?.selectedAnswer?.trim() ?? '';
+  const prevSaved = sanitizeSavedAnswer(prevState?.selectedAnswer);
   let nextAnswer = '';
 
   if (action === 'clear') {
@@ -271,7 +350,7 @@ export function resolveQuestionCommit(
   } else if (action === 'mark_for_review') {
     nextAnswer = prevSaved;
   } else {
-    nextAnswer = draftAnswer.trim();
+    nextAnswer = sanitizeSavedAnswer(draftAnswer);
   }
 
   const statusUpdate = computeNextPaletteStatus(
@@ -359,7 +438,8 @@ export function evaluateExamAttempt(params: {
     subjectMap[q.subject].activeTimeSeconds += Math.round(rt.activeTimeSeconds);
 
     // Per NTA rules, BOTH "answered" and "answered_and_marked" (any non-empty saved answer) are evaluated.
-    const selectedAnswer = rt.selectedAnswer.trim();
+    // Incomplete numerical drafts ("-", ".", "-.") are treated as empty / unattempted.
+    const selectedAnswer = sanitizeSavedAnswer(rt.selectedAnswer);
     const isEvaluated =
       selectedAnswer.length > 0 &&
       (rt.status === 'answered' || rt.status === 'answered_and_marked');

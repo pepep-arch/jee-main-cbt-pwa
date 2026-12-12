@@ -25,6 +25,7 @@ import {
   evaluateExamAttempt,
   evaluateStrictExitTimeout,
   resolveQuestionCommit,
+  sanitizeSavedAnswer,
   shouldRecordFocusExit,
 } from '../utils/scoring';
 import {
@@ -102,6 +103,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const exitActiveSinceRef = useRef<number | null>(null);
   const exitWasDocumentHiddenRef = useRef<boolean>(false);
   const strictTimerRef = useRef<number | null>(null);
+  const strictOnlineTimerRef = useRef<number | null>(null);
 
   const currentQuestion = paper.questions[session.currentQuestionIndex] ?? paper.questions[0];
 
@@ -127,6 +129,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       if (strictTimerRef.current !== null) {
         window.clearInterval(strictTimerRef.current);
         strictTimerRef.current = null;
+      }
+      if (strictOnlineTimerRef.current !== null) {
+        window.clearInterval(strictOnlineTimerRef.current);
+        strictOnlineTimerRef.current = null;
       }
 
       // Dismiss overlays silently so their unmount cleanup does not fire an async
@@ -451,29 +457,88 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
   }, [buildMergedSessionSnapshot, finalizeSubmit, syncWallClockDeadline]);
 
-  // Strict Mode Offline-Only Guard: if internet connectivity is restored mid-exam, auto-submit immediately
+  // Strict Mode Offline-Only Guard: check on mount/resume, online, focus/visibility return,
+  // and every 5 seconds while navigator.onLine is true; auto-submit once if internet succeeds.
   useEffect(() => {
     if (!session.strictMode) return;
+    let cancelled = false;
     let checkingOnline = false;
+    let recheckPending = false;
 
-    const handleOnlineRestored = async () => {
-      if (submittedRef.current || checkingOnline) return;
+    const stopOnlinePoll = () => {
+      if (strictOnlineTimerRef.current !== null) {
+        window.clearInterval(strictOnlineTimerRef.current);
+        strictOnlineTimerRef.current = null;
+      }
+    };
+
+    const runConnectivityCheck = async () => {
+      if (cancelled || submittedRef.current) {
+        stopOnlinePoll();
+        return;
+      }
+      if (checkingOnline) {
+        recheckPending = true;
+        return;
+      }
       checkingOnline = true;
       try {
         const hasInternet = await verifyActiveInternetConnectivity(3500);
-        if (hasInternet && !submittedRef.current) {
+        if (hasInternet && !cancelled && !submittedRef.current) {
+          stopOnlinePoll();
           finalizeSubmit(true, 'strict_mode_internet_detected');
+          return;
         }
       } finally {
         checkingOnline = false;
       }
+      if (recheckPending && !cancelled && !submittedRef.current) {
+        recheckPending = false;
+        void runConnectivityCheck();
+      }
     };
 
-    window.addEventListener('online', handleOnlineRestored);
-    return () => {
-      window.removeEventListener('online', handleOnlineRestored);
+    const handleOnlineRestored = () => {
+      void runConnectivityCheck();
     };
-  }, [finalizeSubmit, session.strictMode]);
+
+    const handleFocusReturn = () => {
+      void runConnectivityCheck();
+    };
+
+    const handleVisibilityReturn = () => {
+      if (document.visibilityState === 'visible') {
+        void runConnectivityCheck();
+      }
+    };
+
+    // Immediately verify when the exam mounts or resumes
+    void runConnectivityCheck();
+
+    // Retry every 5 seconds while navigator.onLine is true
+    stopOnlinePoll();
+    strictOnlineTimerRef.current = window.setInterval(() => {
+      if (cancelled || submittedRef.current) {
+        stopOnlinePoll();
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        void runConnectivityCheck();
+      }
+    }, 5000);
+
+    window.addEventListener('online', handleOnlineRestored);
+    window.addEventListener('focus', handleFocusReturn);
+    document.addEventListener('visibilitychange', handleVisibilityReturn);
+
+    return () => {
+      cancelled = true;
+      stopOnlinePoll();
+      window.removeEventListener('online', handleOnlineRestored);
+      window.removeEventListener('focus', handleFocusReturn);
+      document.removeEventListener('visibilitychange', handleVisibilityReturn);
+    };
+  }, [finalizeSubmit, session.sessionId, session.strictMode]);
 
   // Navigate to a question index while marking visited and flushing ref-tracked active time
   const navigateToQuestion = useCallback(
@@ -494,7 +559,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         };
         const nextMeta = computeNextPaletteStatus(
           'visit',
-          existing.selectedAnswer.trim().length > 0,
+          sanitizeSavedAnswer(existing.selectedAnswer).length > 0,
           existing.status
         );
 
@@ -517,7 +582,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         return updated;
       });
 
-      const savedTarget = sessionRef.current.questionStates[targetQ.id]?.selectedAnswer ?? '';
+      const savedTarget = sanitizeSavedAnswer(
+        sessionRef.current.questionStates[targetQ.id]?.selectedAnswer
+      );
       setDraftAnswer(savedTarget);
     },
     [buildMergedSessionSnapshot, paper.questions, persistNow]
@@ -536,6 +603,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const nextIdx =
         advance && currentIdx < paper.questions.length - 1 ? currentIdx + 1 : currentIdx;
       const nextQ = paper.questions[nextIdx];
+      const committedPreview = resolveQuestionCommit(
+        action,
+        sessionRef.current.questionStates[q.id],
+        draftAnswer
+      );
 
       setSession((prev) => {
         const now = Date.now();
@@ -557,7 +629,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           const targetPrev = nextStates[nextQ.id];
           const visitMeta = computeNextPaletteStatus(
             'visit',
-            targetPrev.selectedAnswer.trim().length > 0,
+            sanitizeSavedAnswer(targetPrev.selectedAnswer).length > 0,
             targetPrev.status
           );
           nextStates[nextQ.id] = {
@@ -580,12 +652,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       });
 
       if (nextIdx !== currentIdx && nextQ) {
-        const savedNext = sessionRef.current.questionStates[nextQ.id]?.selectedAnswer ?? '';
+        const savedNext = sanitizeSavedAnswer(
+          sessionRef.current.questionStates[nextQ.id]?.selectedAnswer
+        );
         setDraftAnswer(savedNext);
-      } else if (action === 'mark_for_review') {
-        // Revert unconfirmed draft on last question back to previously saved answer
-        const preserved = sessionRef.current.questionStates[q.id]?.selectedAnswer ?? '';
-        setDraftAnswer(preserved);
+      } else {
+        setDraftAnswer(committedPreview.selectedAnswer);
       }
     },
     [buildMergedSessionSnapshot, draftAnswer, paper.questions, persistNow]

@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Mail, Send, ShieldCheck, X } from 'lucide-react';
 import { dismissOverlaySilently, registerOverlayBackHandler } from '../utils/historyNav';
+import { ACCESS_REQUEST_MAILTO, SUPPORT_EMAIL } from '../utils/bugReportEmail';
 
-export const ACCESS_REQUEST_EMAIL = 'suv.22012010@gmail.com';
-export const ACCESS_REQUEST_MAILTO =
-  'mailto:suv.22012010@gmail.com?subject=Request%20Access%20-%20JEE%20Main%20CBT%20App&body=Hi%2C%0A%0AI%20would%20like%20to%20request%20a%20username%20to%20try%20the%20JEE%20Main%20CBT%20Mock%20Test%20App.%0A%0AName%3A%20%0ATarget%20JEE%20Year%3A%20';
+export const ACCESS_REQUEST_EMAIL = SUPPORT_EMAIL;
+export { ACCESS_REQUEST_MAILTO };
 
 interface RequestAccessModalProps {
   onClose: () => void;
