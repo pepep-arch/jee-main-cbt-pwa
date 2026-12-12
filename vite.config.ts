@@ -122,6 +122,9 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: ['motion/react'],
+    },
     server: {
       hmr: false,
       ws: false as const,

@@ -45,9 +45,12 @@ import { InstructionsScreen } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { BugReportModal } from './components/BugReportModal';
+import { LandingPage } from './components/LandingPage';
 import { LockScreen } from './components/LockScreen';
 import {
   type AuthorizedUsername,
+  isReturningDeviceUser,
+  markReturningDeviceUser,
   persistSessionUnlocked,
   readSessionUnlocked,
   readSessionUser,
@@ -78,6 +81,9 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthorizedUsername | null>(() =>
     readSessionUnlocked() ? readSessionUser() : null
   );
+  const [authView, setAuthView] = useState<'landing' | 'signin'>(() =>
+    isReturningDeviceUser() ? 'signin' : 'landing'
+  );
   const isUnlocked = currentUser !== null;
   const [loading, setLoading] = useState(true);
   const [papers, setPapers] = useState<TestPaper[]>([]);
@@ -104,6 +110,10 @@ export default function App() {
 
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
+  const isUnlockedRef = useRef<boolean>(isUnlocked);
+  isUnlockedRef.current = isUnlocked;
+  const authViewRef = useRef<'landing' | 'signin'>(authView);
+  authViewRef.current = authView;
 
   const syncHistory = useCallback(
     (mode: 'push' | 'replace', nextView: AppView['name'], attemptId?: string) => {
@@ -155,6 +165,21 @@ export default function App() {
     const handlePopState = () => {
       const overlayOutcome = consumeOverlayPopstate();
       if (overlayOutcome === 'ignored' || overlayOutcome === 'overlay_closed') {
+        return;
+      }
+
+      if (!isUnlockedRef.current) {
+        const state = window.history.state as { jeeCbtAuth?: string } | null;
+        if (state?.jeeCbtAuth === 'signin') {
+          setAuthView('signin');
+          window.scrollTo(0, 0);
+        } else if (state?.jeeCbtAuth === 'landing') {
+          setAuthView('landing');
+          window.scrollTo(0, 0);
+        } else {
+          setAuthView(isReturningDeviceUser() ? 'signin' : 'landing');
+          window.scrollTo(0, 0);
+        }
         return;
       }
 
@@ -457,18 +482,66 @@ export default function App() {
     });
   };
 
-  const handleUnlock = useCallback((username: AuthorizedUsername) => {
-    persistSessionUnlocked(true, undefined, username);
-    setCurrentUser(username);
+  const handleGoToSignIn = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const cur = window.history.state as { jeeCbtAuth?: string } | null;
+        if (cur?.jeeCbtAuth === 'landing' && isReturningDeviceUser()) {
+          window.history.back();
+          window.scrollTo(0, 0);
+          return;
+        }
+        if (cur?.jeeCbtAuth !== 'signin') {
+          window.history.pushState({ jeeCbtAuth: 'signin' }, '');
+        }
+      } catch {
+        // Ignore history restrictions
+      }
+      window.scrollTo(0, 0);
+    }
+    setAuthView('signin');
   }, []);
+
+  const handleBackToLanding = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const cur = window.history.state as { jeeCbtAuth?: string } | null;
+        if (cur?.jeeCbtAuth === 'signin') {
+          window.history.back();
+          return;
+        }
+        window.history.pushState({ jeeCbtAuth: 'landing' }, '');
+      } catch {
+        // Ignore history restrictions
+      }
+      window.scrollTo(0, 0);
+    }
+    setAuthView('landing');
+  }, []);
+
+  const handleUnlock = useCallback(
+    (username: AuthorizedUsername) => {
+      markReturningDeviceUser();
+      persistSessionUnlocked(true, undefined, username);
+      setCurrentUser(username);
+      syncHistory('replace', 'dashboard');
+      if (typeof window !== 'undefined') window.scrollTo(0, 0);
+    },
+    [syncHistory]
+  );
 
   const handleLock = useCallback(() => {
     persistSessionUnlocked(false);
     setCurrentUser(null);
+    setAuthView('signin');
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
   }, []);
 
   if (!isUnlocked || !currentUser) {
-    return <LockScreen onUnlock={handleUnlock} />;
+    if (authView === 'landing') {
+      return <LandingPage onSignIn={handleGoToSignIn} />;
+    }
+    return <LockScreen onUnlock={handleUnlock} onBackToHome={handleBackToLanding} />;
   }
 
   if (loading) {

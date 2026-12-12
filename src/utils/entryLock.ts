@@ -1,6 +1,7 @@
 export const ENTRY_LOCK_STORAGE_KEY = 'jee_cbt_entry_unlocked_v1';
 export const ENTRY_LOCK_USER_STORAGE_KEY = 'jee_cbt_entry_user_v1';
 export const ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY = 'jee_cbt_custom_passwords_v2';
+export const ENTRY_RETURNING_USER_STORAGE_KEY = 'jee_cbt_returning_user';
 
 export type AuthorizedUsername = 'Suveash' | 'Ponnvetrivel' | 'Naresh';
 
@@ -242,6 +243,31 @@ export function hasAnyPasswordConfigured(
   return AUTHORIZED_USERS.some((u) => Boolean(map[u.canonical]));
 }
 
+export function markReturningDeviceUser(
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    store?.setItem(ENTRY_RETURNING_USER_STORAGE_KEY, 'true');
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+}
+
+export function isReturningDeviceUser(
+  storage?: Pick<Storage, 'getItem'> | null
+): boolean {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (store?.getItem(ENTRY_RETURNING_USER_STORAGE_KEY) === 'true') {
+      return true;
+    }
+    return hasAnyPasswordConfigured(store);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Verifies a password against the specified authorized user's stored salted SHA-256 hash.
  */
@@ -312,6 +338,7 @@ export function setupCustomPassword(
     return { valid: false, error: 'Unable to save password to local device storage' };
   }
 
+  markReturningDeviceUser(storage);
   return { valid: true, error: null, username: canonical };
 }
 

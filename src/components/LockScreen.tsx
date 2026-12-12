@@ -1,5 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Lock, LockKeyhole, ShieldCheck, User } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  Lock,
+  LockKeyhole,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import {
   type AuthorizedUsername,
   MIN_CUSTOM_PASSWORD_LENGTH,
@@ -12,9 +21,10 @@ import {
 
 interface LockScreenProps {
   onUnlock: (username: AuthorizedUsername) => void;
+  onBackToHome?: () => void;
 }
 
-export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
+export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, onBackToHome }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -83,8 +93,21 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#F4F6F8] px-4 py-8">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-7 shadow-sm sm:p-8">
+    <main className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6F8] px-4 py-8">
+      <div className="w-full max-w-sm">
+        {onBackToHome && (
+          <div className="mb-3">
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-[#0F2942]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              About / Home
+            </button>
+          </div>
+        )}
+        <div className="w-full rounded-2xl border border-slate-200 bg-white p-7 shadow-sm sm:p-8">
         {/* JEE Minimal Navy Badge Logo (#0F2942 + #26AF8B pill & dot) */}
         <div className="flex flex-col items-center text-center">
           <div
@@ -301,6 +324,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
             {isSetupMode ? 'Set Password & Unlock' : 'Unlock'}
           </button>
         </form>
+        </div>
       </div>
     </main>
   );

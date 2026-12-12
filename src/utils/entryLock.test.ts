@@ -4,9 +4,12 @@ import {
   ENTRY_CUSTOM_PASSWORDS_STORAGE_KEY,
   ENTRY_LOCK_STORAGE_KEY,
   ENTRY_LOCK_USER_STORAGE_KEY,
+  ENTRY_RETURNING_USER_STORAGE_KEY,
   changeCustomPassword,
   hasAnyPasswordConfigured,
   hasPasswordForUser,
+  isReturningDeviceUser,
+  markReturningDeviceUser,
   persistSessionUnlocked,
   readSessionUnlocked,
   readSessionUser,
@@ -179,4 +182,24 @@ test('session storage helpers handle throwing storage gracefully', () => {
   assert.equal(readSessionUser(brokenStorage), null);
   assert.doesNotThrow(() => persistSessionUnlocked(true, brokenStorage, 'Suveash'));
   assert.doesNotThrow(() => persistSessionUnlocked(false, brokenStorage));
+});
+
+test('isReturningDeviceUser detects returning devices via jee_cbt_returning_user flag or stored credentials', () => {
+  const freshStore = createMockStorage();
+  assert.equal(isReturningDeviceUser(freshStore), false);
+
+  markReturningDeviceUser(freshStore);
+  assert.equal(freshStore.backing.get(ENTRY_RETURNING_USER_STORAGE_KEY), 'true');
+  assert.equal(isReturningDeviceUser(freshStore), true);
+
+  // Also detects returning user automatically after setupCustomPassword even without pre-existing flag
+  const setupStore = createMockStorage();
+  assert.equal(isReturningDeviceUser(setupStore), false);
+  setupCustomPassword('Naresh', 'Pass1234', 'Pass1234', setupStore);
+  assert.equal(setupStore.backing.get(ENTRY_RETURNING_USER_STORAGE_KEY), 'true');
+  assert.equal(isReturningDeviceUser(setupStore), true);
+
+  // Still detects returning user if only password records exist (legacy device without flag)
+  setupStore.backing.delete(ENTRY_RETURNING_USER_STORAGE_KEY);
+  assert.equal(isReturningDeviceUser(setupStore), true);
 });
