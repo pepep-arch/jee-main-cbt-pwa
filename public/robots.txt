@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://jee-main-cbt-pwa.vercel.app/sitemap.xml

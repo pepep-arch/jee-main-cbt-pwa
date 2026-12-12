@@ -58,7 +58,13 @@ export default defineConfig(() => {
           skipWaiting: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          globIgnores: ['**/googlea38518705a27d11b.html'],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/googlea38518705a27d11b\.html$/,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
