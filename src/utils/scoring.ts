@@ -1,75 +1,58 @@
 import type {
   AutoSubmitReason,
+  ChapterStats,
   DashboardKPIs,
   ExamAttempt,
   FocusExitEvent,
   InProgressExam,
-  MarkingScheme,
+  MarkingRule,
   PaletteStatus,
   Question,
+  QuestionResultStatus,
   QuestionRuntimeState,
   QuestionTelemetry,
   QuestionType,
-  RawTestPaper,
+  SectionStats,
   SubjectName,
   SubjectStats,
   TestPaper,
+  TopicStats,
 } from '../types/exam';
+import {
+  DEFAULT_MARKING_SCHEME,
+  computePaperMaxMarks,
+  formatSectionLabel,
+  getPaperSubjects,
+  getSectionKey,
+  getSectionRule,
+  isUntimedDuration,
+  resolveQuestionMarkingScheme,
+  validateAndNormalizePaper,
+} from './testParser';
 
-export const SUBJECTS: SubjectName[] = ['Physics', 'Chemistry', 'Mathematics'];
+export {
+  DEFAULT_MARKING_SCHEME,
+  computePaperMaxMarks,
+  formatSectionLabel,
+  getPaperSubjects,
+  getSectionKey,
+  getSectionRule,
+  isUntimedDuration,
+  resolveQuestionMarkingScheme,
+  validateAndNormalizePaper,
+};
+
 export const STRICT_EXIT_LIMIT_SECONDS = 30;
-
-export const DEFAULT_MARKING_SCHEME: MarkingScheme = {
-  mcq: { correct: 4, wrong: -1 },
-  numerical: { correct: 4, wrong: -1 },
-};
-
-export function normalizeQuestionType(raw: string): QuestionType {
-  const upper = String(raw || '').trim().toUpperCase();
-  return upper === 'NUMERICAL' ? 'NUMERICAL' : 'MCQ';
-}
-
-const NUMERIC_TO_LETTER_OPTION: Record<string, 'A' | 'B' | 'C' | 'D'> = {
-  '1': 'A',
-  '2': 'B',
-  '3': 'C',
-  '4': 'D',
-  A: 'A',
-  B: 'B',
-  C: 'C',
-  D: 'D',
-};
-
-export function normalizeOptionKey(
-  rawKey: unknown,
-  fallbackIndex = 0
-): 'A' | 'B' | 'C' | 'D' {
-  const cleaned = String(rawKey ?? '').trim().toUpperCase();
-  if (cleaned in NUMERIC_TO_LETTER_OPTION) {
-    return NUMERIC_TO_LETTER_OPTION[cleaned];
-  }
-  const letters: Array<'A' | 'B' | 'C' | 'D'> = ['A', 'B', 'C', 'D'];
-  return letters[fallbackIndex] ?? 'A';
-}
-
 const INCOMPLETE_NUMERICAL_ANSWERS = new Set(['-', '.', '-.']);
 
-export function sanitizeSavedAnswer(rawAnswer: string | undefined | null): string {
+export function sanitizeSavedAnswer(
+  rawAnswer: string | undefined | null,
+  type?: QuestionType
+): string {
   const trimmed = String(rawAnswer ?? '').trim();
-  if (!trimmed || INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed)) {
+  if (!trimmed) return '';
+  if (type !== 'TEXT' && INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed)) {
     return '';
-  }
-  return trimmed;
-}
-
-export function normalizeCorrectAnswer(type: QuestionType, rawAnswer: unknown): string {
-  const trimmed = String(rawAnswer ?? '').trim();
-  if (type === 'MCQ') {
-    const upper = trimmed.toUpperCase();
-    if (upper in NUMERIC_TO_LETTER_OPTION) {
-      return NUMERIC_TO_LETTER_OPTION[upper];
-    }
-    return upper;
   }
   return trimmed;
 }
@@ -79,183 +62,12 @@ export function computeRemainingSeconds(
   durationSeconds: number,
   nowMs: number = Date.now()
 ): number {
+  if (durationSeconds <= 0) return 0;
   return Math.max(0, Math.ceil((startedAt + durationSeconds * 1000 - nowMs) / 1000));
 }
 
-export function validateAndNormalizePaper(raw: unknown): TestPaper {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Invalid JSON: root must be an object.');
-  }
-
-  const data = raw as Partial<RawTestPaper>;
-  if (!data.testId || typeof data.testId !== 'string' || !data.testId.trim()) {
-    throw new Error('Missing required string field "testId".');
-  }
-  if (!data.title || typeof data.title !== 'string' || !data.title.trim()) {
-    throw new Error('Missing required string field "title".');
-  }
-  if (!Array.isArray(data.questions) || data.questions.length === 0) {
-    throw new Error('Missing or empty "questions" array.');
-  }
-
-  const durationMinutes =
-    typeof data.durationMinutes === 'number' && data.durationMinutes > 0
-      ? Math.round(data.durationMinutes)
-      : 180;
-
-  const markingScheme: MarkingScheme = {
-    mcq: {
-      correct:
-        typeof data.markingScheme?.mcq?.correct === 'number'
-          ? data.markingScheme.mcq.correct
-          : DEFAULT_MARKING_SCHEME.mcq.correct,
-      wrong:
-        typeof data.markingScheme?.mcq?.wrong === 'number'
-          ? data.markingScheme.mcq.wrong
-          : DEFAULT_MARKING_SCHEME.mcq.wrong,
-    },
-    numerical: {
-      correct:
-        typeof data.markingScheme?.numerical?.correct === 'number'
-          ? data.markingScheme.numerical.correct
-          : DEFAULT_MARKING_SCHEME.numerical.correct,
-      wrong:
-        typeof data.markingScheme?.numerical?.wrong === 'number'
-          ? data.markingScheme.numerical.wrong
-          : DEFAULT_MARKING_SCHEME.numerical.wrong,
-    },
-  };
-
-  let mcqCount = 0;
-  let numericalCount = 0;
-  const seenIds = new Set<string>();
-  const seenQNos = new Set<number>();
-
-  const questions: Question[] = data.questions.map((q, idx) => {
-    if (!q || typeof q !== 'object') {
-      throw new Error(`Question ${idx + 1}: invalid question object.`);
-    }
-
-    const qNo =
-      typeof q.qNo === 'number' && Number.isFinite(q.qNo) ? q.qNo : idx + 1;
-    if (seenQNos.has(qNo)) {
-      throw new Error(`Question ${qNo}: duplicate question number (qNo ${qNo}).`);
-    }
-    seenQNos.add(qNo);
-
-    const id =
-      typeof q.id === 'string' && q.id.trim()
-        ? q.id.trim()
-        : `${data.testId!.trim()}-Q${idx + 1}`;
-    if (seenIds.has(id)) {
-      throw new Error(`Question ${qNo}: duplicate question id "${id}".`);
-    }
-    seenIds.add(id);
-
-    const subject = q.subject;
-    if (subject !== 'Physics' && subject !== 'Chemistry' && subject !== 'Mathematics') {
-      throw new Error(
-        `Question ${qNo}: invalid subject "${String(subject)}". Expected Physics, Chemistry, or Mathematics.`
-      );
-    }
-    const section = q.section === 'B' ? 'B' : 'A';
-    const type = normalizeQuestionType(q.type);
-    if (type === 'MCQ') mcqCount += 1;
-    else numericalCount += 1;
-
-    let options: Array<{ key: 'A' | 'B' | 'C' | 'D'; html: string }> = [];
-    if (type === 'MCQ') {
-      if (!Array.isArray(q.options) || q.options.length !== 4) {
-        const foundCount = Array.isArray(q.options) ? q.options.length : 0;
-        throw new Error(
-          `Question ${qNo}: MCQ must have exactly 4 options with unique keys A-D (found ${foundCount}).`
-        );
-      }
-
-      const seenOptionKeys = new Set<'A' | 'B' | 'C' | 'D'>();
-      options = q.options.map((opt) => {
-        if (!opt || typeof opt !== 'object') {
-          throw new Error(
-            `Question ${qNo}: MCQ option must be an object with key A-D.`
-          );
-        }
-        const cleanedKey = String(opt.key ?? '').trim().toUpperCase();
-        if (!(cleanedKey in NUMERIC_TO_LETTER_OPTION)) {
-          throw new Error(
-            `Question ${qNo}: MCQ option has invalid key "${String(opt.key ?? '')}". Expected unique keys A-D.`
-          );
-        }
-        const normalizedKey = NUMERIC_TO_LETTER_OPTION[cleanedKey];
-        if (seenOptionKeys.has(normalizedKey)) {
-          throw new Error(
-            `Question ${qNo}: MCQ has duplicate option key "${normalizedKey}". Expected unique keys A-D.`
-          );
-        }
-        seenOptionKeys.add(normalizedKey);
-        return {
-          key: normalizedKey,
-          html: String(opt.html ?? ''),
-        };
-      });
-    } else if (Array.isArray(q.options)) {
-      options = q.options.map((opt, optIdx) => ({
-        key: normalizeOptionKey(opt?.key, optIdx),
-        html: String(opt?.html ?? ''),
-      }));
-    }
-
-    const correctAnswer = normalizeCorrectAnswer(type, q.correctAnswer);
-    if (type === 'MCQ') {
-      if (
-        correctAnswer !== 'A' &&
-        correctAnswer !== 'B' &&
-        correctAnswer !== 'C' &&
-        correctAnswer !== 'D'
-      ) {
-        throw new Error(
-          `Question ${qNo}: MCQ correctAnswer "${String(q.correctAnswer ?? '')}" must be one of A-D (or 1-4).`
-        );
-      }
-    } else {
-      if (!correctAnswer || !Number.isFinite(Number(correctAnswer))) {
-        throw new Error(
-          `Question ${qNo}: numerical correctAnswer "${String(q.correctAnswer ?? '')}" must be a non-blank finite number.`
-        );
-      }
-    }
-
-    return {
-      id,
-      qNo,
-      subject,
-      section,
-      type,
-      chapter: String(q.chapter || 'General'),
-      topic: String(q.topic || 'Core Concepts'),
-      sourceTag: String(q.sourceTag || 'NTA Pattern'),
-      questionHtml: String(q.questionHtml || ''),
-      options,
-      correctAnswer,
-      solutionHtml: String(q.solutionHtml || 'Solution not provided.'),
-    };
-  });
-
-  questions.sort((a, b) => a.qNo - b.qNo);
-
-  const totalMarks =
-    mcqCount * markingScheme.mcq.correct + numericalCount * markingScheme.numerical.correct;
-
-  return {
-    testId: data.testId.trim(),
-    title: data.title.trim(),
-    durationMinutes,
-    markingScheme,
-    questions,
-    importedAt: Date.now(),
-    totalMarks,
-    mcqCount,
-    numericalCount,
-  };
+export function computeElapsedSeconds(startedAt: number, nowMs: number = Date.now()): number {
+  return Math.max(0, Math.floor((nowMs - startedAt) / 1000));
 }
 
 export function isAnswerCorrect(
@@ -263,7 +75,7 @@ export function isAnswerCorrect(
   selectedAnswer: string,
   correctAnswer: string
 ): boolean {
-  const cleanSelected = sanitizeSavedAnswer(selectedAnswer);
+  const cleanSelected = sanitizeSavedAnswer(selectedAnswer, type);
   const cleanCorrect = correctAnswer.trim();
   if (!cleanSelected) return false;
 
@@ -271,7 +83,30 @@ export function isAnswerCorrect(
     return cleanSelected.toUpperCase() === cleanCorrect.toUpperCase();
   }
 
-  // Numerical comparison: support exact string match or numeric equivalence within 1e-4
+  if (type === 'MSQ') {
+    const selectedSet = new Set(
+      cleanSelected
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    );
+    const correctSet = new Set(
+      cleanCorrect
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    );
+    if (selectedSet.size === 0 || selectedSet.size !== correctSet.size) return false;
+    for (const item of selectedSet) {
+      if (!correctSet.has(item)) return false;
+    }
+    return true;
+  }
+
+  if (type === 'TEXT') {
+    return cleanSelected.toLowerCase() === cleanCorrect.toLowerCase();
+  }
+
   if (cleanSelected === cleanCorrect) return true;
   const numSelected = Number(cleanSelected);
   const numCorrect = Number(cleanCorrect);
@@ -279,6 +114,103 @@ export function isAnswerCorrect(
     return Math.abs(numSelected - numCorrect) <= 1e-4;
   }
   return false;
+}
+
+export function evaluateQuestionResponse(
+  question: Question,
+  selectedAnswer: string,
+  rule: MarkingRule
+): { status: QuestionResultStatus; marks: number } {
+  const cleanSelected = sanitizeSavedAnswer(selectedAnswer, question.type);
+  if (!cleanSelected) {
+    return { status: 'unattempted', marks: rule.unattempted ?? 0 };
+  }
+
+  if (question.type === 'MCQ') {
+    const matched = cleanSelected.toUpperCase() === question.correctAnswer.trim().toUpperCase();
+    return matched
+      ? { status: 'correct', marks: rule.correct }
+      : { status: 'wrong', marks: rule.wrong };
+  }
+
+  if (question.type === 'MSQ') {
+    const selectedTokens = Array.from(
+      new Set(
+        cleanSelected
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+    const correctTokens = Array.from(
+      new Set(
+        (question.correctAnswers ?? question.correctAnswer.split(','))
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+    const correctSet = new Set(correctTokens);
+
+    if (selectedTokens.length === 0) {
+      return { status: 'unattempted', marks: rule.unattempted ?? 0 };
+    }
+
+    const allSelectedAreCorrect = selectedTokens.every((tok) => correctSet.has(tok));
+    if (allSelectedAreCorrect && selectedTokens.length === correctSet.size) {
+      return { status: 'correct', marks: rule.correct };
+    }
+
+    const partialEnabled =
+      rule.partial === true ||
+      (typeof rule.partial === 'number' && Number.isFinite(rule.partial) && rule.partial > 0);
+    if (allSelectedAreCorrect && partialEnabled) {
+      const perOption = typeof rule.partial === 'number' ? rule.partial : 1;
+      const partialMarks = Number(
+        Math.min(rule.correct, selectedTokens.length * perOption).toFixed(2)
+      );
+      return { status: 'partial', marks: partialMarks };
+    }
+
+    return { status: 'wrong', marks: rule.wrong };
+  }
+
+  if (question.type === 'TEXT') {
+    const accepted =
+      question.acceptedTextAnswers && question.acceptedTextAnswers.length > 0
+        ? question.acceptedTextAnswers
+        : [question.correctAnswer];
+    const needle = cleanSelected.toLowerCase();
+    const matched = accepted.some((ans) => ans.trim().toLowerCase() === needle);
+    return matched
+      ? { status: 'correct', marks: rule.correct }
+      : { status: 'wrong', marks: rule.wrong };
+  }
+
+  // NUMERICAL
+  const numSelected = Number(cleanSelected);
+  if (question.numericalRange) {
+    const matched =
+      Number.isFinite(numSelected) &&
+      numSelected >= question.numericalRange.min - 1e-6 &&
+      numSelected <= question.numericalRange.max + 1e-6;
+    return matched
+      ? { status: 'correct', marks: rule.correct }
+      : { status: 'wrong', marks: rule.wrong };
+  }
+
+  if (question.acceptedNumericalValues && question.acceptedNumericalValues.length > 0) {
+    const matched =
+      Number.isFinite(numSelected) &&
+      question.acceptedNumericalValues.some((val) => Math.abs(numSelected - val) <= 1e-4);
+    return matched
+      ? { status: 'correct', marks: rule.correct }
+      : { status: 'wrong', marks: rule.wrong };
+  }
+
+  const matched = isAnswerCorrect('NUMERICAL', cleanSelected, question.correctAnswer);
+  return matched
+    ? { status: 'correct', marks: rule.correct }
+    : { status: 'wrong', marks: rule.wrong };
 }
 
 export function createInitialQuestionStates(
@@ -330,19 +262,13 @@ export function computeNextPaletteStatus(
   }
 }
 
-/**
- * Resolves the next saved answer and NTA palette status for an exam action.
- * - `save` / `save_and_mark`: commits `draftAnswer`.
- * - `mark_for_review` ("Mark & Next"): does NOT save an unconfirmed `draftAnswer`;
- *   it preserves only any previously saved answer while marking for review.
- * - `clear`: clears the saved answer and resets to `not_answered`.
- */
 export function resolveQuestionCommit(
   action: 'save' | 'save_and_mark' | 'mark_for_review' | 'clear',
   prevState: QuestionRuntimeState | undefined,
-  draftAnswer: string
+  draftAnswer: string,
+  type?: QuestionType
 ): { selectedAnswer: string; status: PaletteStatus; markedForReview: boolean } {
-  const prevSaved = sanitizeSavedAnswer(prevState?.selectedAnswer);
+  const prevSaved = sanitizeSavedAnswer(prevState?.selectedAnswer, type);
   let nextAnswer = '';
 
   if (action === 'clear') {
@@ -350,7 +276,7 @@ export function resolveQuestionCommit(
   } else if (action === 'mark_for_review') {
     nextAnswer = prevSaved;
   } else {
-    nextAnswer = sanitizeSavedAnswer(draftAnswer);
+    nextAnswer = sanitizeSavedAnswer(draftAnswer, type);
   }
 
   const statusUpdate = computeNextPaletteStatus(
@@ -395,33 +321,43 @@ export function evaluateExamAttempt(params: {
   const focusExitEvents = [...session.focusExitEvents, ...(extraExitEvents ?? [])];
   const focusExitCount = Math.max(session.focusExitCount, focusExitEvents.length);
 
+  const paperSubjects = getPaperSubjects(paper);
+  const hasSubjects = paperSubjects.length > 0;
   const questionTelemetry: QuestionTelemetry[] = [];
-  const subjectMap: Record<
+
+  const subjectMap = new Map<
     SubjectName,
     {
       score: number;
       maxMarks: number;
       correct: number;
       wrong: number;
+      partial: number;
       unattempted: number;
       activeTimeSeconds: number;
+      sectionMarks: Map<string, number[]>;
     }
-  > = {
-    Physics: { score: 0, maxMarks: 0, correct: 0, wrong: 0, unattempted: 0, activeTimeSeconds: 0 },
-    Chemistry: { score: 0, maxMarks: 0, correct: 0, wrong: 0, unattempted: 0, activeTimeSeconds: 0 },
-    Mathematics: {
+  >();
+
+  for (const subj of paperSubjects) {
+    subjectMap.set(subj, {
       score: 0,
       maxMarks: 0,
       correct: 0,
       wrong: 0,
+      partial: 0,
       unattempted: 0,
       activeTimeSeconds: 0,
-    },
-  };
+      sectionMarks: new Map(),
+    });
+  }
+
+  const sectionAttemptCounters = new Map<string, number>();
 
   let totalScore = 0;
   let totalCorrect = 0;
   let totalWrong = 0;
+  let totalPartial = 0;
   let totalUnattempted = 0;
 
   for (const q of paper.questions) {
@@ -433,39 +369,68 @@ export function evaluateExamAttempt(params: {
       markedForReview: false,
     };
 
-    const rule = q.type === 'MCQ' ? paper.markingScheme.mcq : paper.markingScheme.numerical;
-    subjectMap[q.subject].maxMarks += rule.correct;
-    subjectMap[q.subject].activeTimeSeconds += Math.round(rt.activeTimeSeconds);
+    const rule = resolveQuestionMarkingScheme(q, paper);
+    const secKey = `${q.subject}::${q.section}`;
+    const secRule = getSectionRule(paper.sections, q.subject, q.section);
 
-    // Per NTA rules, BOTH "answered" and "answered_and_marked" (any non-empty saved answer) are evaluated.
-    // Incomplete numerical drafts ("-", ".", "-.") are treated as empty / unattempted.
-    const selectedAnswer = sanitizeSavedAnswer(rt.selectedAnswer);
-    const isEvaluated =
+    if (hasSubjects) {
+      let subjBucket = subjectMap.get(q.subject);
+      if (!subjBucket) {
+        subjBucket = {
+          score: 0,
+          maxMarks: 0,
+          correct: 0,
+          wrong: 0,
+          partial: 0,
+          unattempted: 0,
+          activeTimeSeconds: 0,
+          sectionMarks: new Map(),
+        };
+        subjectMap.set(q.subject, subjBucket);
+      }
+      subjBucket.activeTimeSeconds += Math.round(rt.activeTimeSeconds);
+      const list = subjBucket.sectionMarks.get(q.section) ?? [];
+      list.push(rule.correct);
+      subjBucket.sectionMarks.set(q.section, list);
+    }
+
+    const selectedAnswer = sanitizeSavedAnswer(rt.selectedAnswer, q.type);
+    const wantsEvaluation =
       selectedAnswer.length > 0 &&
       (rt.status === 'answered' || rt.status === 'answered_and_marked');
 
-    let status: 'correct' | 'wrong' | 'unattempted' = 'unattempted';
-    let marks = 0;
+    const alreadyEvaluatedInSection = sectionAttemptCounters.get(secKey) ?? 0;
+    const withinSectionCap =
+      !secRule?.maxAttempt || alreadyEvaluatedInSection < secRule.maxAttempt;
 
+    const isEvaluated = wantsEvaluation && withinSectionCap;
     if (isEvaluated) {
-      if (isAnswerCorrect(q.type, selectedAnswer, q.correctAnswer)) {
-        status = 'correct';
-        marks = rule.correct;
-        totalCorrect += 1;
-        subjectMap[q.subject].correct += 1;
-      } else {
-        status = 'wrong';
-        marks = rule.wrong;
-        totalWrong += 1;
-        subjectMap[q.subject].wrong += 1;
-      }
-    } else {
-      totalUnattempted += 1;
-      subjectMap[q.subject].unattempted += 1;
+      sectionAttemptCounters.set(secKey, alreadyEvaluatedInSection + 1);
     }
 
-    totalScore += marks;
-    subjectMap[q.subject].score += marks;
+    const outcome = isEvaluated
+      ? evaluateQuestionResponse(q, selectedAnswer, rule)
+      : { status: 'unattempted' as QuestionResultStatus, marks: rule.unattempted ?? 0 };
+
+    if (outcome.status === 'correct') {
+      totalCorrect += 1;
+      if (hasSubjects) subjectMap.get(q.subject)!.correct += 1;
+    } else if (outcome.status === 'partial') {
+      totalPartial += 1;
+      if (hasSubjects) subjectMap.get(q.subject)!.partial += 1;
+    } else if (outcome.status === 'wrong') {
+      totalWrong += 1;
+      if (hasSubjects) subjectMap.get(q.subject)!.wrong += 1;
+    } else {
+      totalUnattempted += 1;
+      if (hasSubjects) subjectMap.get(q.subject)!.unattempted += 1;
+    }
+
+    totalScore = Number((totalScore + outcome.marks).toFixed(2));
+    if (hasSubjects) {
+      const sb = subjectMap.get(q.subject)!;
+      sb.score = Number((sb.score + outcome.marks).toFixed(2));
+    }
 
     questionTelemetry.push({
       questionId: q.id,
@@ -477,59 +442,89 @@ export function evaluateExamAttempt(params: {
       topic: q.topic,
       selectedAnswer: isEvaluated ? selectedAnswer : '',
       correctAnswer: q.correctAnswer,
-      status,
-      marks,
+      status: outcome.status,
+      marks: outcome.marks,
+      maxMarks: rule.correct,
       activeTimeSeconds: Math.round(rt.activeTimeSeconds),
       visitCount: rt.visitCount,
       markedForReview: rt.markedForReview,
     });
   }
 
-  const subjectStats: SubjectStats[] = SUBJECTS.map((subj) => {
-    const s = subjectMap[subj];
-    const attempted = s.correct + s.wrong;
+  const subjectStats: SubjectStats[] = Array.from(subjectMap.entries()).map(([subj, s]) => {
+    let subjMax = 0;
+    for (const [secName, marksList] of s.sectionMarks.entries()) {
+      const secRule = getSectionRule(paper.sections, subj, secName);
+      if (
+        secRule?.maxAttempt &&
+        secRule.maxAttempt > 0 &&
+        secRule.maxAttempt < marksList.length
+      ) {
+        const top = [...marksList].sort((a, b) => b - a).slice(0, secRule.maxAttempt);
+        subjMax += top.reduce((sum, m) => sum + m, 0);
+      } else {
+        subjMax += marksList.reduce((sum, m) => sum + m, 0);
+      }
+    }
+    const attempted = s.correct + s.wrong + s.partial;
     const accuracy = attempted > 0 ? Number(((s.correct / attempted) * 100).toFixed(1)) : 0;
     return {
       subject: subj,
       score: s.score,
-      maxMarks: s.maxMarks,
+      maxMarks: Number(subjMax.toFixed(2)),
       correct: s.correct,
       wrong: s.wrong,
+      ...(s.partial > 0 ? { partial: s.partial } : {}),
       unattempted: s.unattempted,
       accuracy,
       activeTimeSeconds: s.activeTimeSeconds,
     };
   });
 
-  const totalAttempted = totalCorrect + totalWrong;
+  const computedPaperMaxMarks =
+    typeof paper.maxMarks === 'number' && paper.maxMarks > 0
+      ? paper.maxMarks
+      : typeof paper.totalMarks === 'number' && paper.totalMarks > 0
+        ? paper.totalMarks
+        : computePaperMaxMarks(paper.questions, paper.sections, paper.markingScheme);
+
+  const totalAttempted = totalCorrect + totalWrong + totalPartial;
   const accuracy =
     totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0;
-  // Wall-clock elapsed exam time (includes away time spent outside the app)
-  const totalTimeSeconds = Math.min(
-    session.durationSeconds,
-    Math.max(1, Math.round((submittedAt - session.startedAt) / 1000))
-  );
-  // Focused in-app per-question active time only (excludes away time)
+
+  const isUntimed = session.timerMode === 'untimed' || session.durationSeconds <= 0;
+  const rawElapsed = Math.max(1, Math.round((submittedAt - session.startedAt) / 1000));
+  const totalTimeSeconds = isUntimed ? rawElapsed : Math.min(session.durationSeconds, rawElapsed);
+
   const totalActiveQuestionTimeSeconds = questionTelemetry.reduce(
     (acc, q) => acc + q.activeTimeSeconds,
     0
   );
-  // Total away time recorded from focus exit events
   const totalAwayTimeSeconds = Number(
     focusExitEvents.reduce((acc, ev) => acc + Math.max(0, ev.durationSeconds), 0).toFixed(1)
   );
+
+  const resolvedTimerMode =
+    session.timerMode ?? (isUntimed ? 'untimed' : 'default');
 
   return {
     attemptId: `ATT-${paper.testId}-${submittedAt}`,
     testId: paper.testId,
     paperTitle: paper.title,
+    ...(paper.examType ? { examType: paper.examType } : {}),
+    ...(paper.tags && paper.tags.length > 0 ? { tags: paper.tags } : {}),
+    durationMinutes: paper.durationMinutes,
+    actualMode: resolvedTimerMode,
+    timerMode: resolvedTimerMode,
+    subjects: paperSubjects,
     startedAt: session.startedAt,
     submittedAt,
     totalScore,
-    maxMarks: paper.totalMarks,
+    maxMarks: computedPaperMaxMarks,
     accuracy,
     totalCorrect,
     totalWrong,
+    ...(totalPartial > 0 ? { totalPartial } : {}),
     totalUnattempted,
     totalTimeSeconds,
     totalActiveQuestionTimeSeconds,
@@ -543,6 +538,161 @@ export function evaluateExamAttempt(params: {
     questionTelemetry,
     paperSnapshot: paper,
   };
+}
+
+export function computeSectionStats(attempt: ExamAttempt): SectionStats[] {
+  const hasSubjects = getPaperSubjects(attempt.paperSnapshot).length > 0;
+  const grouped = new Map<
+    string,
+    {
+      subject?: string;
+      section: string;
+      score: number;
+      marksList: number[];
+      correct: number;
+      wrong: number;
+      partial: number;
+      unattempted: number;
+      activeTimeSeconds: number;
+    }
+  >();
+
+  for (const row of attempt.questionTelemetry) {
+    const key = hasSubjects ? `${row.subject}::${row.section}` : row.section;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        ...(hasSubjects ? { subject: row.subject } : {}),
+        section: row.section,
+        score: 0,
+        marksList: [],
+        correct: 0,
+        wrong: 0,
+        partial: 0,
+        unattempted: 0,
+        activeTimeSeconds: 0,
+      };
+      grouped.set(key, entry);
+    }
+    entry.score = Number((entry.score + row.marks).toFixed(2));
+    entry.marksList.push(row.maxMarks ?? 4);
+    entry.activeTimeSeconds += row.activeTimeSeconds;
+    if (row.status === 'correct') entry.correct += 1;
+    else if (row.status === 'partial') entry.partial += 1;
+    else if (row.status === 'wrong') entry.wrong += 1;
+    else entry.unattempted += 1;
+  }
+
+  return Array.from(grouped.values()).map((g) => {
+    const secRule = getSectionRule(
+      attempt.paperSnapshot.sections,
+      g.subject ?? 'General',
+      g.section
+    );
+    const maxMarks =
+      secRule?.maxAttempt && secRule.maxAttempt > 0 && secRule.maxAttempt < g.marksList.length
+        ? [...g.marksList]
+            .sort((a, b) => b - a)
+            .slice(0, secRule.maxAttempt)
+            .reduce((s, m) => s + m, 0)
+        : g.marksList.reduce((s, m) => s + m, 0);
+    const attempted = g.correct + g.wrong + g.partial;
+    const accuracy = attempted > 0 ? Number(((g.correct / attempted) * 100).toFixed(1)) : 0;
+    return {
+      ...(g.subject ? { subject: g.subject } : {}),
+      section: g.section,
+      score: g.score,
+      maxMarks: Number(maxMarks.toFixed(2)),
+      correct: g.correct,
+      wrong: g.wrong,
+      partial: g.partial,
+      unattempted: g.unattempted,
+      accuracy,
+      activeTimeSeconds: g.activeTimeSeconds,
+    };
+  });
+}
+
+export function computeChapterStats(attempt: ExamAttempt): ChapterStats[] {
+  const grouped = new Map<string, ChapterStats>();
+  for (const row of attempt.questionTelemetry) {
+    const chap = row.chapter?.trim();
+    if (!chap) continue;
+    const key = `${row.subject}::${chap}`;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        subject: row.subject,
+        chapter: chap,
+        score: 0,
+        maxMarks: 0,
+        correct: 0,
+        wrong: 0,
+        partial: 0,
+        unattempted: 0,
+        accuracy: 0,
+        activeTimeSeconds: 0,
+      };
+      grouped.set(key, entry);
+    }
+    entry.score = Number((entry.score + row.marks).toFixed(2));
+    entry.maxMarks = Number((entry.maxMarks + (row.maxMarks ?? 4)).toFixed(2));
+    entry.activeTimeSeconds += row.activeTimeSeconds;
+    if (row.status === 'correct') entry.correct += 1;
+    else if (row.status === 'partial') entry.partial += 1;
+    else if (row.status === 'wrong') entry.wrong += 1;
+    else entry.unattempted += 1;
+  }
+
+  return Array.from(grouped.values()).map((c) => {
+    const attempted = c.correct + c.wrong + c.partial;
+    return {
+      ...c,
+      accuracy: attempted > 0 ? Number(((c.correct / attempted) * 100).toFixed(1)) : 0,
+    };
+  });
+}
+
+export function computeTopicStats(attempt: ExamAttempt): TopicStats[] {
+  const grouped = new Map<string, TopicStats>();
+  for (const row of attempt.questionTelemetry) {
+    const topic = row.topic?.trim();
+    if (!topic) continue;
+    const chap = row.chapter?.trim() || '';
+    const key = `${row.subject}::${chap}::${topic}`;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        subject: row.subject,
+        chapter: chap,
+        topic,
+        score: 0,
+        maxMarks: 0,
+        correct: 0,
+        wrong: 0,
+        partial: 0,
+        unattempted: 0,
+        accuracy: 0,
+        activeTimeSeconds: 0,
+      };
+      grouped.set(key, entry);
+    }
+    entry.score = Number((entry.score + row.marks).toFixed(2));
+    entry.maxMarks = Number((entry.maxMarks + (row.maxMarks ?? 4)).toFixed(2));
+    entry.activeTimeSeconds += row.activeTimeSeconds;
+    if (row.status === 'correct') entry.correct += 1;
+    else if (row.status === 'partial') entry.partial += 1;
+    else if (row.status === 'wrong') entry.wrong += 1;
+    else entry.unattempted += 1;
+  }
+
+  return Array.from(grouped.values()).map((t) => {
+    const attempted = t.correct + t.wrong + t.partial;
+    return {
+      ...t,
+      accuracy: attempted > 0 ? Number(((t.correct / attempted) * 100).toFixed(1)) : 0,
+    };
+  });
 }
 
 export interface TimewiseAnalysisSummary {
@@ -618,7 +768,7 @@ export function computeDashboardKPIs(attempts: ExamAttempt[]): DashboardKPIs {
     return {
       completedAttempts: 0,
       latestScore: null,
-      latestMaxMarks: 300,
+      latestMaxMarks: 0,
       averageAccuracy: 0,
       meanFocusExits: 0,
     };
@@ -634,7 +784,7 @@ export function computeDashboardKPIs(attempts: ExamAttempt[]): DashboardKPIs {
   return {
     completedAttempts: attempts.length,
     latestScore: latest.totalScore,
-    latestMaxMarks: latest.maxMarks || 300,
+    latestMaxMarks: latest.maxMarks || 0,
     averageAccuracy: Number(avgAccuracy.toFixed(1)),
     meanFocusExits: Number(meanExits.toFixed(1)),
   };
@@ -666,18 +816,40 @@ export function buildResultExportPayload(
             .toFixed(1)
         );
 
+  const paperSubjects = attempt.subjects ?? getPaperSubjects(attempt.paperSnapshot);
+  const timerMode = attempt.timerMode ?? attempt.actualMode ?? 'default';
+
   return {
     attemptId: attempt.attemptId,
     testId: attempt.testId,
     paperTitle: attempt.paperTitle,
+    ...(attempt.examType ?? attempt.paperSnapshot.examType
+      ? { examType: attempt.examType ?? attempt.paperSnapshot.examType }
+      : {}),
+    ...(attempt.tags ?? attempt.paperSnapshot.tags
+      ? { tags: attempt.tags ?? attempt.paperSnapshot.tags }
+      : {}),
+    durationMinutes:
+      attempt.durationMinutes !== undefined
+        ? attempt.durationMinutes
+        : attempt.paperSnapshot.durationMinutes,
+    timerMode,
+    actualMode: timerMode,
+    maxMarks: attempt.maxMarks,
+    subjects: paperSubjects,
     startedAt: new Date(attempt.startedAt).toISOString(),
     submittedAt: new Date(attempt.submittedAt).toISOString(),
     overall: {
       score: attempt.totalScore,
       maxMarks: attempt.maxMarks,
+      percentage:
+        attempt.maxMarks > 0
+          ? Number(((attempt.totalScore / attempt.maxMarks) * 100).toFixed(1))
+          : 0,
       accuracy: attempt.accuracy,
       correct: attempt.totalCorrect,
       wrong: attempt.totalWrong,
+      ...(attempt.totalPartial ? { partial: attempt.totalPartial } : {}),
       unattempted: attempt.totalUnattempted,
       totalTimeSeconds: attempt.totalTimeSeconds,
       totalActiveQuestionTimeSeconds,
@@ -706,6 +878,7 @@ export function buildResultExportPayload(
         correctAnswer: q.correctAnswer,
         status: q.status,
         marks: q.marks,
+        ...(typeof q.maxMarks === 'number' ? { maxMarks: q.maxMarks } : {}),
         activeTimeSeconds: q.activeTimeSeconds,
         visitCount: q.visitCount,
         markedForReview: q.markedForReview,
@@ -717,7 +890,8 @@ export function buildResultExportPayload(
       return {
         ...base,
         questionHtml: fullQ?.questionHtml ?? '',
-        options: fullQ?.type === 'MCQ' ? fullQ.options : [],
+        options:
+          fullQ && (fullQ.type === 'MCQ' || fullQ.type === 'MSQ') ? fullQ.options : [],
         solutionHtml: fullQ?.solutionHtml ?? '',
       };
     }),
@@ -745,11 +919,6 @@ export function formatDurationShort(seconds: number): string {
 
 export const MIN_TRANSIENT_BLUR_SECONDS = 1.0;
 
-/**
- * Determines whether a focus-away interval should be recorded as a real FocusExitEvent.
- * Transient sub-1.0s `window.blur` blips (e.g., mobile browser chrome/system overlays)
- * are ignored unless the document actually became hidden or triggered an auto-submit timeout.
- */
 export function shouldRecordFocusExit(
   durationSeconds: number,
   wasDocumentHidden: boolean,
@@ -761,14 +930,11 @@ export function shouldRecordFocusExit(
   return durationSeconds >= MIN_TRANSIENT_BLUR_SECONDS;
 }
 
-/**
- * Merges ref-tracked per-question focused activeTimeSeconds and current wall-clock
- * remainingSeconds into an InProgressExam snapshot for persistence or final grading.
- */
 export function applyActiveTimeSnapshot(
   session: InProgressExam,
   activeTimes: Record<string, number>,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  sectionRemainingOverride?: Record<string, number>
 ): InProgressExam {
   const nextStates: Record<string, QuestionRuntimeState> = {};
   for (const [qId, state] of Object.entries(session.questionStates)) {
@@ -784,10 +950,16 @@ export function applyActiveTimeSnapshot(
 
   return {
     ...session,
-    remainingSeconds: computeRemainingSeconds(session.startedAt, session.durationSeconds, nowMs),
+    remainingSeconds:
+      session.timerMode === 'untimed' || session.durationSeconds <= 0
+        ? 0
+        : computeRemainingSeconds(session.startedAt, session.durationSeconds, nowMs),
+    ...(sectionRemainingOverride
+      ? { sectionRemainingSeconds: { ...sectionRemainingOverride } }
+      : session.sectionRemainingSeconds
+        ? { sectionRemainingSeconds: session.sectionRemainingSeconds }
+        : {}),
     questionStates: nextStates,
     lastSavedAt: nowMs,
   };
 }
-
-

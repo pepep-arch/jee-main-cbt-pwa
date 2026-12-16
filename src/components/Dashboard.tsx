@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -27,6 +27,7 @@ import {
   computeRemainingSeconds,
   formatCountdown,
   formatDurationShort,
+  getPaperSubjects,
 } from '../utils/scoring';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { BugReportsDrawer } from './BugReportsDrawer';
@@ -63,6 +64,27 @@ interface DashboardProps {
   onDismissFeedback: () => void;
 }
 
+function formatQuestionBreakdown(paper: TestPaper): string {
+  const parts: string[] = [];
+  if (paper.mcqCount > 0) parts.push(`${paper.mcqCount} MCQ`);
+  if ((paper.msqCount ?? 0) > 0) parts.push(`${paper.msqCount} MSQ`);
+  if (paper.numericalCount > 0) parts.push(`${paper.numericalCount} Num`);
+  if ((paper.textCount ?? 0) > 0) parts.push(`${paper.textCount} Text`);
+  return parts.length > 0 ? `(${parts.join(' / ')})` : '';
+}
+
+function formatDurationLabel(paper: TestPaper): string {
+  if (paper.durationMinutes === null || paper.durationMinutes <= 0) {
+    return 'Untimed';
+  }
+  const hasSectionTimers = Boolean(
+    paper.sections?.some((s) => typeof s.durationMinutes === 'number' && s.durationMinutes > 0)
+  );
+  return hasSectionTimers
+    ? `${paper.durationMinutes} min (Sectional)`
+    : `${paper.durationMinutes} min`;
+}
+
 export const Dashboard: React.FC<DashboardProps> = ({
   papers,
   attempts,
@@ -92,6 +114,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDismissFeedback,
 }) => {
   const [activeTab, setActiveTab] = useState<'history' | 'library'>('history');
+  const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [pendingAnalysisAttemptId, setPendingAnalysisAttemptId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<
     { kind: 'paper' | 'attempt'; id: string; label: string } | null
@@ -103,13 +126,49 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
 
-  // Register delete confirmation modal with Android/browser Back handler
   useEffect(() => {
     if (!confirmDelete) return;
     return registerOverlayBackHandler('dashboard-confirm-delete', () => {
       setConfirmDelete(null);
     });
   }, [confirmDelete]);
+
+  // Dynamically derive filter chips from unique examType and tags in imported library
+  const libraryCategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const p of papers) {
+      if (p.examType?.trim() && !seen.has(p.examType.trim())) {
+        seen.add(p.examType.trim());
+        list.push(p.examType.trim());
+      }
+      if (Array.isArray(p.tags)) {
+        for (const tag of p.tags) {
+          const clean = tag.trim();
+          if (clean && !seen.has(clean)) {
+            seen.add(clean);
+            list.push(clean);
+          }
+        }
+      }
+    }
+    return list;
+  }, [papers]);
+
+  useEffect(() => {
+    if (categoryFilter !== 'All' && !libraryCategories.includes(categoryFilter)) {
+      setCategoryFilter('All');
+    }
+  }, [categoryFilter, libraryCategories]);
+
+  const filteredPapers = useMemo(() => {
+    if (categoryFilter === 'All') return papers;
+    return papers.filter((p) => {
+      if (p.examType?.trim() === categoryFilter) return true;
+      if (Array.isArray(p.tags) && p.tags.some((t) => t.trim() === categoryFilter)) return true;
+      return false;
+    });
+  }, [papers, categoryFilter]);
 
   const kpis = computeDashboardKPIs(attempts);
   const latestPaper = papers[0] ?? null;
@@ -127,7 +186,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         type="file"
         accept=".json,application/json"
         className="hidden"
-        aria-label="Import JEE Main test JSON file"
+        aria-label="Import test JSON file"
         onChange={async (e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
@@ -168,11 +227,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <img
               src="/assets/aistudio/1796991996817_b594f91a.png"
-              alt="JEE Main CBT logo"
+              alt="CBT Practice Engine logo"
               className="h-8 w-8 shrink-0 rounded-lg object-cover shadow-xs sm:h-9 sm:w-9"
             />
             <h1 className="truncate text-base font-bold tracking-tight text-[#1E3A8A] sm:text-xl">
-              JEE Main CBT
+              CBT Practice
             </h1>
           </div>
 
@@ -234,18 +293,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
               <div>
                 <h2 className="text-sm font-bold text-amber-950">
-                  In-Progress Exam Saved Locally
+                  In-Progress Test Saved Locally
                 </h2>
                 <p className="mt-0.5 text-xs text-amber-900">
-                  {inProgress.paperTitle} · Remaining{' '}
-                  <span className="font-mono font-semibold tabular-nums">
-                    {formatCountdown(
-                      computeRemainingSeconds(
-                        inProgress.startedAt,
-                        inProgress.durationSeconds
-                      )
-                    )}
-                  </span>{' '}
+                  {inProgress.paperTitle} ·{' '}
+                  {inProgress.timerMode === 'untimed' || inProgress.durationSeconds <= 0 ? (
+                    <span className="font-mono font-semibold">Untimed Practice</span>
+                  ) : (
+                    <>
+                      Remaining{' '}
+                      <span className="font-mono font-semibold tabular-nums">
+                        {formatCountdown(
+                          computeRemainingSeconds(
+                            inProgress.startedAt,
+                            inProgress.durationSeconds
+                          )
+                        )}
+                      </span>
+                    </>
+                  )}{' '}
                   · {inProgress.strictMode ? 'Strict Mode' : 'Standard Mode'}
                 </p>
               </div>
@@ -257,7 +323,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172D6E] whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Resume Exam
+                Resume Test
               </button>
               {!inProgress.strictMode && (
                 <button
@@ -272,7 +338,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
 
-        {/* 4 KPI Summary Cards: 2x2 portrait, 4-column landscape/desktop */}
+        {/* 4 KPI Summary Cards */}
         <section aria-label="Performance summary metrics">
           <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -286,10 +352,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <p className="text-xs font-medium text-slate-500">Latest Score</p>
               <p className="mt-2 font-mono text-2xl font-bold text-[#1E3A8A] tabular-nums sm:text-3xl">
                 {kpis.latestScore !== null ? `${kpis.latestScore}` : '—'}
-                <span className="text-sm font-medium text-slate-400">
-                  {' '}
-                  / {kpis.latestMaxMarks}
-                </span>
+                {kpis.latestMaxMarks > 0 && (
+                  <span className="text-sm font-medium text-slate-400">
+                    {' '}
+                    / {kpis.latestMaxMarks}
+                  </span>
+                )}
               </p>
             </div>
 
@@ -362,7 +430,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Score &amp; Accuracy Trend
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Hover or focus any attempt marker to inspect exact score (/300) and accuracy (%).
+                  Hover or focus any attempt marker to inspect exact score, max marks, and accuracy (%).
                 </p>
               </div>
               <ScoreAccuracyChart attempts={attempts} />
@@ -382,7 +450,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     No exam attempts recorded yet
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Open Paper Library and start a full NTA JEE Main Paper 1 mock test.
+                    Open Paper Library or import a test JSON file to begin your first mock test.
                   </p>
                   {latestPaper && (
                     <button
@@ -399,6 +467,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="space-y-3">
                   {attempts.map((attempt) => {
                     const linkedAnalysesCount = analysisCountByAttempt.get(attempt.attemptId) ?? 0;
+                    const resolvedExamType = attempt.examType ?? attempt.paperSnapshot?.examType;
                     return (
                       <article
                         key={attempt.attemptId}
@@ -410,6 +479,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               <h3 className="text-base font-bold text-slate-900">
                                 {attempt.paperTitle}
                               </h3>
+                              {resolvedExamType && (
+                                <span className="text-xs font-semibold text-[#1E3A8A]">
+                                  {resolvedExamType}
+                                </span>
+                              )}
                               {attempt.strictMode && (
                                 <span className="inline-flex items-center gap-1 rounded bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
                                   <ShieldAlert className="h-3 w-3" />
@@ -525,7 +599,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Schema Templates &amp; Sample Files
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Download schema-compliant JEE Main 2027 JSON templates to inspect format or author custom mock papers.
+                  Download schema-compliant JSON samples or import any custom test paper JSON directly.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -548,64 +622,118 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </div>
 
+            {/* Dynamic Filter Bar (auto-generated from imported papers' examType / tags) */}
+            {libraryCategories.length > 0 && (
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="Filter papers by category"
+              >
+                {(['All', ...libraryCategories] as const).map((cat) => {
+                  const isActive = categoryFilter === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Imported Papers List */}
-            {papers.length === 0 ? (
+            {filteredPapers.length === 0 ? (
               <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
                 <p className="text-sm font-semibold text-slate-800">
-                  Your offline Paper Library is empty
+                  {papers.length === 0
+                    ? 'Your offline Paper Library is empty'
+                    : `No papers match "${categoryFilter}"`}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Click Import JSON in the header or download Sample Test_01.json above to import a paper.
+                  {papers.length === 0
+                    ? 'Click Import JSON in the header or download Sample Test_01.json above to import a paper.'
+                    : 'Choose another category filter or clear the filter to view all papers.'}
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
-                {papers.map((paper) => (
-                  <article
-                    key={paper.testId}
-                    className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0 space-y-1.5">
-                      <h3 className="text-base font-bold text-slate-900">{paper.title}</h3>
-                      <p className="text-xs text-slate-600 font-mono tabular-nums">
-                        {paper.testId} · {paper.questions.length} Qs ({paper.mcqCount} MCQ /{' '}
-                        {paper.numericalCount} Num) · {paper.durationMinutes} min ·{' '}
-                        {paper.totalMarks} marks · Imported{' '}
-                        {new Date(paper.importedAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onStartPaper(paper)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        Start Exam
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete paper ${paper.title}`}
-                        onClick={() =>
-                          setConfirmDelete({
-                            kind: 'paper',
-                            id: paper.testId,
-                            label: paper.title,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-red-50 whitespace-nowrap"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Delete
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                {filteredPapers.map((paper) => {
+                  const paperSubjects = getPaperSubjects(paper);
+                  const maxMarks = paper.maxMarks ?? paper.totalMarks;
+                  const typeSummary = formatQuestionBreakdown(paper);
+                  const durationText = formatDurationLabel(paper);
+                  const sectionNames = paper.sections?.map((s) => s.name).filter(Boolean) ?? [];
+
+                  return (
+                    <article
+                      key={paper.testId}
+                      className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <h3 className="text-base font-bold text-slate-900">{paper.title}</h3>
+                          {paper.examType && (
+                            <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
+                              {paper.examType}
+                            </span>
+                          )}
+                        </div>
+                        {paper.subtitle && (
+                          <p className="text-xs text-slate-600">{paper.subtitle}</p>
+                        )}
+                        <p className="text-xs text-slate-600 font-mono tabular-nums">
+                          {paper.testId} · {paper.questions.length} Qs {typeSummary} · {durationText} ·{' '}
+                          {maxMarks} marks
+                          {paperSubjects.length > 0 ? ` · ${paperSubjects.join(', ')}` : ''}
+                          {sectionNames.length > 1 ? ` · Sections: ${sectionNames.join(', ')}` : ''} ·{' '}
+                          Imported {new Date(paper.importedAt).toLocaleDateString()}
+                        </p>
+                        {paper.tags && paper.tags.length > 0 && (
+                          <p className="text-[11px] font-medium text-slate-500">
+                            {paper.tags.join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onStartPaper(paper)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          Start Test
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete paper ${paper.title}`}
+                          onClick={() =>
+                            setConfirmDelete({
+                              kind: 'paper',
+                              id: paper.testId,
+                              label: paper.title,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-red-50 whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
-
       </main>
 
       {/* Footer Storage Summary & Backup/Restore Bar */}
@@ -711,7 +839,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      {/* Export Result Options Modal */}
       {exportAttemptTarget && (
         <ExportResultModal
           attempt={exportAttemptTarget}
@@ -720,7 +847,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
         />
       )}
 
-      {/* Saved Bug Reports Drawer */}
       {bugDrawerOpen && (
         <BugReportsDrawer
           reports={bugReports}

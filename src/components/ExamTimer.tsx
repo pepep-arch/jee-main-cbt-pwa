@@ -1,21 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
-import { computeRemainingSeconds, formatCountdown } from '../utils/scoring';
+import {
+  computeElapsedSeconds,
+  computeRemainingSeconds,
+  formatCountdown,
+} from '../utils/scoring';
 
 interface ExamTimerProps {
   startedAt: number;
   durationSeconds: number;
+  untimed?: boolean;
   onExpire: () => void;
 }
 
 /**
- * Isolated memoized countdown badge that updates once per second from wall-clock time
+ * Isolated memoized timer badge that updates once per second from wall-clock time
  * without causing the parent ExamInterface tree to re-render on every tick.
+ * Supports both countdown mode and count-up untimed stopwatch mode.
  */
 export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
-  ({ startedAt, durationSeconds, onExpire }) => {
-    const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
-      computeRemainingSeconds(startedAt, durationSeconds)
+  ({ startedAt, durationSeconds, untimed = false, onExpire }) => {
+    const isUntimed = untimed || durationSeconds <= 0;
+    const [displaySeconds, setDisplaySeconds] = useState<number>(() =>
+      isUntimed
+        ? computeElapsedSeconds(startedAt)
+        : computeRemainingSeconds(startedAt, durationSeconds)
     );
     const expiredRef = useRef(false);
     const onExpireRef = useRef(onExpire);
@@ -25,8 +34,13 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
       expiredRef.current = false;
 
       const sync = () => {
+        if (isUntimed) {
+          const elapsed = computeElapsedSeconds(startedAt, Date.now());
+          setDisplaySeconds((prev) => (prev === elapsed ? prev : elapsed));
+          return;
+        }
         const next = computeRemainingSeconds(startedAt, durationSeconds, Date.now());
-        setRemainingSeconds((prev) => (prev === next ? prev : next));
+        setDisplaySeconds((prev) => (prev === next ? prev : next));
         if (next <= 0 && !expiredRef.current) {
           expiredRef.current = true;
           onExpireRef.current();
@@ -45,19 +59,28 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
         document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
         window.removeEventListener('focus', handleVisibilityOrFocus);
       };
-    }, [startedAt, durationSeconds]);
+    }, [durationSeconds, isUntimed, startedAt]);
 
-    const isLowTime = remainingSeconds <= 600;
+    const isLowTime = !isUntimed && displaySeconds <= 600;
 
     return (
       <div
         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
           isLowTime ? 'bg-[#DC2626] text-white' : 'bg-white/15 text-white'
         }`}
-        aria-label={`Time remaining ${formatCountdown(remainingSeconds)}`}
+        aria-label={
+          isUntimed
+            ? `Elapsed time ${formatCountdown(displaySeconds)}`
+            : `Time remaining ${formatCountdown(displaySeconds)}`
+        }
       >
         <Clock className="h-4 w-4 shrink-0" />
-        <span>{formatCountdown(remainingSeconds)}</span>
+        {isUntimed && (
+          <span className="hidden text-[11px] font-sans font-semibold uppercase tracking-wide text-blue-100 sm:inline">
+            Untimed
+          </span>
+        )}
+        <span>{formatCountdown(displaySeconds)}</span>
       </div>
     );
   }

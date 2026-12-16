@@ -28,8 +28,8 @@ test('validateAndNormalizePaper parses full 75-question NTA Paper 1 schema', () 
   assert.equal(paper.durationMinutes, 180);
 });
 
-test('validateAndNormalizePaper normalizes numeric MCQ option keys 1-4 to A-D and matching correctAnswer', () => {
-  const paper = validateAndNormalizePaper({
+test('validateAndNormalizePaper preserves numeric MCQ option keys 1-4 and maps 1-4 correctAnswer for A-D papers', () => {
+  const numericKeyPaper = validateAndNormalizePaper({
     testId: 'NUMERIC-OPT-TEST',
     title: 'Numeric Option Keys Paper',
     durationMinutes: 180,
@@ -51,11 +51,30 @@ test('validateAndNormalizePaper normalizes numeric MCQ option keys 1-4 to A-D an
           { key: '4', html: '40 m/s' },
         ],
         correctAnswer: '3',
-        solutionHtml: 'Option 3 is C.',
+        solutionHtml: 'Option 3 is correct.',
       },
       {
         id: 'Q2',
         qNo: 2,
+        subject: 'Physics',
+        section: 'A',
+        type: 'mcq',
+        chapter: 'Kinematics',
+        topic: 'Motion',
+        sourceTag: 'PYQ',
+        questionHtml: 'Pick C.',
+        options: [
+          { key: 'A', html: '10' },
+          { key: 'B', html: '20' },
+          { key: 'C', html: '30' },
+          { key: 'D', html: '40' },
+        ],
+        correctAnswer: '3',
+        solutionHtml: 'Option 3 maps to C for A-D keys.',
+      },
+      {
+        id: 'Q3',
+        qNo: 3,
         subject: 'Mathematics',
         section: 'B',
         type: 'numerical',
@@ -70,17 +89,22 @@ test('validateAndNormalizePaper normalizes numeric MCQ option keys 1-4 to A-D an
     ],
   });
 
+  // Exact option keys ('1'..'4') are preserved cleanly
   assert.deepEqual(
-    paper.questions[0].options.map((o) => o.key),
-    ['A', 'B', 'C', 'D']
+    numericKeyPaper.questions[0].options.map((o) => o.key),
+    ['1', '2', '3', '4']
   );
-  assert.equal(paper.questions[0].correctAnswer, 'C');
-  // Numerical answer "4" must remain "4" (not converted to "D")
-  assert.equal(paper.questions[1].correctAnswer, '4');
+  assert.equal(numericKeyPaper.questions[0].correctAnswer, '3');
+
+  // Legacy JEE A-D options with numeric '3' correctAnswer still map cleanly to 'C'
+  assert.equal(numericKeyPaper.questions[1].correctAnswer, 'C');
+
+  // Numerical answer "4" must remain "4"
+  assert.equal(numericKeyPaper.questions[2].correctAnswer, '4');
 });
 
 test('validateAndNormalizePaper rejects malformed papers cleanly', () => {
-  assert.throws(() => validateAndNormalizePaper({}), /testId/);
+  assert.throws(() => validateAndNormalizePaper({}), /title/);
   assert.throws(
     () => validateAndNormalizePaper({ testId: 'T1', title: 'Test', questions: [] }),
     /questions/
@@ -611,22 +635,18 @@ test('validateAndNormalizePaper rejects invalid MCQ options, invalid answers, an
     questions,
   });
 
-  // 1. MCQ does not have 4 options
+  // 1. MCQ has fewer than 2 options
   assert.throws(
     () =>
       validateAndNormalizePaper(
         wrap([
           validMcq({
             qNo: 7,
-            options: [
-              { key: 'A', html: '1' },
-              { key: 'B', html: '2' },
-              { key: 'C', html: '3' },
-            ],
+            options: [{ key: 'A', html: '1' }],
           }),
         ])
       ),
-    /Question 7.*4 options/i
+    /Question 7.*at least 2 options/i
   );
 
   // 2. MCQ has duplicate option keys
@@ -645,29 +665,29 @@ test('validateAndNormalizePaper rejects invalid MCQ options, invalid answers, an
           }),
         ])
       ),
-    /Question 8.*duplicate option key/i
+    /Question 8.*duplicate option (key|id)/i
   );
 
-  // 3. MCQ has invalid option key outside A-D
-  assert.throws(
-    () =>
-      validateAndNormalizePaper(
-        wrap([
-          validMcq({
-            qNo: 9,
-            options: [
-              { key: 'A', html: '1' },
-              { key: 'B', html: '2' },
-              { key: 'C', html: '3' },
-              { key: 'E', html: '4' },
-            ],
-          }),
-        ])
-      ),
-    /Question 9.*invalid key/i
+  // 3. MCQ with 5 options (A-E) or 2 options (True/False) is accepted when correctAnswer matches
+  const fiveOptionPaper = validateAndNormalizePaper(
+    wrap([
+      validMcq({
+        qNo: 9,
+        options: [
+          { key: 'A', html: '1' },
+          { key: 'B', html: '2' },
+          { key: 'C', html: '3' },
+          { key: 'D', html: '4' },
+          { key: 'E', html: '5' },
+        ],
+        correctAnswer: 'E',
+      }),
+    ])
   );
+  assert.equal(fiveOptionPaper.questions[0].options.length, 5);
+  assert.equal(fiveOptionPaper.questions[0].correctAnswer, 'E');
 
-  // 4. MCQ correctAnswer is not A-D (after 1-4 mapping)
+  // 4. MCQ correctAnswer does not match any option key
   assert.throws(
     () => validateAndNormalizePaper(wrap([validMcq({ qNo: 10, correctAnswer: 'E' })])),
     /Question 10.*correctAnswer/i
@@ -681,7 +701,7 @@ test('validateAndNormalizePaper rejects invalid MCQ options, invalid answers, an
     /Question 12.*correctAnswer/i
   );
 
-  // 5. Numerical correctAnswer is blank or not a finite number
+  // 5. Numerical correctAnswer is blank or not a finite number / valid range
   for (const badAnswer of ['', '   ', '-', '.', '-.', 'abc', 'NaN', 'Infinity', '-Infinity']) {
     assert.throws(
       () => validateAndNormalizePaper(wrap([validNum({ qNo: 21, correctAnswer: badAnswer })])),

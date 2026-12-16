@@ -89,7 +89,8 @@
   opacity: 0.92;
 }
 
-button[role="radio"] .math-content img {
+button[role="radio"] .math-content img,
+button[role="checkbox"] .math-content img {
   max-height: 120px;
 }
 
@@ -106,6 +107,36 @@ button[role="radio"] .math-content img {
 
 .math-content p:last-child {
   margin-bottom: 0;
+}
+
+.math-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.65rem 0;
+}
+
+.math-content table {
+  width: 100%;
+  min-width: 280px;
+  border-collapse: collapse;
+  border: 1px solid #CBD5E1;
+  font-size: 0.875rem;
+  background-color: #FFFFFF;
+}
+
+.math-content th,
+.math-content td {
+  border: 1px solid #CBD5E1;
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.math-content th {
+  background-color: #F8FAFC;
+  font-weight: 600;
+  color: #1E293B;
 }
 
 /* Docked Question Palette sidebar on tablets/desktops (>=768px) and landscape phones (>=640px landscape) */

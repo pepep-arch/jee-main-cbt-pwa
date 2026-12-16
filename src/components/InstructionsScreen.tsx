@@ -1,24 +1,47 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Loader2,
   RefreshCw,
   ShieldCheck,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { TestPaper } from '../types/exam';
+import type { TestPaper, TimerMode } from '../types/exam';
+import {
+  getPaperSubjects,
+  getSectionRule,
+  isUntimedDuration,
+  resolveQuestionMarkingScheme,
+} from '../utils/scoring';
 import {
   verifyActiveInternetConnectivity,
   verifyDeviceCompletelyOffline,
 } from '../hooks/usePWA';
 import { PaletteSymbol } from './PaletteSymbol';
 
+export interface LaunchTimerConfig {
+  timerMode: TimerMode;
+  durationMinutes: number | null;
+}
+
 interface InstructionsScreenProps {
   paper: TestPaper;
   onCancel: () => void;
-  onStartExam: (strictMode: boolean) => void;
+  onStartExam: (strictMode: boolean, timerConfig: LaunchTimerConfig) => void;
+}
+
+interface StructureRow {
+  key: string;
+  subject?: string;
+  section: string;
+  questionCount: number;
+  maxAttempt?: number;
+  durationMinutes?: number;
+  markingSummary: string;
+  maxMarks: number;
 }
 
 export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
@@ -32,6 +55,99 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     'idle' | 'checking' | 'online' | 'offline'
   >('idle');
   const [starting, setStarting] = useState(false);
+
+  const defaultIsUntimed = isUntimedDuration(paper.durationMinutes);
+  const [timerMode, setTimerMode] = useState<TimerMode>('default');
+  const [customMinutesInput, setCustomMinutesInput] = useState<string>(() =>
+    paper.durationMinutes && paper.durationMinutes > 0
+      ? String(Math.round(paper.durationMinutes))
+      : '60'
+  );
+
+  const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
+  const hasSubjects = paperSubjects.length > 0;
+  const maxMarks = paper.maxMarks ?? paper.totalMarks;
+
+  const hasSectionTimers = useMemo(
+    () =>
+      Boolean(
+        paper.sections?.some(
+          (s) => typeof s.durationMinutes === 'number' && s.durationMinutes > 0
+        )
+      ),
+    [paper.sections]
+  );
+
+  const structureRows = useMemo<StructureRow[]>(() => {
+    const groups = new Map<
+      string,
+      {
+        subject?: string;
+        section: string;
+        questions: typeof paper.questions;
+      }
+    >();
+
+    for (const q of paper.questions) {
+      const key = hasSubjects ? `${q.subject}::${q.section}` : q.section;
+      let entry = groups.get(key);
+      if (!entry) {
+        entry = {
+          ...(hasSubjects ? { subject: q.subject } : {}),
+          section: q.section,
+          questions: [],
+        };
+        groups.set(key, entry);
+      }
+      entry.questions.push(q);
+    }
+
+    return Array.from(groups.entries()).map(([key, g]) => {
+      const secRule = getSectionRule(paper.sections, g.subject ?? 'General', g.section);
+      const rules = g.questions.map((q) => resolveQuestionMarkingScheme(q, paper));
+      const positiveMarks = rules.map((r) => r.correct);
+
+      const rowMaxMarks =
+        secRule?.maxAttempt &&
+        secRule.maxAttempt > 0 &&
+        secRule.maxAttempt < positiveMarks.length
+          ? [...positiveMarks]
+              .sort((a, b) => b - a)
+              .slice(0, secRule.maxAttempt)
+              .reduce((s, m) => s + m, 0)
+          : positiveMarks.reduce((s, m) => s + m, 0);
+
+      const uniqueMarkingStrings = Array.from(
+        new Set(rules.map((r) => `+${r.correct}/${r.wrong}${r.partial ? ' (Partial)' : ''}`))
+      );
+      const markingSummary =
+        uniqueMarkingStrings.length === 1 ? uniqueMarkingStrings[0] : 'Varies by Q';
+
+      return {
+        key,
+        ...(g.subject ? { subject: g.subject } : {}),
+        section: g.section,
+        questionCount: g.questions.length,
+        maxAttempt: secRule?.maxAttempt,
+        durationMinutes: secRule?.durationMinutes,
+        markingSummary,
+        maxMarks: Number(rowMaxMarks.toFixed(2)),
+      };
+    });
+  }, [hasSubjects, paper]);
+
+  const parsedCustomMinutes = Number(customMinutesInput);
+  const customMinutesValid =
+    Number.isFinite(parsedCustomMinutes) && parsedCustomMinutes >= 1 && parsedCustomMinutes <= 600;
+
+  const effectiveTimerSummary = useMemo(() => {
+    if (timerMode === 'untimed') return 'Untimed Practice';
+    if (timerMode === 'custom') {
+      return customMinutesValid ? `${Math.round(parsedCustomMinutes)} min (Custom)` : 'Invalid timer';
+    }
+    if (defaultIsUntimed) return 'Untimed';
+    return `${paper.durationMinutes} min${hasSectionTimers ? ' (Sectional)' : ''}`;
+  }, [customMinutesValid, defaultIsUntimed, hasSectionTimers, paper.durationMinutes, parsedCustomMinutes, timerMode]);
 
   const checkOfflineStatus = async () => {
     setConnectivityStatus('checking');
@@ -50,7 +166,6 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     }
   }, [strictChoice]);
 
-  // Auto-recheck offline status on browser online/offline events while on Instructions screen
   useEffect(() => {
     if (strictChoice !== 'yes') return;
     const handleOffline = () => void checkOfflineStatus();
@@ -63,8 +178,27 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     };
   }, [strictChoice]);
 
+  const buildLaunchConfig = (): LaunchTimerConfig => {
+    if (timerMode === 'untimed') {
+      return { timerMode: 'untimed', durationMinutes: null };
+    }
+    if (timerMode === 'custom') {
+      return {
+        timerMode: 'custom',
+        durationMinutes: Math.max(1, Math.min(600, Math.round(parsedCustomMinutes))),
+      };
+    }
+    return {
+      timerMode: defaultIsUntimed ? 'untimed' : 'default',
+      durationMinutes: defaultIsUntimed ? null : paper.durationMinutes,
+    };
+  };
+
   const handleStartClick = async () => {
     if (!agreed || !strictChoice) return;
+    if (timerMode === 'custom' && !customMinutesValid) return;
+
+    const timerConfig = buildLaunchConfig();
 
     if (strictChoice === 'yes') {
       setStarting(true);
@@ -74,9 +208,9 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
       if (!isCompletelyOffline) {
         return;
       }
-      onStartExam(true);
+      onStartExam(true, timerConfig);
     } else {
-      onStartExam(false);
+      onStartExam(false, timerConfig);
     }
   };
 
@@ -84,6 +218,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     agreed &&
     strictChoice !== null &&
     !starting &&
+    (timerMode !== 'custom' || customMinutesValid) &&
     (strictChoice === 'no' || connectivityStatus === 'offline');
 
   return (
@@ -94,18 +229,20 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           <div className="flex min-w-0 items-center gap-3">
             <img
               src="/assets/aistudio/1796991996817_b594f91a.png"
-              alt="JEE Main CBT logo"
+              alt="CBT Engine logo"
               className="h-8 w-8 rounded-lg object-cover shrink-0 ring-1 ring-white/20"
             />
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold sm:text-lg">
-                General Instructions — NTA JEE Main Paper 1 (CBT)
+                {paper.examType
+                  ? `Test Instructions — ${paper.examType}`
+                  : 'General Test Instructions'}
               </h1>
               <p className="truncate text-xs text-blue-100">{paper.title}</p>
             </div>
           </div>
           <span className="font-mono text-xs font-semibold tabular-nums text-blue-100 whitespace-nowrap shrink-0">
-            {paper.durationMinutes} min · {paper.totalMarks} marks
+            {effectiveTimerSummary} · {maxMarks} marks
           </span>
         </div>
       </header>
@@ -116,81 +253,103 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           <h2 className="text-base font-bold text-slate-900">
             1. Paper Structure &amp; Marking Scheme
           </h2>
+          {paper.subtitle && (
+            <p className="mt-1 text-xs font-medium text-slate-500">{paper.subtitle}</p>
+          )}
           <p className="mt-1.5 text-sm text-slate-600">
-            The examination consists of <strong>{paper.questions.length} compulsory questions</strong>{' '}
-            across Physics, Chemistry, and Mathematics for a total duration of{' '}
-            <strong className="font-mono">{paper.durationMinutes} minutes</strong>. The test
-            auto-submits immediately when the countdown reaches <span className="font-mono">00:00:00</span>.
+            This test contains <strong>{paper.questions.length} questions</strong>
+            {hasSubjects ? ` across ${paperSubjects.join(', ')}` : ''} for a maximum of{' '}
+            <strong className="font-mono">{maxMarks} marks</strong>.{' '}
+            {timerMode === 'untimed' || (timerMode === 'default' && defaultIsUntimed) ? (
+              <>You are running in <strong>Untimed Practice Mode</strong> (count-up stopwatch).</>
+            ) : (
+              <>
+                Duration:{' '}
+                <strong className="font-mono">
+                  {timerMode === 'custom' && customMinutesValid
+                    ? Math.round(parsedCustomMinutes)
+                    : paper.durationMinutes}{' '}
+                  minutes
+                </strong>
+                . The test auto-submits when the countdown reaches{' '}
+                <span className="font-mono">00:00:00</span>.
+              </>
+            )}
           </p>
+
+          {paper.instructions && paper.instructions.length > 0 && (
+            <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-slate-700">
+              <p className="font-bold text-[#1E3A8A]">Paper Instructions</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                {paper.instructions.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="mt-4 overflow-x-auto">
             <table className="w-full border-collapse text-left text-[11px] sm:text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 sm:text-xs">
-                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">Subject</th>
-                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">
-                    Sec A<span className="block font-normal text-[10px] text-slate-500 sm:inline sm:ml-1 sm:font-semibold sm:text-xs sm:text-slate-700">(MCQ)</span>
-                  </th>
-                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">
-                    Sec B<span className="block font-normal text-[10px] text-slate-500 sm:inline sm:ml-1 sm:font-semibold sm:text-xs sm:text-slate-700">(Num.)</span>
-                  </th>
-                  <th className="px-1 py-2 sm:px-3.5 sm:py-2.5">Marking</th>
-                  <th className="px-1 py-2 text-right sm:px-3.5 sm:py-2.5">Marks</th>
+                  {hasSubjects && <th className="px-2 py-2 sm:px-3.5 sm:py-2.5">Subject</th>}
+                  <th className="px-2 py-2 sm:px-3.5 sm:py-2.5">Section</th>
+                  <th className="px-2 py-2 sm:px-3.5 sm:py-2.5">Questions</th>
+                  {hasSectionTimers && (
+                    <th className="px-2 py-2 sm:px-3.5 sm:py-2.5">Section Timer</th>
+                  )}
+                  <th className="px-2 py-2 sm:px-3.5 sm:py-2.5">Marking</th>
+                  <th className="px-2 py-2 text-right sm:px-3.5 sm:py-2.5">Max Marks</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-slate-800">
-                {(['Physics', 'Chemistry', 'Mathematics'] as const).map((subj) => {
-                  const secA = paper.questions.filter(
-                    (q) => q.subject === subj && q.section === 'A'
-                  ).length;
-                  const secB = paper.questions.filter(
-                    (q) => q.subject === subj && q.section === 'B'
-                  ).length;
-                  const max =
-                    secA * paper.markingScheme.mcq.correct +
-                    secB * paper.markingScheme.numerical.correct;
-                  return (
-                    <tr key={subj}>
-                      <td className="px-1 py-2 font-semibold sm:px-3.5 sm:py-2.5">{subj}</td>
-                      <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                        {secA} Qs{' '}
-                        <span className="block font-sans text-[9.5px] leading-tight text-slate-500 sm:inline sm:text-xs">
-                          (Compulsory)
-                        </span>
+                {structureRows.map((row) => (
+                  <tr key={row.key}>
+                    {hasSubjects && (
+                      <td className="px-2 py-2 font-semibold sm:px-3.5 sm:py-2.5">
+                        {row.subject}
                       </td>
-                      <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                        {secB} Qs{' '}
-                        <span className="block font-sans text-[9.5px] leading-tight text-slate-500 sm:inline sm:text-xs">
-                          (Compulsory)
-                        </span>
+                    )}
+                    <td className="px-2 py-2 font-medium sm:px-3.5 sm:py-2.5">{row.section}</td>
+                    <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                      {row.questionCount} Qs{' '}
+                      <span className="block font-sans text-[10px] leading-tight text-slate-500 sm:inline sm:text-xs">
+                        {row.maxAttempt && row.maxAttempt < row.questionCount
+                          ? `(Attempt any ${row.maxAttempt})`
+                          : '(All)'}
+                      </span>
+                    </td>
+                    {hasSectionTimers && (
+                      <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                        {row.durationMinutes ? `${row.durationMinutes} min` : '—'}
                       </td>
-                      <td className="px-1 py-2 font-mono whitespace-nowrap tabular-nums sm:px-3.5 sm:py-2.5">
-                        +{paper.markingScheme.mcq.correct}/{paper.markingScheme.mcq.wrong}
-                      </td>
-                      <td className="px-1 py-2 text-right font-mono font-semibold tabular-nums sm:px-3.5 sm:py-2.5">
-                        {max}
-                      </td>
-                    </tr>
-                  );
-                })}
+                    )}
+                    <td className="px-2 py-2 font-mono whitespace-nowrap tabular-nums sm:px-3.5 sm:py-2.5">
+                      {row.markingSummary}
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums sm:px-3.5 sm:py-2.5">
+                      {row.maxMarks}
+                    </td>
+                  </tr>
+                ))}
                 <tr className="bg-slate-50 font-bold text-slate-900">
-                  <td className="px-1 py-2 sm:px-3.5 sm:py-2.5">Total</td>
-                  <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                    {paper.mcqCount} MCQs
+                  {hasSubjects && <td className="px-2 py-2 sm:px-3.5 sm:py-2.5">Total</td>}
+                  <td className="px-2 py-2 sm:px-3.5 sm:py-2.5">
+                    {hasSubjects ? 'All Sections' : 'Total'}
                   </td>
-                  <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                    {paper.numericalCount} Num.
+                  <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                    {paper.questions.length} Qs
                   </td>
-                  <td className="px-1 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                    <span className="whitespace-nowrap sm:hidden">
-                      +{paper.markingScheme.mcq.correct}/{paper.markingScheme.mcq.wrong}/0
-                    </span>
-                    <span className="hidden sm:inline">
-                      +{paper.markingScheme.mcq.correct} Correct · {paper.markingScheme.mcq.wrong} Wrong · 0 Unattempted
-                    </span>
+                  {hasSectionTimers && (
+                    <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                      {paper.durationMinutes ? `${paper.durationMinutes} min` : '—'}
+                    </td>
+                  )}
+                  <td className="px-2 py-2 text-xs font-normal text-slate-500 sm:px-3.5 sm:py-2.5">
+                    Per test rules
                   </td>
-                  <td className="px-1 py-2 text-right font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                    {paper.totalMarks}
+                  <td className="px-2 py-2 text-right font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                    {maxMarks}
                   </td>
                 </tr>
               </tbody>
@@ -198,13 +357,108 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           </div>
         </section>
 
-        {/* 2. Question Palette Symbols Legend */}
+        {/* 2. Timer Configuration Override */}
+        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="flex items-center gap-2">
+            <Clock className="h-5 w-5 text-[#1E3A8A]" />
+            <h2 className="text-base font-bold text-slate-900">2. Timer Mode</h2>
+          </div>
+          <p className="mt-1.5 text-sm text-slate-600">
+            Use the duration specified in the JSON file or override it for focused practice.
+          </p>
+
+          <div
+            className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
+            role="radiogroup"
+            aria-label="Timer mode selection"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={timerMode === 'default'}
+              onClick={() => setTimerMode('default')}
+              className={`flex flex-col rounded-xl border p-4 text-left transition-colors ${
+                timerMode === 'default'
+                  ? 'border-[#1E3A8A] bg-blue-50/70 ring-1 ring-[#1E3A8A]'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <span className="text-sm font-bold text-slate-900">Use JSON Default</span>
+              <span className="mt-1 text-xs text-slate-600">
+                {defaultIsUntimed
+                  ? 'Untimed stopwatch mode from test file.'
+                  : `${paper.durationMinutes} minute countdown${hasSectionTimers ? ' with sectional timers' : ''}.`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked={timerMode === 'custom'}
+              onClick={() => setTimerMode('custom')}
+              className={`flex flex-col rounded-xl border p-4 text-left transition-colors ${
+                timerMode === 'custom'
+                  ? 'border-[#1E3A8A] bg-blue-50/70 ring-1 ring-[#1E3A8A]'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <span className="text-sm font-bold text-slate-900">Custom Timer</span>
+              <span className="mt-1 text-xs text-slate-600">
+                Set your own countdown length in minutes before starting.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked={timerMode === 'untimed'}
+              onClick={() => setTimerMode('untimed')}
+              className={`flex flex-col rounded-xl border p-4 text-left transition-colors ${
+                timerMode === 'untimed'
+                  ? 'border-[#1E3A8A] bg-blue-50/70 ring-1 ring-[#1E3A8A]'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <span className="text-sm font-bold text-slate-900">Untimed Practice</span>
+              <span className="mt-1 text-xs text-slate-600">
+                Count-up stopwatch with zero time pressure and no auto-submit.
+              </span>
+            </button>
+          </div>
+
+          {timerMode === 'custom' && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <label
+                htmlFor="custom-timer-minutes"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Custom duration (minutes):
+              </label>
+              <input
+                id="custom-timer-minutes"
+                type="number"
+                min={1}
+                max={600}
+                value={customMinutesInput}
+                onChange={(e) => setCustomMinutesInput(e.target.value)}
+                className="w-28 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm font-semibold text-slate-900 tabular-nums focus:border-[#1E3A8A] focus:outline-none"
+              />
+              {!customMinutesValid && (
+                <span className="text-xs font-medium text-[#DC2626]">
+                  Enter a duration between 1 and 600 minutes.
+                </span>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* 3. Question Palette Symbols Legend */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <h2 className="text-base font-bold text-slate-900">
-            2. Question Palette Symbols
+            3. Question Palette Symbols
           </h2>
           <p className="mt-1.5 text-sm text-slate-600">
-            The Question Palette displayed on the right side (or via the Palette drawer on mobile) shows the status of each question using official NTA indicators:
+            The Question Palette displayed on the right side (or via the Palette drawer on mobile) shows the status of each question:
           </p>
 
           <ul className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -228,18 +482,18 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               <PaletteSymbol status="answered_and_marked" label="5" size="sm" />
               <span>
                 You have <strong>answered and marked for review</strong> — this{' '}
-                <strong className="text-[#16A34A]">will be considered for evaluation</strong> per NTA rules.
+                <strong className="text-[#16A34A]">will be considered for evaluation</strong>.
               </span>
             </li>
           </ul>
         </section>
 
-        {/* 3. Mandatory Strict Mode Prompt */}
+        {/* 4. Mandatory Strict Mode Prompt */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-[#1E3A8A]" />
             <h2 className="text-base font-bold text-slate-900">
-              3. Do you want to attempt this test in Strict Mode?
+              4. Do you want to attempt this test in Strict Mode?
             </h2>
           </div>
           <p className="mt-1.5 text-sm text-slate-600">
@@ -287,7 +541,6 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             </button>
           </div>
 
-          {/* Offline-Only Entry Gate Status for Strict Mode */}
           {strictChoice === 'yes' && (
             <div className="mt-4">
               {connectivityStatus === 'checking' && (
@@ -337,7 +590,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           )}
         </section>
 
-        {/* 4. Declaration & Launch Controls */}
+        {/* 5. Declaration & Launch Controls */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <label className="flex cursor-pointer items-start gap-3">
             <input
@@ -347,7 +600,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               className="mt-1 h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
             />
             <span className="text-sm leading-relaxed text-slate-700">
-              I have read and understood the instructions, marking scheme (+4 / -1), NTA question palette rules, and selected exam integrity mode. I am ready to begin the examination.
+              I have read and understood the paper structure, marking scheme, question palette rules, and selected exam integrity mode. I am ready to begin the test.
             </span>
           </label>
 

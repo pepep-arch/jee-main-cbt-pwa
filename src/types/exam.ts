@@ -1,35 +1,76 @@
-export type SubjectName = 'Physics' | 'Chemistry' | 'Mathematics';
-export type SectionCode = 'A' | 'B';
-export type QuestionType = 'MCQ' | 'NUMERICAL';
+export type SubjectName = string;
+export type SectionCode = string;
+export type QuestionType = 'MCQ' | 'MSQ' | 'NUMERICAL' | 'TEXT';
+export type ExamType = string;
+export type TimerMode = 'default' | 'custom' | 'untimed';
 
 export interface MarkingRule {
   correct: number;
   wrong: number;
+  unattempted?: number;
+  partial?: boolean | number;
+}
+
+export interface SectionRule {
+  name: string;
+  subject?: string;
+  maxAttempt?: number;
+  durationMinutes?: number;
+  markingScheme?: Partial<MarkingRule>;
+  instructions?: string[];
 }
 
 export interface MarkingScheme {
   mcq: MarkingRule;
+  msq?: MarkingRule;
   numerical: MarkingRule;
+  text?: MarkingRule;
+  default?: MarkingRule;
 }
 
-export interface QuestionOption {
-  key: 'A' | 'B' | 'C' | 'D';
+export interface NumericalRange {
+  min: number;
+  max: number;
+}
+
+export interface PassageItem {
+  id: string;
+  title?: string;
   html: string;
 }
 
-export interface RawQuestion {
+export interface QuestionOption {
   id: string;
-  qNo: number;
-  subject: SubjectName;
-  section: SectionCode;
-  type: 'MCQ' | 'mcq' | 'NUMERICAL' | 'numerical';
-  chapter: string;
-  topic: string;
+  key: string;
+  html: string;
+}
+
+export interface RawQuestionOption {
+  id?: string | number;
+  key?: string | number;
+  html?: string;
+  text?: string;
+}
+
+export interface RawQuestion {
+  id?: string;
+  qNo?: number;
+  subject?: string;
+  section?: string;
+  type?: string;
+  chapter?: string;
+  topic?: string;
   sourceTag?: string;
-  questionHtml: string;
-  options?: QuestionOption[];
-  correctAnswer: string | number;
-  solutionHtml: string;
+  passageId?: string;
+  passageHtml?: string;
+  questionHtml?: string;
+  image?: string;
+  options?: Array<RawQuestionOption | string>;
+  correctAnswer: string | number | Array<string | number> | NumericalRange;
+  solutionHtml?: string;
+  marks?: number;
+  negativeMarks?: number;
+  markingScheme?: Partial<MarkingRule>;
 }
 
 export interface Question {
@@ -41,30 +82,81 @@ export interface Question {
   chapter: string;
   topic: string;
   sourceTag: string;
+  passageId?: string;
+  passageHtml?: string;
   questionHtml: string;
   options: QuestionOption[];
   correctAnswer: string;
+  correctAnswers?: string[];
+  acceptedNumericalValues?: number[];
+  numericalRange?: NumericalRange;
+  acceptedTextAnswers?: string[];
+  markingScheme?: MarkingRule;
+  marks?: number;
+  negativeMarks?: number;
   solutionHtml: string;
 }
 
-export interface RawTestPaper {
-  testId: string;
-  title: string;
+export interface RawSectionRule {
+  name: string;
+  subject?: string;
+  maxAttempt?: number;
   durationMinutes?: number;
-  markingScheme?: Partial<MarkingScheme>;
+  markingScheme?: Partial<MarkingRule>;
+  instructions?: string | string[];
+}
+
+export type RawPassageEntry =
+  | string
+  | {
+      id?: string;
+      title?: string;
+      html: string;
+    };
+
+export interface RawTestPaper {
+  testId?: string;
+  title: string;
+  subtitle?: string;
+  syllabus?: string;
+  instructions?: string | string[];
+  examType?: string;
+  tags?: string[];
+  durationMinutes?: number | null;
+  subjects?: string[];
+  sections?: RawSectionRule[];
+  passages?: RawPassageEntry[] | Record<string, RawPassageEntry>;
+  markingScheme?: {
+    mcq?: Partial<MarkingRule>;
+    msq?: Partial<MarkingRule>;
+    numerical?: Partial<MarkingRule>;
+    text?: Partial<MarkingRule>;
+    default?: Partial<MarkingRule>;
+  };
   questions: RawQuestion[];
 }
 
 export interface TestPaper {
   testId: string;
   title: string;
-  durationMinutes: number;
+  subtitle?: string;
+  instructions?: string[];
+  examType?: string;
+  tags?: string[];
+  durationMinutes: number | null;
+  subjects: string[];
+  hasSubjects?: boolean;
+  sections?: SectionRule[];
+  passages?: Record<string, PassageItem>;
   markingScheme: MarkingScheme;
   questions: Question[];
   importedAt: number;
   totalMarks: number;
+  maxMarks?: number;
   mcqCount: number;
+  msqCount?: number;
   numericalCount: number;
+  textCount?: number;
 }
 
 export type PaletteStatus =
@@ -97,6 +189,9 @@ export interface InProgressExam {
   lastSavedAt: number;
   remainingSeconds: number;
   durationSeconds: number;
+  timerMode?: TimerMode;
+  sectionRemainingSeconds?: Record<string, number>;
+  lockedSections?: Record<string, boolean>;
   currentQuestionIndex: number;
   activeSubject: SubjectName;
   strictMode: boolean;
@@ -106,7 +201,7 @@ export interface InProgressExam {
   questionStates: Record<string, QuestionRuntimeState>;
 }
 
-export type QuestionResultStatus = 'correct' | 'wrong' | 'unattempted';
+export type QuestionResultStatus = 'correct' | 'wrong' | 'partial' | 'unattempted';
 
 export interface QuestionTelemetry {
   questionId: string;
@@ -120,6 +215,7 @@ export interface QuestionTelemetry {
   correctAnswer: string;
   status: QuestionResultStatus;
   marks: number;
+  maxMarks?: number;
   activeTimeSeconds: number;
   visitCount: number;
   markedForReview: boolean;
@@ -131,6 +227,47 @@ export interface SubjectStats {
   maxMarks: number;
   correct: number;
   wrong: number;
+  partial?: number;
+  unattempted: number;
+  accuracy: number;
+  activeTimeSeconds: number;
+}
+
+export interface SectionStats {
+  subject?: SubjectName;
+  section: SectionCode;
+  score: number;
+  maxMarks: number;
+  correct: number;
+  wrong: number;
+  partial: number;
+  unattempted: number;
+  accuracy: number;
+  activeTimeSeconds: number;
+}
+
+export interface ChapterStats {
+  subject: SubjectName;
+  chapter: string;
+  score: number;
+  maxMarks: number;
+  correct: number;
+  wrong: number;
+  partial: number;
+  unattempted: number;
+  accuracy: number;
+  activeTimeSeconds: number;
+}
+
+export interface TopicStats {
+  subject: SubjectName;
+  chapter: string;
+  topic: string;
+  score: number;
+  maxMarks: number;
+  correct: number;
+  wrong: number;
+  partial: number;
   unattempted: number;
   accuracy: number;
   activeTimeSeconds: number;
@@ -146,6 +283,12 @@ export interface ExamAttempt {
   attemptId: string;
   testId: string;
   paperTitle: string;
+  examType?: string;
+  tags?: string[];
+  durationMinutes?: number | null;
+  actualMode?: TimerMode;
+  timerMode?: TimerMode;
+  subjects?: string[];
   startedAt: number;
   submittedAt: number;
   totalScore: number;
@@ -153,6 +296,7 @@ export interface ExamAttempt {
   accuracy: number;
   totalCorrect: number;
   totalWrong: number;
+  totalPartial?: number;
   totalUnattempted: number;
   totalTimeSeconds: number;
   totalActiveQuestionTimeSeconds?: number;

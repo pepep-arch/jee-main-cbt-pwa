@@ -20,10 +20,7 @@ test('prepareBackupRestore skips an invalid legacy paper, keeps its attempts, an
         chapter: 'Kinematics',
         topic: 'Motion',
         questionHtml: 'Broken question',
-        options: [
-          { key: 'A', html: '1' },
-          { key: 'B', html: '2' },
-        ],
+        options: [],
         correctAnswer: 'A',
         solutionHtml: 'Sol',
       },
@@ -67,7 +64,7 @@ test('prepareBackupRestore skips an invalid legacy paper, keeps its attempts, an
   assert.equal(prepared.skippedPapers.length, 1);
   assert.equal(prepared.skippedPapers[0].testId, 'OLD-LEGACY-PAPER');
   assert.equal(prepared.skippedPapers[0].title, 'Old Mock With Bad Key');
-  assert.match(prepared.skippedPapers[0].reason, /Question 1.*4 options/i);
+  assert.match(prepared.skippedPapers[0].reason, /Question 1.*at least 2 options/i);
 });
 
 test('prepareBackupRestore rejects malformed backup structure before any DB clear can run', () => {

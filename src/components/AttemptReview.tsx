@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Bug,
   CheckCircle2,
   ChevronDown,
@@ -21,8 +22,13 @@ import type {
 } from '../types/exam';
 import {
   type ResultExportOptions,
+  computeChapterStats,
+  computeSectionStats,
   computeTimewiseAnalysis,
+  computeTopicStats,
   formatDurationShort,
+  formatSectionLabel,
+  getPaperSubjects,
 } from '../utils/scoring';
 import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
@@ -57,6 +63,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
   const [activeView, setActiveView] = useState<'scorecard' | 'analysis'>('scorecard');
   const [focusLogExpanded, setFocusLogExpanded] = useState(attempt.focusExitCount > 0);
+  const [breakdownTab, setBreakdownTab] = useState<'chapters' | 'topics' | 'sections'>('chapters');
   const [subjectFilter, setSubjectFilter] = useState<'All' | SubjectName>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | QuestionResultStatus>('All');
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(new Set());
@@ -66,10 +73,19 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   } | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
-  // Timewise Question Analysis controls
   const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
   const [timeSubjectFilter, setTimeSubjectFilter] = useState<'All' | SubjectName>('All');
   const [timeStatusFilter, setTimeStatusFilter] = useState<'All' | QuestionResultStatus>('All');
+
+  const paperSubjects = useMemo(
+    () =>
+      attempt.subjects ??
+      (attempt.paperSnapshot ? getPaperSubjects(attempt.paperSnapshot) : []),
+    [attempt.paperSnapshot, attempt.subjects]
+  );
+  const hasMultipleSubjects = paperSubjects.length >= 2;
+  const hasAnySubjects = paperSubjects.length > 0;
+  const hasPartial = (attempt.totalPartial ?? 0) > 0;
 
   const questionLookup = useMemo(() => {
     const map = new Map(attempt.paperSnapshot.questions.map((q) => [q.id, q]));
@@ -77,6 +93,39 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   }, [attempt.paperSnapshot.questions]);
 
   const timewiseSummary = useMemo(() => computeTimewiseAnalysis(attempt), [attempt]);
+  const sectionStats = useMemo(() => computeSectionStats(attempt), [attempt]);
+  const chapterStats = useMemo(() => computeChapterStats(attempt), [attempt]);
+  const topicStats = useMemo(() => computeTopicStats(attempt), [attempt]);
+
+  const availableBreakdownTabs = useMemo(() => {
+    const tabs: Array<{ id: 'chapters' | 'topics' | 'sections'; label: string }> = [];
+    if (chapterStats.length > 0) {
+      tabs.push({ id: 'chapters', label: `Chapters (${chapterStats.length})` });
+    }
+    if (topicStats.length > 0) {
+      tabs.push({ id: 'topics', label: `Topics (${topicStats.length})` });
+    }
+    if (sectionStats.length > 1) {
+      tabs.push({ id: 'sections', label: `Sections (${sectionStats.length})` });
+    }
+    return tabs;
+  }, [chapterStats.length, sectionStats.length, topicStats.length]);
+
+  const resolvedBreakdownTab = useMemo(() => {
+    if (availableBreakdownTabs.some((t) => t.id === breakdownTab)) return breakdownTab;
+    return availableBreakdownTabs[0]?.id ?? null;
+  }, [availableBreakdownTabs, breakdownTab]);
+
+  const statusFilterOptions = useMemo(() => {
+    const base: Array<{ id: 'All' | QuestionResultStatus; label: string }> = [
+      { id: 'All', label: 'All' },
+      { id: 'correct', label: 'Correct' },
+      ...(hasPartial ? [{ id: 'partial' as const, label: 'Partial' }] : []),
+      { id: 'wrong', label: 'Wrong' },
+      { id: 'unattempted', label: 'Unattempted' },
+    ];
+    return base;
+  }, [hasPartial]);
 
   const timewiseRows = useMemo(() => {
     const filtered = attempt.questionTelemetry.filter((row) => {
@@ -119,52 +168,109 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     });
   };
 
-  const renderExpandedSolutionPanel = (row: QuestionTelemetry, fullQ: Question) => (
-    <div className="min-w-0 space-y-4">
-      <div className="min-w-0">
-        <p className="mb-1.5 text-xs font-semibold text-slate-500">
-          Question {fullQ.qNo} · {fullQ.subject} · {fullQ.chapter} ({fullQ.topic})
-        </p>
-        <MathContent html={fullQ.questionHtml} className="min-w-0 text-sm sm:text-base" />
-      </div>
+  const scorePercent =
+    attempt.maxMarks > 0 ? ((attempt.totalScore / attempt.maxMarks) * 100).toFixed(1) : '0.0';
 
-      {fullQ.type === 'MCQ' && fullQ.options.length > 0 && (
-        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-          {fullQ.options.map((opt) => {
-            const isKey = opt.key === fullQ.correctAnswer;
-            const isChosen = opt.key === row.selectedAnswer;
-            let boxClass = 'border-slate-200 bg-white';
-            if (isKey) {
-              boxClass = 'border-emerald-400 bg-emerald-50/80';
-            } else if (isChosen && !isKey) {
-              boxClass = 'border-red-300 bg-red-50/80';
-            }
-            return (
-              <div
-                key={opt.key}
-                className={`flex min-w-0 items-start gap-2.5 rounded-lg border p-3 text-sm ${boxClass}`}
-              >
-                <span className="mt-0.5 shrink-0 font-mono text-xs font-bold text-slate-700">
-                  ({opt.key})
-                </span>
-                <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
-                {isKey && (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A]" />
-                )}
-              </div>
-            );
-          })}
+  const resolvedExamType = attempt.examType ?? attempt.paperSnapshot?.examType;
+  const resolvedTimerMode = attempt.actualMode ?? attempt.timerMode;
+  const timerModeLabel =
+    resolvedTimerMode === 'untimed'
+      ? 'Untimed'
+      : resolvedTimerMode === 'custom'
+        ? 'Custom Timer'
+        : 'Timed';
+
+  const renderExpandedSolutionPanel = (row: QuestionTelemetry, fullQ: Question) => {
+    const passage = fullQ.passageHtml
+      ? { title: undefined, html: fullQ.passageHtml }
+      : fullQ.passageId && attempt.paperSnapshot.passages?.[fullQ.passageId]
+        ? attempt.paperSnapshot.passages[fullQ.passageId]
+        : null;
+
+    const correctSet = new Set(
+      (fullQ.type === 'MSQ'
+        ? fullQ.correctAnswers ?? fullQ.correctAnswer.split(',')
+        : [fullQ.correctAnswer]
+      )
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    );
+    const chosenSet = new Set(
+      (fullQ.type === 'MSQ' ? row.selectedAnswer.split(',') : [row.selectedAnswer])
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+    );
+
+    const metaParts = [
+      `Question ${fullQ.qNo}`,
+      hasAnySubjects ? fullQ.subject : null,
+      fullQ.chapter || null,
+      fullQ.topic ? `(${fullQ.topic})` : null,
+    ].filter(Boolean);
+
+    return (
+      <div className="min-w-0 space-y-4">
+        {passage && (
+          <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-3.5 sm:p-4">
+            <p className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-[#1E3A8A]">
+              <BookOpen className="h-3.5 w-3.5" />
+              {passage.title || 'Reference Passage'}
+            </p>
+            <MathContent html={passage.html} className="min-w-0 text-sm" />
+          </div>
+        )}
+
+        <div className="min-w-0">
+          <p className="mb-1.5 text-xs font-semibold text-slate-500">
+            {metaParts.join(' · ')}
+          </p>
+          <MathContent html={fullQ.questionHtml} className="min-w-0 text-sm sm:text-base" />
         </div>
-      )}
 
-      <div className="min-w-0 rounded-lg border border-blue-200 bg-white p-3.5 sm:p-4">
-        <p className="mb-1.5 text-xs font-bold text-[#1E3A8A]">
-          Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
-        </p>
-        <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
+        {(fullQ.type === 'MCQ' || fullQ.type === 'MSQ') && fullQ.options.length > 0 && (
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+            {fullQ.options.map((opt) => {
+              const optId = opt.id || opt.key;
+              const isKey = correctSet.has(optId.toUpperCase());
+              const isChosen = chosenSet.has(optId.toUpperCase());
+              let boxClass = 'border-slate-200 bg-white';
+              if (isKey) {
+                boxClass = 'border-emerald-400 bg-emerald-50/80';
+              } else if (isChosen && !isKey) {
+                boxClass = 'border-red-300 bg-red-50/80';
+              }
+              return (
+                <div
+                  key={optId}
+                  className={`flex min-w-0 items-start gap-2.5 rounded-lg border p-3 text-sm ${boxClass}`}
+                >
+                  <span className="mt-0.5 shrink-0 font-mono text-xs font-bold text-slate-700">
+                    ({optId})
+                  </span>
+                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
+                  {isKey && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16A34A]" />}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="min-w-0 rounded-lg border border-blue-200 bg-white p-3.5 sm:p-4">
+          <p className="mb-1.5 text-xs font-bold text-[#1E3A8A]">
+            Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
+          </p>
+          <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
+
+  const renderStatusMarksColor = (status: QuestionResultStatus) => {
+    if (status === 'correct') return 'text-[#16A34A]';
+    if (status === 'partial') return 'text-[#D97706]';
+    if (status === 'wrong') return 'text-[#DC2626]';
+    return 'text-slate-400';
+  };
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] pb-12">
@@ -196,12 +302,17 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               <ArrowLeft className="h-3.5 w-3.5" />
               Dashboard
             </button>
-            <h1 className="truncate text-sm font-bold text-slate-900 sm:text-base">
-              {attempt.paperTitle}
-            </h1>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold text-slate-900 sm:text-base">
+                {attempt.paperTitle}
+              </h1>
+              {resolvedExamType && (
+                <p className="text-[11px] font-semibold text-[#1E3A8A]">{resolvedExamType}</p>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {onOpenBugReport && (
               <button
                 type="button"
@@ -240,7 +351,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 pt-6 sm:px-6">
-        {/* Feedback Banner (Analysis import / Result export confirmations & errors) */}
         {feedbackMessage && (
           <div
             role="status"
@@ -265,7 +375,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
           </div>
         )}
 
-        {/* Auto-Submit Banner if triggered */}
         {attempt.autoSubmitted && (
           <div className="flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" />
@@ -279,13 +388,13 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               </p>
               <p className="mt-0.5 text-xs text-red-800">
                 Reason code: <code className="font-mono">{attempt.autoSubmitReason}</code> · All
-                answered and answered-and-marked responses up to termination were evaluated per NTA rules.
+                answered and answered-and-marked responses up to termination were evaluated per test marking rules.
               </p>
             </div>
           </div>
         )}
 
-        {/* Sub-Tabs: Scorecard & Solutions vs Imported Analysis */}
+        {/* Sub-Tabs */}
         <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1 w-fit" role="tablist">
           <button
             type="button"
@@ -317,7 +426,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
         {activeView === 'scorecard' ? (
           <div className="space-y-6">
-            {/* Attempt Scorecard & Telemetry Card */}
+            {/* Attempt Scorecard Card */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
                 <div>
@@ -330,6 +439,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     </span>
                     <span className="font-mono text-lg font-semibold text-slate-400 tabular-nums">
                       / {attempt.maxMarks}
+                    </span>
+                    <span className="font-mono text-sm font-semibold text-slate-600 tabular-nums">
+                      ({scorePercent}%)
                     </span>
                   </div>
                 </div>
@@ -350,7 +462,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   <div>
                     <p className="text-slate-500">Mode</p>
                     <p className="mt-0.5 text-sm font-bold text-slate-900">
-                      {attempt.strictMode ? 'Strict Mode' : 'Standard Mode'}
+                      {attempt.strictMode ? 'Strict' : 'Standard'} · {timerModeLabel}
                     </p>
                   </div>
                   <div>
@@ -366,49 +478,59 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
-              {/* Subject-wise Breakdown Table */}
-              <div className="mt-5 overflow-x-auto">
-                <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
-                      <th className="px-3.5 py-2.5">Subject</th>
-                      <th className="px-3.5 py-2.5 text-right">Score (/100)</th>
-                      <th className="px-3.5 py-2.5 text-right text-[#16A34A]">Correct</th>
-                      <th className="px-3.5 py-2.5 text-right text-[#DC2626]">Wrong</th>
-                      <th className="px-3.5 py-2.5 text-right text-slate-500">Unattempted</th>
-                      <th className="px-3.5 py-2.5 text-right">Accuracy (%)</th>
-                      <th className="px-3.5 py-2.5 text-right">Active Time</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
-                    {attempt.subjectStats.map((s) => (
-                      <tr key={s.subject}>
-                        <td className="px-3.5 py-2.5 font-sans font-semibold text-slate-900">
-                          {s.subject}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-bold text-[#1E3A8A]">
-                          {s.score} / {s.maxMarks}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-semibold text-[#16A34A]">
-                          {s.correct}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-semibold text-[#DC2626]">
-                          {s.wrong}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right text-slate-500">
-                          {s.unattempted}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right">{s.accuracy.toFixed(1)}%</td>
-                        <td className="px-3.5 py-2.5 text-right">
-                          {formatDurationShort(s.activeTimeSeconds)}
-                        </td>
+              {/* Dynamic Subject Breakdown Table (hidden when flat/uncategorized test has no subjects) */}
+              {attempt.subjectStats.length > 0 && (
+                <div className="mt-5 overflow-x-auto">
+                  <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                        <th className="px-3.5 py-2.5">Subject</th>
+                        <th className="px-3.5 py-2.5 text-right">Score</th>
+                        <th className="px-3.5 py-2.5 text-right text-[#16A34A]">Correct</th>
+                        {hasPartial && (
+                          <th className="px-3.5 py-2.5 text-right text-[#D97706]">Partial</th>
+                        )}
+                        <th className="px-3.5 py-2.5 text-right text-[#DC2626]">Wrong</th>
+                        <th className="px-3.5 py-2.5 text-right text-slate-500">Unattempted</th>
+                        <th className="px-3.5 py-2.5 text-right">Accuracy (%)</th>
+                        <th className="px-3.5 py-2.5 text-right">Active Time</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
+                      {attempt.subjectStats.map((s) => (
+                        <tr key={s.subject}>
+                          <td className="px-3.5 py-2.5 font-sans font-semibold text-slate-900">
+                            {s.subject}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-bold text-[#1E3A8A]">
+                            {s.score} / {s.maxMarks}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold text-[#16A34A]">
+                            {s.correct}
+                          </td>
+                          {hasPartial && (
+                            <td className="px-3.5 py-2.5 text-right font-semibold text-[#D97706]">
+                              {s.partial ?? 0}
+                            </td>
+                          )}
+                          <td className="px-3.5 py-2.5 text-right font-semibold text-[#DC2626]">
+                            {s.wrong}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right text-slate-500">
+                            {s.unattempted}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right">{s.accuracy.toFixed(1)}%</td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            {formatDurationShort(s.activeTimeSeconds)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
-              {/* Expandable Focus & Integrity Telemetry Log */}
+              {/* Focus & Integrity Log */}
               <div className="mt-5 border-t border-slate-100 pt-4">
                 <button
                   type="button"
@@ -473,6 +595,181 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               </div>
             </section>
 
+            {/* Dynamic Chapter / Topic / Section Breakdowns (only shown for non-empty dimensions) */}
+            {availableBreakdownTabs.length > 0 && resolvedBreakdownTab && (
+              <section
+                aria-label="Chapter, Topic, and Section Breakdown"
+                className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Detailed Performance Breakdown
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+                    {availableBreakdownTabs.map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setBreakdownTab(tab.id)}
+                        className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          resolvedBreakdownTab === tab.id
+                            ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-4 max-h-80 overflow-auto">
+                  {resolvedBreakdownTab === 'chapters' && (
+                    <table className="w-full min-w-[540px] border-collapse text-left text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                          <th className="px-3 py-2">Chapter</th>
+                          {hasAnySubjects && <th className="px-3 py-2">Subject</th>}
+                          <th className="px-3 py-2 text-right">Score</th>
+                          <th className="px-3 py-2 text-right text-[#16A34A]">C</th>
+                          {hasPartial && (
+                            <th className="px-3 py-2 text-right text-amber-600">P</th>
+                          )}
+                          <th className="px-3 py-2 text-right text-[#DC2626]">W</th>
+                          <th className="px-3 py-2 text-right text-slate-500">U</th>
+                          <th className="px-3 py-2 text-right">Accuracy</th>
+                          <th className="px-3 py-2 text-right">Time</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
+                        {chapterStats.map((c) => (
+                          <tr key={`${c.subject}::${c.chapter}`}>
+                            <td className="px-3 py-2 font-sans font-semibold text-slate-900">
+                              {c.chapter}
+                            </td>
+                            {hasAnySubjects && (
+                              <td className="px-3 py-2 font-sans text-slate-600">{c.subject}</td>
+                            )}
+                            <td className="px-3 py-2 text-right font-bold text-[#1E3A8A]">
+                              {c.score}/{c.maxMarks}
+                            </td>
+                            <td className="px-3 py-2 text-right text-[#16A34A]">{c.correct}</td>
+                            {hasPartial && (
+                              <td className="px-3 py-2 text-right text-amber-600">{c.partial}</td>
+                            )}
+                            <td className="px-3 py-2 text-right text-[#DC2626]">{c.wrong}</td>
+                            <td className="px-3 py-2 text-right text-slate-500">
+                              {c.unattempted}
+                            </td>
+                            <td className="px-3 py-2 text-right">{c.accuracy.toFixed(1)}%</td>
+                            <td className="px-3 py-2 text-right">
+                              {formatDurationShort(c.activeTimeSeconds)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+
+                  {resolvedBreakdownTab === 'topics' && (
+                    <table className="w-full min-w-[540px] border-collapse text-left text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                          <th className="px-3 py-2">Topic</th>
+                          {hasAnySubjects && <th className="px-3 py-2">Subject</th>}
+                          <th className="px-3 py-2 text-right">Score</th>
+                          <th className="px-3 py-2 text-right text-[#16A34A]">C</th>
+                          {hasPartial && (
+                            <th className="px-3 py-2 text-right text-amber-600">P</th>
+                          )}
+                          <th className="px-3 py-2 text-right text-[#DC2626]">W</th>
+                          <th className="px-3 py-2 text-right text-slate-500">U</th>
+                          <th className="px-3 py-2 text-right">Accuracy</th>
+                          <th className="px-3 py-2 text-right">Time</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
+                        {topicStats.map((t) => (
+                          <tr key={`${t.subject}::${t.chapter}::${t.topic}`}>
+                            <td className="px-3 py-2 font-sans font-semibold text-slate-900">
+                              {t.topic}
+                            </td>
+                            {hasAnySubjects && (
+                              <td className="px-3 py-2 font-sans text-slate-600">{t.subject}</td>
+                            )}
+                            <td className="px-3 py-2 text-right font-bold text-[#1E3A8A]">
+                              {t.score}/{t.maxMarks}
+                            </td>
+                            <td className="px-3 py-2 text-right text-[#16A34A]">{t.correct}</td>
+                            {hasPartial && (
+                              <td className="px-3 py-2 text-right text-amber-600">{t.partial}</td>
+                            )}
+                            <td className="px-3 py-2 text-right text-[#DC2626]">{t.wrong}</td>
+                            <td className="px-3 py-2 text-right text-slate-500">
+                              {t.unattempted}
+                            </td>
+                            <td className="px-3 py-2 text-right">{t.accuracy.toFixed(1)}%</td>
+                            <td className="px-3 py-2 text-right">
+                              {formatDurationShort(t.activeTimeSeconds)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+
+                  {resolvedBreakdownTab === 'sections' && (
+                    <table className="w-full min-w-[540px] border-collapse text-left text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
+                          <th className="px-3 py-2">Section</th>
+                          {hasAnySubjects && <th className="px-3 py-2">Subject</th>}
+                          <th className="px-3 py-2 text-right">Score</th>
+                          <th className="px-3 py-2 text-right text-[#16A34A]">C</th>
+                          {hasPartial && (
+                            <th className="px-3 py-2 text-right text-amber-600">P</th>
+                          )}
+                          <th className="px-3 py-2 text-right text-[#DC2626]">W</th>
+                          <th className="px-3 py-2 text-right text-slate-500">U</th>
+                          <th className="px-3 py-2 text-right">Accuracy</th>
+                          <th className="px-3 py-2 text-right">Time</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
+                        {sectionStats.map((sec, idx) => (
+                          <tr key={`${sec.subject ?? 'flat'}::${sec.section}-${idx}`}>
+                            <td className="px-3 py-2 font-sans font-semibold text-slate-900">
+                              {formatSectionLabel(sec.section)}
+                            </td>
+                            {hasAnySubjects && (
+                              <td className="px-3 py-2 font-sans text-slate-600">
+                                {sec.subject ?? '—'}
+                              </td>
+                            )}
+                            <td className="px-3 py-2 text-right font-bold text-[#1E3A8A]">
+                              {sec.score}/{sec.maxMarks}
+                            </td>
+                            <td className="px-3 py-2 text-right text-[#16A34A]">{sec.correct}</td>
+                            {hasPartial && (
+                              <td className="px-3 py-2 text-right text-amber-600">{sec.partial}</td>
+                            )}
+                            <td className="px-3 py-2 text-right text-[#DC2626]">{sec.wrong}</td>
+                            <td className="px-3 py-2 text-right text-slate-500">
+                              {sec.unattempted}
+                            </td>
+                            <td className="px-3 py-2 text-right">{sec.accuracy.toFixed(1)}%</td>
+                            <td className="px-3 py-2 text-right">
+                              {formatDurationShort(sec.activeTimeSeconds)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </section>
+            )}
+
             {/* Timewise Question Analysis */}
             <section
               aria-label="Timewise Question Analysis"
@@ -489,12 +786,17 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </p>
                 </div>
 
-                {/* Color Legend */}
                 <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 shrink-0">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-xs bg-[#16A34A]" />
                     Correct
                   </span>
+                  {hasPartial && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-xs bg-[#D97706]" />
+                      Partial
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-xs bg-[#DC2626]" />
                     Wrong
@@ -506,7 +808,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
-              {/* 5 Summary Timing KPIs */}
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
                   <p className="text-[11px] font-semibold text-slate-500">Total Time</p>
@@ -573,13 +874,17 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-slate-500">
                     {timewiseSummary.slowestQuestion
-                      ? `${timewiseSummary.slowestQuestion.subject} · ${timewiseSummary.slowestQuestion.chapter}`
+                      ? [
+                          hasAnySubjects ? timewiseSummary.slowestQuestion.subject : null,
+                          timewiseSummary.slowestQuestion.chapter || null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Active question'
                       : 'No data'}
                   </p>
                 </div>
               </div>
 
-              {/* Sort & Filter Toolbar */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="timewise-sort" className="text-xs font-semibold text-slate-600">
@@ -600,40 +905,35 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
-                    role="group"
-                    aria-label="Filter timewise analysis by subject"
-                  >
-                    {(['All', 'Physics', 'Chemistry', 'Mathematics'] as const).map((subj) => (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => setTimeSubjectFilter(subj)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          timeSubjectFilter === subj
-                            ? 'bg-white text-[#1E3A8A] shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {subj}
-                      </button>
-                    ))}
-                  </div>
+                  {hasMultipleSubjects && (
+                    <div
+                      className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+                      role="group"
+                      aria-label="Filter timewise analysis by subject"
+                    >
+                      {(['All', ...paperSubjects] as const).map((subj) => (
+                        <button
+                          key={subj}
+                          type="button"
+                          onClick={() => setTimeSubjectFilter(subj)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            timeSubjectFilter === subj
+                              ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {subj}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div
                     className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
                     role="group"
                     aria-label="Filter timewise analysis by status"
                   >
-                    {(
-                      [
-                        { id: 'All', label: 'All' },
-                        { id: 'correct', label: 'Correct' },
-                        { id: 'wrong', label: 'Wrong' },
-                        { id: 'unattempted', label: 'Unattempted' },
-                      ] as const
-                    ).map((st) => (
+                    {statusFilterOptions.map((st) => (
                       <button
                         key={st.id}
                         type="button"
@@ -651,11 +951,10 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
-              {/* Per-Question Horizontal Time Bars */}
               <div className="mt-4 max-h-[420px] space-y-2.5 overflow-y-auto pr-1">
                 {timewiseRows.length === 0 ? (
                   <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
-                    No questions match the selected subject and status filters.
+                    No questions match the selected filters.
                   </p>
                 ) : (
                   timewiseRows.map((row) => {
@@ -667,15 +966,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     const barColor =
                       row.status === 'correct'
                         ? 'bg-[#16A34A]'
-                        : row.status === 'wrong'
-                          ? 'bg-[#DC2626]'
-                          : 'bg-slate-400';
-                    const textColor =
-                      row.status === 'correct'
-                        ? 'text-[#16A34A]'
-                        : row.status === 'wrong'
-                          ? 'text-[#DC2626]'
-                          : 'text-slate-500';
+                        : row.status === 'partial'
+                          ? 'bg-[#D97706]'
+                          : row.status === 'wrong'
+                            ? 'bg-[#DC2626]'
+                            : 'bg-slate-400';
+                    const textColor = renderStatusMarksColor(row.status);
 
                     return (
                       <div
@@ -687,12 +983,16 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
                               Q.{row.qNo}
                             </span>
-                            <span className="truncate font-medium text-slate-700">
-                              {row.chapter}
-                            </span>
-                            <span className="hidden text-[11px] text-slate-400 sm:inline shrink-0">
-                              · {row.subject}
-                            </span>
+                            {row.chapter && (
+                              <span className="truncate font-medium text-slate-700">
+                                {row.chapter}
+                              </span>
+                            )}
+                            {hasAnySubjects && (
+                              <span className="hidden text-[11px] text-slate-400 sm:inline shrink-0">
+                                · {row.subject}
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-3 font-mono text-xs tabular-nums shrink-0">
@@ -718,7 +1018,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               </div>
             </section>
 
-            {/* Question Telemetry & Solutions (75) */}
+            {/* Question Telemetry & Solutions */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
               <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 lg:flex-row lg:items-center">
                 <h2 className="text-base font-bold text-slate-900">
@@ -726,42 +1026,35 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </h2>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  {/* Subject Filter */}
-                  <div
-                    className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
-                    role="group"
-                    aria-label="Filter by subject"
-                  >
-                    {(['All', 'Physics', 'Chemistry', 'Mathematics'] as const).map((subj) => (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => setSubjectFilter(subj)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                          subjectFilter === subj
-                            ? 'bg-white text-[#1E3A8A] shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {subj}
-                      </button>
-                    ))}
-                  </div>
+                  {hasMultipleSubjects && (
+                    <div
+                      className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+                      role="group"
+                      aria-label="Filter by subject"
+                    >
+                      {(['All', ...paperSubjects] as const).map((subj) => (
+                        <button
+                          key={subj}
+                          type="button"
+                          onClick={() => setSubjectFilter(subj)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            subjectFilter === subj
+                              ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {subj}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
-                  {/* Status Filter */}
                   <div
                     className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
                     role="group"
                     aria-label="Filter by result status"
                   >
-                    {(
-                      [
-                        { id: 'All', label: 'All' },
-                        { id: 'correct', label: 'Correct' },
-                        { id: 'wrong', label: 'Wrong' },
-                        { id: 'unattempted', label: 'Unattempted' },
-                      ] as const
-                    ).map((st) => (
+                    {statusFilterOptions.map((st) => (
                       <button
                         key={st.id}
                         type="button"
@@ -779,7 +1072,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
-              {/* Mobile (< md) Stacked Full-Width Cards so Expanded Solutions Never Clip */}
+              {/* Mobile Stacked Cards */}
               <div className="mt-4 space-y-3 md:hidden">
                 {filteredTelemetry.map((row) => {
                   const isExpanded = expandedQuestionIds.has(row.questionId);
@@ -798,23 +1091,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                                 Q.{row.qNo}
                               </span>
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
-                                Sec {row.section}
+                                {formatSectionLabel(row.section, true)}
                               </span>
-                              <span className="text-xs font-medium text-slate-600">
-                                {row.subject}
-                              </span>
+                              {hasAnySubjects && (
+                                <span className="text-xs font-medium text-slate-600">
+                                  {row.subject}
+                                </span>
+                              )}
                             </div>
-                            <p className="mt-1 truncate text-xs text-slate-500">{row.chapter}</p>
+                            {row.chapter && (
+                              <p className="mt-1 truncate text-xs text-slate-500">{row.chapter}</p>
+                            )}
                           </div>
 
                           <span
-                            className={`shrink-0 font-mono text-sm font-bold tabular-nums ${
-                              row.status === 'correct'
-                                ? 'text-[#16A34A]'
-                                : row.status === 'wrong'
-                                  ? 'text-[#DC2626]'
-                                  : 'text-slate-400'
-                            }`}
+                            className={`shrink-0 font-mono text-sm font-bold tabular-nums ${renderStatusMarksColor(
+                              row.status
+                            )}`}
                           >
                             {row.marks > 0 ? `+${row.marks}` : row.marks}
                           </span>
@@ -860,15 +1153,15 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 })}
               </div>
 
-              {/* Desktop (>= md) Questions Table / Accordion */}
+              {/* Desktop Table */}
               <div className="mt-4 hidden overflow-x-auto md:block">
-                <table className="w-full min-w-[740px] border-collapse text-left text-xs sm:text-sm">
+                <table className="w-full min-w-[700px] border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
                       <th className="px-3 py-2.5">Q#</th>
-                      <th className="px-3 py-2.5">Subject</th>
+                      {hasAnySubjects && <th className="px-3 py-2.5">Subject</th>}
                       <th className="px-3 py-2.5">Sec</th>
-                      <th className="px-3 py-2.5">Chapter</th>
+                      {chapterStats.length > 0 && <th className="px-3 py-2.5">Chapter</th>}
                       <th className="px-3 py-2.5 text-center">Your Ans</th>
                       <th className="px-3 py-2.5 text-center">Key</th>
                       <th className="px-3 py-2.5 text-right">Marks</th>
@@ -881,6 +1174,8 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     {filteredTelemetry.map((row) => {
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
+                      const colSpan =
+                        7 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0);
 
                       return (
                         <React.Fragment key={row.questionId}>
@@ -888,13 +1183,17 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             <td className="px-3 py-2.5 font-mono font-bold text-slate-900 tabular-nums">
                               Q.{row.qNo}
                             </td>
-                            <td className="px-3 py-2.5 text-slate-700">{row.subject}</td>
+                            {hasAnySubjects && (
+                              <td className="px-3 py-2.5 text-slate-700">{row.subject}</td>
+                            )}
                             <td className="px-3 py-2.5 font-mono text-slate-600">
                               {row.section}
                             </td>
-                            <td className="px-3 py-2.5 text-slate-700 max-w-[180px] truncate">
-                              {row.chapter}
-                            </td>
+                            {chapterStats.length > 0 && (
+                              <td className="px-3 py-2.5 text-slate-700 max-w-[180px] truncate">
+                                {row.chapter || '—'}
+                              </td>
+                            )}
                             <td className="px-3 py-2.5 text-center font-mono font-semibold tabular-nums">
                               {row.selectedAnswer || '—'}
                             </td>
@@ -902,13 +1201,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                               {row.correctAnswer}
                             </td>
                             <td
-                              className={`px-3 py-2.5 text-right font-mono font-bold tabular-nums ${
-                                row.status === 'correct'
-                                  ? 'text-[#16A34A]'
-                                  : row.status === 'wrong'
-                                    ? 'text-[#DC2626]'
-                                    : 'text-slate-400'
-                              }`}
+                              className={`px-3 py-2.5 text-right font-mono font-bold tabular-nums ${renderStatusMarksColor(
+                                row.status
+                              )}`}
                             >
                               {row.marks > 0 ? `+${row.marks}` : row.marks}
                             </td>
@@ -937,7 +1232,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
                           {isExpanded && fullQ && (
                             <tr className="bg-slate-50/80">
-                              <td colSpan={10} className="p-4 sm:p-5">
+                              <td colSpan={colSpan} className="p-4 sm:p-5">
                                 {renderExpandedSolutionPanel(row, fullQ)}
                               </td>
                             </tr>

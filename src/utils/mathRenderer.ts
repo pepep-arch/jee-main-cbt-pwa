@@ -185,11 +185,14 @@ export function renderMathHtml(rawHtml: string): string {
   const sanitized = DOMPurify.sanitize(processed, {
     USE_PROFILES: { html: true, svg: true, svgFilters: true, mathMl: true },
     ADD_TAGS: ['semantics', 'annotation', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'msqrt', 'mtable', 'mtr', 'mtd', 'mtext'],
-    ADD_ATTR: ['style', 'class', 'xmlns', 'viewBox', 'preserveAspectRatio', 'marker-end', 'marker-start', 'stroke-dasharray', 'dominant-baseline', 'text-anchor'],
+    ADD_ATTR: ['style', 'class', 'xmlns', 'viewBox', 'preserveAspectRatio', 'marker-end', 'marker-start', 'stroke-dasharray', 'dominant-baseline', 'text-anchor', 'colspan', 'rowspan'],
     FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'foreignObject'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
     ALLOWED_URI_REGEXP: /^(?:(?:https?:)|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
   });
 
-  return sanitized;
+  return sanitized.replace(
+    /<table\b[^>]*>[\s\S]*?<\/table>/gi,
+    (tableHtml) => `<div class="math-table-scroll">${tableHtml}</div>`
+  );
 }

@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Bug,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   LayoutGrid,
+  Lock,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -13,18 +18,24 @@ import type {
   ExamAttempt,
   FocusExitEvent,
   InProgressExam,
+  Question,
   SubjectName,
   TestPaper,
 } from '../types/exam';
 import {
   STRICT_EXIT_LIMIT_SECONDS,
-  SUBJECTS,
   applyActiveTimeSnapshot,
   computeNextPaletteStatus,
   computeRemainingSeconds,
   evaluateExamAttempt,
   evaluateStrictExitTimeout,
+  formatCountdown,
+  formatSectionLabel,
+  getPaperSubjects,
+  getSectionKey,
+  getSectionRule,
   resolveQuestionCommit,
+  resolveQuestionMarkingScheme,
   sanitizeSavedAnswer,
   shouldRecordFocusExit,
 } from '../utils/scoring';
@@ -65,24 +76,30 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   backBlockedTick = 0,
   onOpenBugReport,
 }) => {
+  const isUntimed =
+    initialSession.timerMode === 'untimed' || initialSession.durationSeconds <= 0;
+
+  const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
+  const hasSubjects = paperSubjects.length > 0;
+
   const [session, setSession] = useState<InProgressExam>(() => ({
     ...initialSession,
-    remainingSeconds: computeRemainingSeconds(
-      initialSession.startedAt,
-      initialSession.durationSeconds
-    ),
+    remainingSeconds: isUntimed
+      ? 0
+      : computeRemainingSeconds(initialSession.startedAt, initialSession.durationSeconds),
   }));
   const [draftAnswer, setDraftAnswer] = useState<string>(() => {
     const q = paper.questions[initialSession.currentQuestionIndex] ?? paper.questions[0];
-    return q ? initialSession.questionStates[q.id]?.selectedAnswer ?? '' : '';
+    return q ? sanitizeSavedAnswer(initialSession.questionStates[q.id]?.selectedAnswer, q.type) : '';
   });
 
-  // Desktop collapsible sidebar vs Mobile slide-over drawer
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [strictWarningSeconds, setStrictWarningSeconds] = useState<number | null>(null);
   const [showBackBlockedBanner, setShowBackBlockedBanner] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [mobilePassageOpen, setMobilePassageOpen] = useState(true);
 
   const sessionRef = useRef<InProgressExam>(session);
   sessionRef.current = session;
@@ -94,8 +111,21 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       ])
     )
   );
+  const sectionRemainingRef = useRef<Record<string, number>>({
+    ...(initialSession.sectionRemainingSeconds ?? {}),
+  });
+  const lockedSectionsRef = useRef<Record<string, boolean>>({
+    ...(initialSession.lockedSections ?? {}),
+  });
+
+  const [lockedSectionsState, setLockedSectionsState] = useState<Record<string, boolean>>(
+    () => ({ ...(initialSession.lockedSections ?? {}) })
+  );
+  const [activeSectionRemaining, setActiveSectionRemaining] = useState<number | null>(null);
+
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const backBannerTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const submittedRef = useRef<boolean>(false);
   const isAppFocusedRef = useRef<boolean>(
     typeof document === 'undefined' ? true : document.visibilityState === 'visible'
@@ -107,9 +137,53 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
   const currentQuestion = paper.questions[session.currentQuestionIndex] ?? paper.questions[0];
 
+  const resolveTimerKeyForQuestion = useCallback(
+    (q: Question | undefined): string | null => {
+      if (!q || isUntimed) return null;
+      const secRem = sectionRemainingRef.current;
+      const subjectScopedKey = getSectionKey(q.subject, q.section, hasSubjects);
+      if (subjectScopedKey in secRem) return subjectScopedKey;
+      const plainKey = q.section.trim();
+      if (plainKey in secRem) return plainKey;
+      return null;
+    },
+    [hasSubjects, isUntimed]
+  );
+
+  const isQuestionLocked = useCallback(
+    (q: Question | undefined): boolean => {
+      const key = resolveTimerKeyForQuestion(q);
+      return key ? Boolean(lockedSectionsRef.current[key]) : false;
+    },
+    [resolveTimerKeyForQuestion]
+  );
+
+  const showTransientNotice = useCallback((msg: string) => {
+    setActionNotice(msg);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setActionNotice(null);
+      noticeTimerRef.current = null;
+    }, 5000);
+  }, []);
+
   const buildMergedSessionSnapshot = useCallback(
-    (base: InProgressExam, nowMs: number = Date.now()): InProgressExam =>
-      applyActiveTimeSnapshot(base, activeTimeMapRef.current, nowMs),
+    (base: InProgressExam, nowMs: number = Date.now()): InProgressExam => {
+      const merged = applyActiveTimeSnapshot(
+        base,
+        activeTimeMapRef.current,
+        nowMs,
+        Object.keys(sectionRemainingRef.current).length > 0
+          ? sectionRemainingRef.current
+          : undefined
+      );
+      if (Object.keys(lockedSectionsRef.current).length > 0) {
+        merged.lockedSections = { ...lockedSectionsRef.current };
+      }
+      return merged;
+    },
     []
   );
 
@@ -135,8 +209,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         strictOnlineTimerRef.current = null;
       }
 
-      // Dismiss overlays silently so their unmount cleanup does not fire an async
-      // window.history.back() that races with App.tsx's replaceState('review')
       dismissOverlaySilently('submit-exam-modal');
       dismissOverlaySilently('mobile-palette-drawer');
       dismissOverlaySilently('bug-report-modal');
@@ -163,17 +235,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   );
 
   const handleTimerExpire = useCallback(() => {
+    if (isUntimed) return;
     finalizeSubmit(true, 'time_expired');
-  }, [finalizeSubmit]);
+  }, [finalizeSubmit, isUntimed]);
 
   const syncWallClockDeadline = useCallback(() => {
-    if (submittedRef.current) return;
+    if (submittedRef.current || isUntimed) return;
     const snap = sessionRef.current;
     const remaining = computeRemainingSeconds(snap.startedAt, snap.durationSeconds, Date.now());
     if (remaining <= 0) {
       finalizeSubmit(true, 'time_expired');
     }
-  }, [finalizeSubmit]);
+  }, [finalizeSubmit, isUntimed]);
 
   const openSubmitModal = useCallback(() => {
     setSession((prev) => {
@@ -184,15 +257,17 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     setShowSubmitModal(true);
   }, [buildMergedSessionSnapshot, persistNow]);
 
-  // Reset question pane scroll to top immediately when switching questions
   useEffect(() => {
     mainScrollRef.current?.scrollTo({
       top: 0,
       behavior: 'instant' as ScrollBehavior,
     });
-  }, [session.currentQuestionIndex]);
+    const timerKey = resolveTimerKeyForQuestion(currentQuestion);
+    setActiveSectionRemaining(
+      timerKey ? (sectionRemainingRef.current[timerKey] ?? null) : null
+    );
+  }, [currentQuestion, resolveTimerKeyForQuestion, session.currentQuestionIndex]);
 
-  // Register overlays on browser history stack so Android Back closes them before anything else
   useEffect(() => {
     if (!mobileDrawerOpen) return;
     return registerOverlayBackHandler('mobile-palette-drawer', () => {
@@ -207,7 +282,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     });
   }, [showSubmitModal]);
 
-  // Show brief non-blocking notice when Back is pressed during an active exam with no overlay open
   useEffect(() => {
     if (!backBlockedTick) return;
     setShowBackBlockedBanner(true);
@@ -225,14 +299,16 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       if (backBannerTimerRef.current !== null) {
         window.clearTimeout(backBannerTimerRef.current);
       }
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
     };
   }, []);
 
-  // Immediately check on mount if a browser kill / PWA reopen exceeded Strict Mode 30s exit limit or wall-clock deadline
+  // Strict Mode 30s exit & wall-clock deadline check on mount
   useEffect(() => {
     const snap = sessionRef.current;
-    const storedExit =
-      getStrictExitTimestamp(snap.sessionId) ?? snap.strictExitStartedAt;
+    const storedExit = getStrictExitTimestamp(snap.sessionId) ?? snap.strictExitStartedAt;
     if (storedExit) {
       const now = Date.now();
       const { shouldAutoSubmit, elapsedSeconds } = evaluateStrictExitTimeout(
@@ -273,7 +349,63 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     syncWallClockDeadline();
   }, [finalizeSubmit, persistNow, syncWallClockDeadline]);
 
-  // Ref-based per-question active time tracker + silent 10s IndexedDB flush (zero per-second React re-renders)
+  // Navigate to a question index while marking visited and flushing active time
+  const navigateToQuestion = useCallback(
+    (targetIdx: number) => {
+      const safeIdx = Math.max(0, Math.min(paper.questions.length - 1, targetIdx));
+      const targetQ = paper.questions[safeIdx];
+      if (!targetQ) return;
+
+      if (isQuestionLocked(targetQ)) {
+        showTransientNotice(`Section ${targetQ.section} timer has expired and is locked.`);
+        return;
+      }
+
+      setSession((prev) => {
+        const now = Date.now();
+        const flushed = buildMergedSessionSnapshot(prev, now);
+        const existing = flushed.questionStates[targetQ.id] ?? {
+          selectedAnswer: '',
+          status: 'not_visited' as const,
+          activeTimeSeconds: activeTimeMapRef.current[targetQ.id] ?? 0,
+          visitCount: 0,
+          markedForReview: false,
+        };
+        const nextMeta = computeNextPaletteStatus(
+          'visit',
+          sanitizeSavedAnswer(existing.selectedAnswer, targetQ.type).length > 0,
+          existing.status
+        );
+
+        const updated: InProgressExam = {
+          ...flushed,
+          currentQuestionIndex: safeIdx,
+          activeSubject: targetQ.subject,
+          questionStates: {
+            ...flushed.questionStates,
+            [targetQ.id]: {
+              ...existing,
+              status: nextMeta.status,
+              markedForReview: nextMeta.markedForReview,
+              visitCount: existing.visitCount + 1,
+            },
+          },
+          lastSavedAt: now,
+        };
+        persistNow(updated);
+        return updated;
+      });
+
+      const savedTarget = sanitizeSavedAnswer(
+        sessionRef.current.questionStates[targetQ.id]?.selectedAnswer,
+        targetQ.type
+      );
+      setDraftAnswer(savedTarget);
+    },
+    [buildMergedSessionSnapshot, isQuestionLocked, paper.questions, persistNow, showTransientNotice]
+  );
+
+  // Ref-based per-question active time + sectional countdown + silent 10s IndexedDB flush
   useEffect(() => {
     let tickCount = 0;
     const interval = window.setInterval(() => {
@@ -282,7 +414,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       const snap = sessionRef.current;
       const q = paper.questions[snap.currentQuestionIndex];
-      // Strictly increment per-question active time ONLY while focused in-app and no focus exit is active
       if (
         q &&
         isAppFocusedRef.current === true &&
@@ -292,16 +423,52 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         activeTimeMapRef.current[q.id] = (activeTimeMapRef.current[q.id] ?? 0) + 1;
       }
 
-      // Silently persist merged snapshot to IndexedDB every 10 seconds without re-rendering ExamInterface
+      // Per-section countdown handling
+      if (!isUntimed && q) {
+        const secKey = resolveTimerKeyForQuestion(q);
+        if (secKey && !lockedSectionsRef.current[secKey]) {
+          const nextRem = Math.max(0, (sectionRemainingRef.current[secKey] ?? 0) - 1);
+          sectionRemainingRef.current[secKey] = nextRem;
+          setActiveSectionRemaining(nextRem);
+
+          if (nextRem <= 0) {
+            lockedSectionsRef.current[secKey] = true;
+            setLockedSectionsState({ ...lockedSectionsRef.current });
+
+            const nextUnlockedIdx = paper.questions.findIndex(
+              (cand) => !isQuestionLocked(cand)
+            );
+            if (nextUnlockedIdx >= 0) {
+              showTransientNotice(
+                `Section ${q.section} timer expired. Switched to the next available section.`
+              );
+              navigateToQuestion(nextUnlockedIdx);
+            } else {
+              finalizeSubmit(true, 'time_expired');
+              return;
+            }
+          }
+        }
+      }
+
       if (tickCount % 10 === 0) {
         void saveInProgressExam(buildMergedSessionSnapshot(snap, Date.now()));
       }
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [buildMergedSessionSnapshot, paper.questions]);
+  }, [
+    buildMergedSessionSnapshot,
+    finalizeSubmit,
+    isQuestionLocked,
+    isUntimed,
+    navigateToQuestion,
+    paper.questions,
+    resolveTimerKeyForQuestion,
+    showTransientNotice,
+  ]);
 
-  // Strict Mode & Standard Mode Focus Exit Monitor (visibilitychange, blur, pagehide)
+  // Strict Mode & Standard Mode Focus Exit Monitor
   useEffect(() => {
     const startExit = (triggeredByHidden = false) => {
       isAppFocusedRef.current = false;
@@ -315,8 +482,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         triggeredByHidden || document.visibilityState === 'hidden';
 
       const snap = sessionRef.current;
-      // Synchronously persist exit timestamp to localStorage + IndexedDB for crash/reopen recovery
-      // without prematurely incrementing focusExitCount for transient < 1.0s mobile blur blips.
       setStrictExitTimestamp(snap.sessionId, now);
 
       setSession((prev) => {
@@ -386,7 +551,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       }
 
       if (!shouldRecordFocusExit(durationSeconds, wasHidden, false)) {
-        // Ignore transient < 1.0s window.blur blips from mobile browser chrome/dialogs
         setSession((prev) => {
           const updated: InProgressExam = {
             ...prev,
@@ -457,8 +621,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
   }, [buildMergedSessionSnapshot, finalizeSubmit, syncWallClockDeadline]);
 
-  // Strict Mode Offline-Only Guard: check on mount/resume, online, focus/visibility return,
-  // and every 5 seconds while navigator.onLine is true; auto-submit once if internet succeeds.
+  // Strict Mode Offline-Only Guard
   useEffect(() => {
     if (!session.strictMode) return;
     let cancelled = false;
@@ -498,24 +661,16 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       }
     };
 
-    const handleOnlineRestored = () => {
-      void runConnectivityCheck();
-    };
-
-    const handleFocusReturn = () => {
-      void runConnectivityCheck();
-    };
-
+    const handleOnlineRestored = () => void runConnectivityCheck();
+    const handleFocusReturn = () => void runConnectivityCheck();
     const handleVisibilityReturn = () => {
       if (document.visibilityState === 'visible') {
         void runConnectivityCheck();
       }
     };
 
-    // Immediately verify when the exam mounts or resumes
     void runConnectivityCheck();
 
-    // Retry every 5 seconds while navigator.onLine is true
     stopOnlinePoll();
     strictOnlineTimerRef.current = window.setInterval(() => {
       if (cancelled || submittedRef.current) {
@@ -540,54 +695,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
   }, [finalizeSubmit, session.sessionId, session.strictMode]);
 
-  // Navigate to a question index while marking visited and flushing ref-tracked active time
-  const navigateToQuestion = useCallback(
-    (targetIdx: number) => {
-      const safeIdx = Math.max(0, Math.min(paper.questions.length - 1, targetIdx));
-      const targetQ = paper.questions[safeIdx];
-      if (!targetQ) return;
-
-      setSession((prev) => {
-        const now = Date.now();
-        const flushed = buildMergedSessionSnapshot(prev, now);
-        const existing = flushed.questionStates[targetQ.id] ?? {
-          selectedAnswer: '',
-          status: 'not_visited' as const,
-          activeTimeSeconds: activeTimeMapRef.current[targetQ.id] ?? 0,
-          visitCount: 0,
-          markedForReview: false,
-        };
-        const nextMeta = computeNextPaletteStatus(
-          'visit',
-          sanitizeSavedAnswer(existing.selectedAnswer).length > 0,
-          existing.status
-        );
-
-        const updated: InProgressExam = {
-          ...flushed,
-          currentQuestionIndex: safeIdx,
-          activeSubject: targetQ.subject,
-          questionStates: {
-            ...flushed.questionStates,
-            [targetQ.id]: {
-              ...existing,
-              status: nextMeta.status,
-              markedForReview: nextMeta.markedForReview,
-              visitCount: existing.visitCount + 1,
-            },
-          },
-          lastSavedAt: now,
-        };
-        persistNow(updated);
-        return updated;
-      });
-
-      const savedTarget = sanitizeSavedAnswer(
-        sessionRef.current.questionStates[targetQ.id]?.selectedAnswer
-      );
-      setDraftAnswer(savedTarget);
+  const findNextUnlockedIndex = useCallback(
+    (fromIndex: number, direction: 1 | -1): number | null => {
+      for (
+        let i = fromIndex + direction;
+        i >= 0 && i < paper.questions.length;
+        i += direction
+      ) {
+        if (!isQuestionLocked(paper.questions[i])) {
+          return i;
+        }
+      }
+      return null;
     },
-    [buildMergedSessionSnapshot, paper.questions, persistNow]
+    [isQuestionLocked, paper.questions]
   );
 
   const commitQuestionAction = useCallback(
@@ -595,25 +716,56 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const q = paper.questions[sessionRef.current.currentQuestionIndex];
       if (!q) return;
 
+      if (isQuestionLocked(q)) {
+        showTransientNotice(`Section ${q.section} is locked because its section timer expired.`);
+        return;
+      }
+
+      // Enforce section maxAttempt cap when saving a new response
+      if (action === 'save' || action === 'save_and_mark') {
+        const cleanDraft = sanitizeSavedAnswer(draftAnswer, q.type);
+        const secRule = getSectionRule(paper.sections, q.subject, q.section);
+        if (cleanDraft.length > 0 && secRule?.maxAttempt) {
+          const prevStatus = sessionRef.current.questionStates[q.id]?.status;
+          const alreadyAnswered =
+            prevStatus === 'answered' || prevStatus === 'answered_and_marked';
+          if (!alreadyAnswered) {
+            const answeredInSec = paper.questions.filter((cand) => {
+              if (cand.subject !== q.subject || cand.section !== q.section) return false;
+              const st = sessionRef.current.questionStates[cand.id]?.status;
+              return st === 'answered' || st === 'answered_and_marked';
+            }).length;
+
+            if (answeredInSec >= secRule.maxAttempt) {
+              showTransientNotice(
+                `Section ${q.section} limit reached (${answeredInSec}/${secRule.maxAttempt}). Clear an existing answer in this section before saving this question.`
+              );
+              return;
+            }
+          }
+        }
+      }
+
       if (action === 'clear') {
         setDraftAnswer('');
       }
 
       const currentIdx = sessionRef.current.currentQuestionIndex;
-      const nextIdx =
-        advance && currentIdx < paper.questions.length - 1 ? currentIdx + 1 : currentIdx;
+      const nextCandidate = advance ? findNextUnlockedIndex(currentIdx, 1) : null;
+      const nextIdx = nextCandidate !== null ? nextCandidate : currentIdx;
       const nextQ = paper.questions[nextIdx];
       const committedPreview = resolveQuestionCommit(
         action,
         sessionRef.current.questionStates[q.id],
-        draftAnswer
+        draftAnswer,
+        q.type
       );
 
       setSession((prev) => {
         const now = Date.now();
         const flushed = buildMergedSessionSnapshot(prev, now);
         const prevState = flushed.questionStates[q.id];
-        const committed = resolveQuestionCommit(action, prevState, draftAnswer);
+        const committed = resolveQuestionCommit(action, prevState, draftAnswer, q.type);
 
         const nextStates = {
           ...flushed.questionStates,
@@ -629,7 +781,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           const targetPrev = nextStates[nextQ.id];
           const visitMeta = computeNextPaletteStatus(
             'visit',
-            sanitizeSavedAnswer(targetPrev.selectedAnswer).length > 0,
+            sanitizeSavedAnswer(targetPrev.selectedAnswer, nextQ.type).length > 0,
             targetPrev.status
           );
           nextStates[nextQ.id] = {
@@ -653,26 +805,59 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       if (nextIdx !== currentIdx && nextQ) {
         const savedNext = sanitizeSavedAnswer(
-          sessionRef.current.questionStates[nextQ.id]?.selectedAnswer
+          sessionRef.current.questionStates[nextQ.id]?.selectedAnswer,
+          nextQ.type
         );
         setDraftAnswer(savedNext);
       } else {
         setDraftAnswer(committedPreview.selectedAnswer);
       }
     },
-    [buildMergedSessionSnapshot, draftAnswer, paper.questions, persistNow]
+    [
+      buildMergedSessionSnapshot,
+      draftAnswer,
+      findNextUnlockedIndex,
+      isQuestionLocked,
+      paper.questions,
+      paper.sections,
+      persistNow,
+      showTransientNotice,
+    ]
   );
 
   const switchSubject = (subject: SubjectName) => {
-    const firstIdx = paper.questions.findIndex((q) => q.subject === subject);
+    const firstUnlockedIdx = paper.questions.findIndex(
+      (q) => q.subject === subject && !isQuestionLocked(q)
+    );
+    const firstIdx =
+      firstUnlockedIdx >= 0
+        ? firstUnlockedIdx
+        : paper.questions.findIndex((q) => q.subject === subject);
     if (firstIdx >= 0) {
       navigateToQuestion(firstIdx);
     }
   };
 
-  // Subject counts for header tabs
+  const toggleMsqOption = (optionId: string) => {
+    const currentSelected = new Set(
+      draftAnswer
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+    if (currentSelected.has(optionId)) {
+      currentSelected.delete(optionId);
+    } else {
+      currentSelected.add(optionId);
+    }
+    const ordered = currentQuestion.options
+      .map((o) => o.id)
+      .filter((id) => currentSelected.has(id));
+    setDraftAnswer(ordered.join(','));
+  };
+
   const subjectProgress = useMemo(() => {
-    return SUBJECTS.map((subj) => {
+    return paperSubjects.map((subj) => {
       const qs = paper.questions.filter((q) => q.subject === subj);
       const answeredCount = qs.filter((q) => {
         const st = session.questionStates[q.id]?.status;
@@ -680,16 +865,57 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       }).length;
       return { subject: subj, answeredCount, total: qs.length };
     });
-  }, [paper.questions, session.questionStates]);
+  }, [paper.questions, paperSubjects, session.questionStates]);
 
-  // Questions filtered to active subject for the Palette
-  const subjectQuestionsWithIndex = useMemo(() => {
-    return paper.questions
+  const paletteSections = useMemo(() => {
+    const filtered = paper.questions
       .map((q, index) => ({ q, index }))
-      .filter((item) => item.q.subject === session.activeSubject);
-  }, [paper.questions, session.activeSubject]);
+      .filter((item) => (!hasSubjects ? true : item.q.subject === session.activeSubject));
 
-  // Overall palette counts for legend inside Palette sidebar
+    const groups = new Map<
+      string,
+      {
+        sectionName: string;
+        items: Array<{ q: Question; index: number }>;
+        maxAttempt?: number;
+        answeredCount: number;
+        isLocked: boolean;
+      }
+    >();
+
+    for (const item of filtered) {
+      const secName = item.q.section || 'A';
+      let entry = groups.get(secName);
+      if (!entry) {
+        const rule = getSectionRule(paper.sections, item.q.subject, secName);
+        const timerKey = resolveTimerKeyForQuestion(item.q);
+        entry = {
+          sectionName: secName,
+          items: [],
+          maxAttempt: rule?.maxAttempt,
+          answeredCount: 0,
+          isLocked: timerKey ? Boolean(lockedSectionsState[timerKey]) : false,
+        };
+        groups.set(secName, entry);
+      }
+      entry.items.push(item);
+      const st = session.questionStates[item.q.id]?.status;
+      if (st === 'answered' || st === 'answered_and_marked') {
+        entry.answeredCount += 1;
+      }
+    }
+
+    return Array.from(groups.values());
+  }, [
+    hasSubjects,
+    lockedSectionsState,
+    paper.questions,
+    paper.sections,
+    resolveTimerKeyForQuestion,
+    session.activeSubject,
+    session.questionStates,
+  ]);
+
   const paletteCounts = useMemo(() => {
     const c = {
       answered: 0,
@@ -705,16 +931,59 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     return c;
   }, [paper.questions, session.questionStates]);
 
-  const markingRule =
+  const markingRule = resolveQuestionMarkingScheme(currentQuestion, paper);
+  const currentSectionRule = getSectionRule(
+    paper.sections,
+    currentQuestion.subject,
+    currentQuestion.section
+  );
+  const currentSectionAnswered = useMemo(
+    () =>
+      paper.questions.filter((q) => {
+        if (q.subject !== currentQuestion.subject || q.section !== currentQuestion.section) {
+          return false;
+        }
+        const st = session.questionStates[q.id]?.status;
+        return st === 'answered' || st === 'answered_and_marked';
+      }).length,
+    [currentQuestion.section, currentQuestion.subject, paper.questions, session.questionStates]
+  );
+
+  const activePassage = useMemo(() => {
+    if (currentQuestion.passageHtml) {
+      return { title: undefined, html: currentQuestion.passageHtml };
+    }
+    if (currentQuestion.passageId && paper.passages?.[currentQuestion.passageId]) {
+      return paper.passages[currentQuestion.passageId];
+    }
+    return null;
+  }, [currentQuestion.passageHtml, currentQuestion.passageId, paper.passages]);
+
+  const prevUnlockedIdx = findNextUnlockedIndex(session.currentQuestionIndex, -1);
+  const nextUnlockedIdx = findNextUnlockedIndex(session.currentQuestionIndex, 1);
+
+  const selectedMsqSet = useMemo(() => {
+    if (currentQuestion.type !== 'MSQ') return new Set<string>();
+    return new Set(
+      draftAnswer
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+  }, [currentQuestion.type, draftAnswer]);
+
+  const questionTypeLabel =
     currentQuestion.type === 'MCQ'
-      ? paper.markingScheme.mcq
-      : paper.markingScheme.numerical;
+      ? 'Single Choice'
+      : currentQuestion.type === 'MSQ'
+        ? 'Multiple Choice (MSQ)'
+        : currentQuestion.type === 'TEXT'
+          ? 'Short Answer'
+          : 'Numerical Value';
 
   const renderPaletteBody = () => (
     <div className="flex h-full flex-col">
-      {/* Scrollable Legend + Subject Question Grid so short landscape phones can see & scroll all questions */}
       <div className="flex-1 overflow-y-auto">
-        {/* Status Summary Grid */}
         <div className="grid grid-cols-2 gap-1.5 border-b border-slate-200 bg-slate-50 p-3 text-xs sm:gap-2">
           <div className="flex items-center gap-1.5">
             <PaletteSymbol status="answered" label={paletteCounts.answered} size="sm" />
@@ -744,30 +1013,58 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
         </div>
 
-        {/* Subject Question Grid */}
-        <div className="p-3 sm:p-4">
-          <h3 className="mb-2.5 text-sm font-bold text-slate-800">
-            {session.activeSubject} Palette
+        <div className="space-y-4 p-3 sm:p-4">
+          <h3 className="text-sm font-bold text-slate-800">
+            {hasSubjects ? `${session.activeSubject} Palette` : 'Question Palette'}
           </h3>
-          <div className="grid grid-cols-5 gap-2">
-            {subjectQuestionsWithIndex.map(({ q, index }) => {
-              const st = session.questionStates[q.id]?.status ?? 'not_visited';
-              return (
-                <PaletteSymbol
-                  key={q.id}
-                  status={st}
-                  label={q.qNo}
-                  isCurrent={index === session.currentQuestionIndex}
-                  ariaLabel={`Jump to Question ${q.qNo}, ${q.subject}, status ${st.replace(/_/g, ' ')}`}
-                  onClick={() => navigateToQuestion(index)}
-                />
-              );
-            })}
-          </div>
+
+          {paletteSections.map((group) => (
+            <div key={group.sectionName} className="space-y-2">
+              {(paletteSections.length > 1 || group.maxAttempt || group.isLocked) && (
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
+                  <span>{formatSectionLabel(group.sectionName)}</span>
+                  <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                    {group.maxAttempt && (
+                      <span
+                        className={
+                          group.answeredCount >= group.maxAttempt
+                            ? 'text-[#16A34A]'
+                            : 'text-slate-600'
+                        }
+                      >
+                        {group.answeredCount}/{group.maxAttempt}
+                      </span>
+                    )}
+                    {group.isLocked && (
+                      <span className="inline-flex items-center gap-0.5 text-[#DC2626]">
+                        <Lock className="h-3 w-3" />
+                        Locked
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-5 gap-2">
+                {group.items.map(({ q, index }) => {
+                  const st = session.questionStates[q.id]?.status ?? 'not_visited';
+                  return (
+                    <PaletteSymbol
+                      key={q.id}
+                      status={st}
+                      label={q.qNo}
+                      isCurrent={index === session.currentQuestionIndex}
+                      ariaLabel={`Jump to Question ${q.qNo}, ${q.subject}, status ${st.replace(/_/g, ' ')}`}
+                      onClick={() => navigateToQuestion(index)}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
-      {/* Quick Submit inside Palette Footer */}
       <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
         <button
           type="button"
@@ -787,15 +1084,160 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     </div>
   );
 
+  const renderQuestionCard = () => (
+    <div className="flex min-w-0 flex-1 flex-col">
+      {/* Question Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
+            Q.{currentQuestion.qNo}
+          </span>
+          <span className="rounded bg-[#1E3A8A]/10 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
+            {formatSectionLabel(currentQuestion.section, true)}
+          </span>
+          <span className="text-xs text-slate-500">{questionTypeLabel}</span>
+          {currentSectionRule?.maxAttempt && (
+            <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
+              · Attempted {currentSectionAnswered}/{currentSectionRule.maxAttempt}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 text-xs">
+          {currentQuestion.chapter && (
+            <span className="hidden text-slate-500 sm:inline">
+              {currentQuestion.chapter}
+            </span>
+          )}
+          <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono font-semibold text-[#16A34A] tabular-nums">
+            +{markingRule.correct} / {markingRule.wrong}
+            {markingRule.partial ? ' · Partial' : ''}
+          </span>
+        </div>
+      </div>
+
+      {/* Question Card Body */}
+      <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <MathContent
+          html={currentQuestion.questionHtml}
+          className="min-w-0 text-base sm:text-[17px]"
+        />
+
+        {currentQuestion.type === 'MCQ' && (
+          <div
+            className="mt-6 space-y-3 min-w-0"
+            role="radiogroup"
+            aria-label={`Options for Question ${currentQuestion.qNo}`}
+          >
+            {currentQuestion.options.map((opt) => {
+              const optId = opt.id || opt.key;
+              const selected = draftAnswer === optId;
+              return (
+                <button
+                  key={optId}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setDraftAnswer(optId)}
+                  className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
+                    selected
+                      ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 flex h-7 min-w-7 px-1.5 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
+                      selected
+                        ? 'bg-[#1E3A8A] text-white'
+                        : 'border border-slate-300 bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {optId}
+                  </span>
+                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm sm:text-base" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {currentQuestion.type === 'MSQ' && (
+          <div
+            className="mt-6 space-y-3 min-w-0"
+            role="group"
+            aria-label={`Multi-select options for Question ${currentQuestion.qNo}`}
+          >
+            <p className="text-xs font-medium text-slate-500">
+              Select all applicable options.
+            </p>
+            {currentQuestion.options.map((opt) => {
+              const optId = opt.id || opt.key;
+              const selected = selectedMsqSet.has(optId);
+              return (
+                <button
+                  key={optId}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={selected}
+                  onClick={() => toggleMsqOption(optId)}
+                  className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
+                    selected
+                      ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 flex h-7 min-w-7 px-1.5 shrink-0 items-center justify-center gap-1 rounded-md font-mono text-xs font-bold ${
+                      selected
+                        ? 'bg-[#1E3A8A] text-white'
+                        : 'border border-slate-300 bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    <span>{optId}</span>
+                  </span>
+                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm sm:text-base" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {currentQuestion.type === 'NUMERICAL' && (
+          <NumericKeypad value={draftAnswer} onChange={setDraftAnswer} />
+        )}
+
+        {currentQuestion.type === 'TEXT' && (
+          <div className="mt-6 max-w-md space-y-2">
+            <label
+              htmlFor="text-answer-input"
+              className="block text-xs font-semibold text-slate-600"
+            >
+              Short Answer
+            </label>
+            <input
+              id="text-answer-input"
+              type="text"
+              value={draftAnswer}
+              onChange={(e) => setDraftAnswer(e.target.value)}
+              placeholder="Type your answer..."
+              className="w-full rounded-lg border-2 border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A8A] focus:outline-none"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
-      {/* Top NTA CBT Header */}
+      {/* Top CBT Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E3A8A] text-white">
         <div className="exam-header-inner flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <img
               src="/assets/aistudio/1796991996817_b594f91a.png"
-              alt="JEE Main CBT logo"
+              alt="CBT Engine logo"
               className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
             />
             <h1 className="truncate text-sm font-bold sm:text-base">{paper.title}</h1>
@@ -812,14 +1254,26 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Isolated Wall-Clock Countdown Timer */}
+            {activeSectionRemaining !== null && !isUntimed && (
+              <span
+                className={`hidden rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums sm:inline-flex ${
+                  activeSectionRemaining <= 120
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-white/15 text-blue-100'
+                }`}
+                title={`${formatSectionLabel(currentQuestion.section)} remaining time`}
+              >
+                {formatSectionLabel(currentQuestion.section, true)}: {formatCountdown(activeSectionRemaining)}
+              </span>
+            )}
+
             <ExamTimer
               startedAt={session.startedAt}
               durationSeconds={session.durationSeconds}
+              untimed={isUntimed}
               onExpire={handleTimerExpire}
             />
 
-            {/* Palette Drawer / Sidebar Toggle */}
             <button
               type="button"
               onClick={() => {
@@ -866,7 +1320,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       </header>
 
-      {/* Non-Dismissible Strict Mode Return Warning Banner */}
+      {/* Strict Mode Return Warning Banner */}
       {session.strictMode && strictWarningSeconds !== null && (
         <div
           role="alert"
@@ -884,7 +1338,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       )}
 
-      {/* Brief Non-Blocking Notice When Back Button Is Pressed Mid-Exam */}
+      {/* Back Button Notice */}
       {showBackBlockedBanner && (
         <div
           role="status"
@@ -907,126 +1361,142 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       )}
 
-      {/* Subject Navigation Bar */}
-      <nav
-        aria-label="Exam subjects"
-        className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
-      >
-        <div className="flex items-center gap-2 overflow-x-auto">
-          {subjectProgress.map(({ subject, answeredCount, total }) => {
-            const isActive = session.activeSubject === subject;
-            return (
-              <button
-                key={subject}
-                type="button"
-                onClick={() => switchSubject(subject)}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-[#1E3A8A] text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                <span>{subject}</span>
-                <span
-                  className={`font-mono text-xs tabular-nums ${
-                    isActive ? 'text-blue-100' : 'text-slate-500'
+      {/* Section Limit / Timer Lock Notice */}
+      {actionNotice && (
+        <div
+          role="status"
+          className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 sm:text-sm"
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>{actionNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              aria-label="Dismiss alert"
+              className="rounded p-0.5 text-amber-700 hover:bg-amber-200/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Adaptive Subject Navigation: tabs when 2+ subjects, single header strip when 1 subject, hidden when uncategorized */}
+      {paperSubjects.length >= 2 ? (
+        <nav
+          aria-label="Test subjects"
+          className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
+        >
+          <div className="flex items-center gap-2 overflow-x-auto">
+            {subjectProgress.map(({ subject, answeredCount, total }) => {
+              const isActive = session.activeSubject === subject;
+              return (
+                <button
+                  key={subject}
+                  type="button"
+                  onClick={() => switchSubject(subject)}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                   }`}
                 >
-                  {answeredCount}/{total}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{subject}</span>
+                  <span
+                    className={`font-mono text-xs tabular-nums ${
+                      isActive ? 'text-blue-100' : 'text-slate-500'
+                    }`}
+                  >
+                    {answeredCount}/{total}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      ) : paperSubjects.length === 1 ? (
+        <div className="exam-subject-bar border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
+          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+            <span className="font-semibold text-[#1E3A8A]">
+              {paperSubjects[0]}
+              {currentQuestion.chapter ? (
+                <span className="font-normal text-slate-500"> · {currentQuestion.chapter}</span>
+              ) : null}
+            </span>
+            <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
+              Answered {subjectProgress[0]?.answeredCount ?? 0}/{subjectProgress[0]?.total ?? 0}
+            </span>
+          </div>
         </div>
-      </nav>
+      ) : null}
 
-      {/* Main Split Workspace: Left Question Stage (~70%) + Right Collapsible Palette (~30%) */}
+      {/* Main Split Workspace */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Left Question Column */}
         <main
           ref={mainScrollRef}
           className="exam-scroll-container flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-none"
         >
-          <div className="exam-card-container mx-auto flex w-full max-w-4xl min-w-0 flex-1 flex-col p-4 sm:p-6">
-            {/* Question Header Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
-                  Q.{currentQuestion.qNo}
-                </span>
-                <span className="rounded bg-[#1E3A8A]/10 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
-                  Sec {currentQuestion.section}
-                </span>
-                <span className="text-xs text-slate-500">
-                  {currentQuestion.type === 'MCQ' ? 'Single Choice MCQ' : 'Numerical Value'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3 text-xs">
-                <span className="hidden text-slate-500 sm:inline">
-                  {currentQuestion.chapter}
-                </span>
-                <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono font-semibold text-[#16A34A] tabular-nums">
-                  +{markingRule.correct} / {markingRule.wrong}
-                </span>
-              </div>
-            </div>
-
-            {/* Question Card Body */}
-            <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-5 sm:p-6">
-              <MathContent
-                html={currentQuestion.questionHtml}
-                className="min-w-0 text-base sm:text-[17px]"
-              />
-
-              {/* Section A: MCQ Options */}
-              {currentQuestion.type === 'MCQ' ? (
-                <div
-                  className="mt-6 space-y-3 min-w-0"
-                  role="radiogroup"
-                  aria-label={`Options for Question ${currentQuestion.qNo}`}
-                >
-                  {currentQuestion.options.map((opt) => {
-                    const selected = draftAnswer === opt.key;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        onClick={() => setDraftAnswer(opt.key)}
-                        className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
-                          selected
-                            ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
-                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
-                        }`}
-                      >
-                        <span
-                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
-                            selected
-                              ? 'bg-[#1E3A8A] text-white'
-                              : 'border border-slate-300 bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {opt.key}
-                        </span>
-                        <MathContent html={opt.html} className="min-w-0 flex-1 text-sm sm:text-base" />
-                      </button>
-                    );
-                  })}
+          <div
+            className={`exam-card-container mx-auto flex w-full min-w-0 flex-1 flex-col p-4 sm:p-6 ${
+              activePassage ? 'max-w-6xl' : 'max-w-4xl'
+            }`}
+          >
+            {activePassage ? (
+              <div className="flex min-w-0 flex-1 flex-col gap-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+                {/* Mobile collapsible passage */}
+                <div className="rounded-xl border border-slate-200 bg-white lg:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePassageOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold text-[#1E3A8A]"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <BookOpen className="h-4 w-4" />
+                      {activePassage.title || 'Reference Passage'}
+                    </span>
+                    {mobilePassageOpen ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+                  {mobilePassageOpen && (
+                    <div className="border-t border-slate-200 p-4">
+                      <MathContent html={activePassage.html} className="text-sm leading-relaxed" />
+                    </div>
+                  )}
                 </div>
-              ) : (
-                /* Section B: Numerical Input + Official NTA Virtual Numeric Keypad */
-                <NumericKeypad value={draftAnswer} onChange={setDraftAnswer} />
-              )}
-            </div>
+
+                {/* Desktop sticky split passage pane */}
+                <aside className="hidden rounded-xl border border-slate-200 bg-white lg:col-span-5 lg:block lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto">
+                  <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1E3A8A]">
+                      <BookOpen className="h-4 w-4" />
+                      {activePassage.title || 'Reference Passage'}
+                    </span>
+                  </div>
+                  <div className="p-5">
+                    <MathContent html={activePassage.html} className="text-sm leading-relaxed" />
+                  </div>
+                </aside>
+
+                <div className="flex min-w-0 flex-col lg:col-span-7">{renderQuestionCard()}</div>
+              </div>
+            ) : (
+              renderQuestionCard()
+            )}
 
             {/* Prev / Next Quick Nav */}
             <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
               <button
                 type="button"
-                disabled={session.currentQuestionIndex === 0}
-                onClick={() => navigateToQuestion(session.currentQuestionIndex - 1)}
+                disabled={prevUnlockedIdx === null}
+                onClick={() => {
+                  if (prevUnlockedIdx !== null) navigateToQuestion(prevUnlockedIdx);
+                }}
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -1037,8 +1507,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               </span>
               <button
                 type="button"
-                disabled={session.currentQuestionIndex === paper.questions.length - 1}
-                onClick={() => navigateToQuestion(session.currentQuestionIndex + 1)}
+                disabled={nextUnlockedIdx === null}
+                onClick={() => {
+                  if (nextUnlockedIdx !== null) navigateToQuestion(nextUnlockedIdx);
+                }}
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
               >
                 Next
@@ -1047,7 +1519,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             </div>
           </div>
 
-          {/* Sticky NTA Bottom Action Bar */}
+          {/* Sticky Bottom Action Bar */}
           <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white px-3 py-2 sm:px-5 sm:py-3">
             <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-1.5 sm:gap-2">
               <button
@@ -1085,7 +1557,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
         </main>
 
-        {/* Docked Right Question Palette Sidebar (Tablets/Desktops >=768px & Landscape Phones >=640px) */}
         {sidebarOpen && (
           <aside
             aria-label="Question Palette"
@@ -1096,7 +1567,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         )}
       </div>
 
-      {/* Mobile Portrait Slide-Over Palette Drawer */}
       {mobileDrawerOpen && (
         <div
           className="palette-drawer-backdrop fixed inset-0 z-50 justify-end bg-slate-900/50"
@@ -1121,10 +1591,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       )}
 
-      {/* Confirm Submission Modal */}
       {showSubmitModal && (
         <SubmitExamModal
-          paperTitle={paper.title}
+          paper={paper}
           questions={paper.questions}
           questionStates={session.questionStates}
           onReturn={() => setShowSubmitModal(false)}

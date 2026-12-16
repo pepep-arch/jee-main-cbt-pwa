@@ -1,9 +1,9 @@
 import React from 'react';
-import type { Question, QuestionRuntimeState } from '../types/exam';
-import { SUBJECTS } from '../utils/scoring';
+import type { Question, QuestionRuntimeState, TestPaper } from '../types/exam';
+import { getPaperSubjects } from '../utils/scoring';
 
 interface SubmitExamModalProps {
-  paperTitle: string;
+  paper: TestPaper;
   questions: Question[];
   questionStates: Record<string, QuestionRuntimeState>;
   onReturn: () => void;
@@ -11,21 +11,42 @@ interface SubmitExamModalProps {
 }
 
 export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
-  paperTitle,
+  paper,
   questions,
   questionStates,
   onReturn,
   onConfirmSubmit,
 }) => {
-  const rows = SUBJECTS.map((subject) => {
-    const subjQs = questions.filter((q) => q.subject === subject);
+  const subjects = getPaperSubjects(paper);
+  const useSubjects = subjects.length > 0;
+
+  const groups: Array<{ label: string; qs: Question[] }> = useSubjects
+    ? subjects.map((subject) => ({
+        label: subject,
+        qs: questions.filter((q) => q.subject === subject),
+      }))
+    : (() => {
+        const secMap = new Map<string, Question[]>();
+        for (const q of questions) {
+          const sec = q.section || 'A';
+          const arr = secMap.get(sec) ?? [];
+          arr.push(q);
+          secMap.set(sec, arr);
+        }
+        return Array.from(secMap.entries()).map(([sec, qs]) => ({
+          label: secMap.size > 1 ? `Section ${sec}` : 'All Questions',
+          qs,
+        }));
+      })();
+
+  const rows = groups.map(({ label, qs }) => {
     let answered = 0;
     let notAnswered = 0;
     let marked = 0;
     let ansAndMark = 0;
     let notVisited = 0;
 
-    for (const q of subjQs) {
+    for (const q of qs) {
       const st = questionStates[q.id]?.status ?? 'not_visited';
       if (st === 'answered') answered += 1;
       else if (st === 'not_answered') notAnswered += 1;
@@ -35,8 +56,8 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
     }
 
     return {
-      subject,
-      total: subjQs.length,
+      label,
+      total: qs.length,
       answered,
       notAnswered,
       marked,
@@ -66,15 +87,15 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
     >
       <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
         <h2 id="submit-exam-modal-title" className="text-lg font-bold text-slate-900">
-          Confirm Examination Submission
+          Confirm Test Submission
         </h2>
-        <p className="mt-1 text-xs text-slate-600">{paperTitle}</p>
+        <p className="mt-1 text-xs text-slate-600">{paper.title}</p>
 
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[480px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
-                <th className="px-3 py-2.5">Subject</th>
+                <th className="px-3 py-2.5">{useSubjects ? 'Subject' : 'Section'}</th>
                 <th className="px-3 py-2.5 text-right text-[#16A34A]">Answered</th>
                 <th className="px-3 py-2.5 text-right text-[#DC2626]">Not Ans.</th>
                 <th className="px-3 py-2.5 text-right text-[#7C3AED]">Marked</th>
@@ -84,9 +105,9 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
               {rows.map((r) => (
-                <tr key={r.subject}>
+                <tr key={r.label}>
                   <td className="px-3 py-2.5 font-sans font-semibold text-slate-900">
-                    {r.subject}
+                    {r.label}
                   </td>
                   <td className="px-3 py-2.5 text-right font-semibold text-[#16A34A]">
                     {r.answered}
@@ -103,20 +124,22 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
                   <td className="px-3 py-2.5 text-right text-slate-500">{r.notVisited}</td>
                 </tr>
               ))}
-              <tr className="bg-slate-50 font-bold text-slate-900">
-                <td className="px-3 py-2.5 font-sans">Total ({totals.total})</td>
-                <td className="px-3 py-2.5 text-right text-[#16A34A]">{totals.answered}</td>
-                <td className="px-3 py-2.5 text-right text-[#DC2626]">{totals.notAnswered}</td>
-                <td className="px-3 py-2.5 text-right text-[#7C3AED]">{totals.marked}</td>
-                <td className="px-3 py-2.5 text-right text-[#7C3AED]">{totals.ansAndMark}</td>
-                <td className="px-3 py-2.5 text-right text-slate-600">{totals.notVisited}</td>
-              </tr>
+              {rows.length > 1 && (
+                <tr className="bg-slate-50 font-bold text-slate-900">
+                  <td className="px-3 py-2.5 font-sans">Total ({totals.total})</td>
+                  <td className="px-3 py-2.5 text-right text-[#16A34A]">{totals.answered}</td>
+                  <td className="px-3 py-2.5 text-right text-[#DC2626]">{totals.notAnswered}</td>
+                  <td className="px-3 py-2.5 text-right text-[#7C3AED]">{totals.marked}</td>
+                  <td className="px-3 py-2.5 text-right text-[#7C3AED]">{totals.ansAndMark}</td>
+                  <td className="px-3 py-2.5 text-right text-slate-600">{totals.notVisited}</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
 
         <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
-          Total questions evaluated under NTA rules:{' '}
+          Total questions submitted for evaluation:{' '}
           <strong className="font-mono tabular-nums">
             {totals.answered + totals.ansAndMark} / {totals.total}
           </strong>{' '}

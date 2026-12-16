@@ -33,6 +33,9 @@ import {
   type ResultExportOptions,
   buildResultExportPayload,
   createInitialQuestionStates,
+  getPaperSubjects,
+  getSectionKey,
+  isUntimedDuration,
   validateAndNormalizePaper,
 } from './utils/scoring';
 import {
@@ -41,7 +44,7 @@ import {
   createSeedData,
 } from './data/sampleTest';
 import { Dashboard } from './components/Dashboard';
-import { InstructionsScreen } from './components/InstructionsScreen';
+import { InstructionsScreen, type LaunchTimerConfig } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { BugReportModal } from './components/BugReportModal';
@@ -348,9 +351,44 @@ export default function App() {
     setView({ name: 'instructions', paper });
   };
 
-  const handleLaunchExam = async (paper: TestPaper, strictMode: boolean) => {
+  const handleLaunchExam = async (
+    paper: TestPaper,
+    strictMode: boolean,
+    timerConfig?: LaunchTimerConfig
+  ) => {
     const now = Date.now();
-    const durationSeconds = paper.durationMinutes * 60;
+    const resolvedTimerMode =
+      timerConfig?.timerMode ??
+      (isUntimedDuration(paper.durationMinutes) ? 'untimed' : 'default');
+    const resolvedMinutes =
+      resolvedTimerMode === 'untimed'
+        ? 0
+        : resolvedTimerMode === 'custom'
+          ? Math.max(1, Math.round(timerConfig?.durationMinutes ?? 60))
+          : paper.durationMinutes && paper.durationMinutes > 0
+            ? paper.durationMinutes
+            : 0;
+    const durationSeconds = Math.round(resolvedMinutes * 60);
+
+    const paperSubjects = getPaperSubjects(paper);
+    const hasSubjects = paperSubjects.length > 0;
+
+    let sectionRemainingSeconds: Record<string, number> | undefined;
+    if (
+      resolvedTimerMode === 'default' &&
+      paper.sections?.some((s) => typeof s.durationMinutes === 'number' && s.durationMinutes > 0)
+    ) {
+      sectionRemainingSeconds = {};
+      for (const sec of paper.sections) {
+        if (typeof sec.durationMinutes === 'number' && sec.durationMinutes > 0) {
+          const key = sec.subject
+            ? getSectionKey(sec.subject, sec.name, hasSubjects)
+            : sec.name.trim();
+          sectionRemainingSeconds[key] = Math.round(sec.durationMinutes * 60);
+        }
+      }
+    }
+
     const newSession: InProgressExam = {
       id: 'active',
       sessionId: `SES-${paper.testId}-${now}`,
@@ -360,8 +398,10 @@ export default function App() {
       lastSavedAt: now,
       remainingSeconds: durationSeconds,
       durationSeconds,
+      timerMode: resolvedTimerMode,
+      ...(sectionRemainingSeconds ? { sectionRemainingSeconds, lockedSections: {} } : {}),
       currentQuestionIndex: 0,
-      activeSubject: paper.questions[0]?.subject ?? 'Physics',
+      activeSubject: paperSubjects[0] ?? paper.questions[0]?.subject ?? 'General',
       strictMode,
       strictExitStartedAt: null,
       focusExitCount: 0,
@@ -594,7 +634,9 @@ export default function App() {
         <InstructionsScreen
           paper={view.paper}
           onCancel={navigateBackToDashboard}
-          onStartExam={(strictMode) => void handleLaunchExam(view.paper, strictMode)}
+          onStartExam={(strictMode, timerConfig) =>
+            void handleLaunchExam(view.paper, strictMode, timerConfig)
+          }
         />
       )}
 
