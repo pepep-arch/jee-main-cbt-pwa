@@ -91,7 +91,7 @@ export interface Question {
   acceptedNumericalValues?: number[];
   numericalRange?: NumericalRange;
   acceptedTextAnswers?: string[];
-  markingScheme?: MarkingRule;
+  markingScheme?: Partial<MarkingRule>;
   marks?: number;
   negativeMarks?: number;
   solutionHtml: string;

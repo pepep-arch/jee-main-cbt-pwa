@@ -390,3 +390,43 @@ test('normalizeQuestionType handles all type aliases cleanly and SAMPLE_TEST_01_
   assert.equal(sample.hasSubjects, true);
   assert.deepEqual(sample.subjects, ['Physics', 'Chemistry', 'Mathematics']);
 });
+
+test('partial per-question marking override preserves test/section wrong=0 without filling default wrong=-1', () => {
+  const paper = validateAndNormalizePaper({
+    title: 'Partial Override Test',
+    markingScheme: {
+      mcq: { correct: 1, wrong: 0 },
+    },
+    questions: [
+      {
+        id: 'Q1',
+        qNo: 1,
+        type: 'mcq',
+        marks: 2,
+        questionHtml: 'Question with marks: 2 override only.',
+        options: ['A', 'B'],
+        correctAnswer: 'A',
+      },
+      {
+        id: 'Q2',
+        qNo: 2,
+        type: 'mcq',
+        markingScheme: { correct: 3 },
+        questionHtml: 'Question with partial markingScheme: { correct: 3 } only.',
+        options: ['A', 'B'],
+        correctAnswer: 'B',
+      },
+    ],
+  });
+
+  assert.deepEqual(paper.questions[0].markingScheme, { correct: 2 });
+  assert.deepEqual(paper.questions[1].markingScheme, { correct: 3 });
+
+  const q1Rule = resolveQuestionMarkingScheme(paper.questions[0], paper);
+  const q2Rule = resolveQuestionMarkingScheme(paper.questions[1], paper);
+
+  assert.deepEqual(q1Rule, { correct: 2, wrong: 0, unattempted: 0 });
+  assert.deepEqual(q2Rule, { correct: 3, wrong: 0, unattempted: 0 });
+  assert.equal(evaluateQuestionResponse(paper.questions[0], 'B', q1Rule).marks, 0);
+  assert.equal(paper.totalMarks, 5);
+});

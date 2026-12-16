@@ -760,25 +760,40 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       correctAnswer = acceptedTextAnswers.join(' / ');
     }
 
-    const qMarkingOverride: Partial<MarkingRule> | undefined =
-      q.markingScheme ||
-      typeof q.marks === 'number' ||
-      typeof q.negativeMarks === 'number'
-        ? {
-            ...(q.markingScheme ?? {}),
-            ...(typeof q.marks === 'number' && Number.isFinite(q.marks)
-              ? { correct: q.marks }
-              : {}),
-            ...(typeof q.negativeMarks === 'number' && Number.isFinite(q.negativeMarks)
-              ? { wrong: q.negativeMarks > 0 ? -q.negativeMarks : q.negativeMarks }
-              : {}),
-          }
-        : undefined;
-
-    const resolvedQuestionRule =
-      qMarkingOverride !== undefined
-        ? normalizePartialMarkingRule(qMarkingOverride, DEFAULT_MARKING_SCHEME.default!)
-        : undefined;
+    const qMarkingOverride: Partial<MarkingRule> = {};
+    if (q.markingScheme && typeof q.markingScheme === 'object') {
+      if (
+        typeof q.markingScheme.correct === 'number' &&
+        Number.isFinite(q.markingScheme.correct)
+      ) {
+        qMarkingOverride.correct = q.markingScheme.correct;
+      }
+      if (typeof q.markingScheme.wrong === 'number' && Number.isFinite(q.markingScheme.wrong)) {
+        qMarkingOverride.wrong = q.markingScheme.wrong;
+      }
+      if (
+        typeof q.markingScheme.unattempted === 'number' &&
+        Number.isFinite(q.markingScheme.unattempted)
+      ) {
+        qMarkingOverride.unattempted = q.markingScheme.unattempted;
+      }
+      if (
+        q.markingScheme.partial === true ||
+        (typeof q.markingScheme.partial === 'number' &&
+          Number.isFinite(q.markingScheme.partial) &&
+          q.markingScheme.partial > 0)
+      ) {
+        qMarkingOverride.partial = q.markingScheme.partial;
+      }
+    }
+    if (typeof q.marks === 'number' && Number.isFinite(q.marks)) {
+      qMarkingOverride.correct = q.marks;
+    }
+    if (typeof q.negativeMarks === 'number' && Number.isFinite(q.negativeMarks)) {
+      qMarkingOverride.wrong =
+        q.negativeMarks > 0 ? -q.negativeMarks : q.negativeMarks;
+    }
+    const hasQuestionMarkingOverride = Object.keys(qMarkingOverride).length > 0;
 
     const passageId =
       typeof q.passageId === 'string' && q.passageId.trim() ? q.passageId.trim() : undefined;
@@ -803,7 +818,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       ...(acceptedNumericalValues ? { acceptedNumericalValues } : {}),
       ...(numericalRange ? { numericalRange } : {}),
       ...(acceptedTextAnswers ? { acceptedTextAnswers } : {}),
-      ...(qMarkingOverride ? { markingScheme: resolvedQuestionRule } : {}),
+      ...(hasQuestionMarkingOverride ? { markingScheme: qMarkingOverride } : {}),
       ...(typeof q.marks === 'number' && Number.isFinite(q.marks) ? { marks: q.marks } : {}),
       ...(typeof q.negativeMarks === 'number' && Number.isFinite(q.negativeMarks)
         ? { negativeMarks: q.negativeMarks }
