@@ -1,0 +1,466 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Delete,
+  GripHorizontal,
+  Minimize2,
+  Maximize2,
+  X,
+} from 'lucide-react';
+import {
+  type CalcOperator,
+  type CalculatorState,
+  applyCalculatorOperator,
+  applyCalculatorPercent,
+  backspaceCalculator,
+  clearCalculator,
+  createInitialCalculatorState,
+  evaluateCalculatorEquals,
+  inputCalculatorDecimal,
+  inputCalculatorDigit,
+  isValidNumericInsertValue,
+  toggleCalculatorSign,
+} from '../utils/calculatorEngine';
+
+interface BasicCalculatorProps {
+  isOpen: boolean;
+  minimized: boolean;
+  canInsertNumerical: boolean;
+  onMinimizeToggle: () => void;
+  onClose: () => void;
+  onInsertValue: (value: string) => void;
+  onEvaluation: () => void;
+}
+
+const CALC_WIDTH = 276;
+const CALC_MIN_TOP = 56;
+
+export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
+  isOpen,
+  minimized,
+  canInsertNumerical,
+  onMinimizeToggle,
+  onClose,
+  onInsertValue,
+  onEvaluation,
+}) => {
+  const [calcState, setCalcState] = useState<CalculatorState>(() =>
+    createInitialCalculatorState()
+  );
+  const [copied, setCopied] = useState(false);
+  const [position, setPosition] = useState<{ x: number; y: number }>(() => {
+    if (typeof window === 'undefined') return { x: 24, y: 68 };
+    return {
+      x: Math.max(12, window.innerWidth - CALC_WIDTH - 24),
+      y: 68,
+    };
+  });
+
+  const dragRef = useRef<{
+    active: boolean;
+    offsetX: number;
+    offsetY: number;
+  }>({ active: false, offsetX: 0, offsetY: 0 });
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Clamp floating window inside viewport on resize
+  useEffect(() => {
+    const handleResize = () => {
+      setPosition((prev) => ({
+        x: Math.max(8, Math.min(prev.x, window.innerWidth - CALC_WIDTH - 8)),
+        y: Math.max(CALC_MIN_TOP, Math.min(prev.y, window.innerHeight - 120)),
+      }));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Pointer drag handlers for desktop title bar
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!dragRef.current.active) return;
+      const nextX = Math.max(
+        8,
+        Math.min(e.clientX - dragRef.current.offsetX, window.innerWidth - CALC_WIDTH - 8)
+      );
+      const nextY = Math.max(
+        CALC_MIN_TOP,
+        Math.min(e.clientY - dragRef.current.offsetY, window.innerHeight - 80)
+      );
+      setPosition({ x: nextX, y: nextY });
+    };
+
+    const handlePointerUp = () => {
+      dragRef.current.active = false;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, []);
+
+  const handleDigit = useCallback((d: string) => {
+    setCalcState((prev) => inputCalculatorDigit(prev, d));
+  }, []);
+
+  const handleDecimal = useCallback(() => {
+    setCalcState((prev) => inputCalculatorDecimal(prev));
+  }, []);
+
+  const handleOperator = useCallback((op: CalcOperator) => {
+    setCalcState((prev) => applyCalculatorOperator(prev, op));
+  }, []);
+
+  const handleEquals = useCallback(() => {
+    setCalcState((prev) => {
+      const res = evaluateCalculatorEquals(prev);
+      if (res.didEvaluate) {
+        onEvaluation();
+      }
+      return res.nextState;
+    });
+  }, [onEvaluation]);
+
+  const handleClear = useCallback(() => {
+    setCalcState(clearCalculator());
+  }, []);
+
+  const handleBackspace = useCallback(() => {
+    setCalcState((prev) => backspaceCalculator(prev));
+  }, []);
+
+  const handlePercent = useCallback(() => {
+    setCalcState((prev) => applyCalculatorPercent(prev));
+  }, []);
+
+  const handleToggleSign = useCallback(() => {
+    setCalcState((prev) => toggleCalculatorSign(prev));
+  }, []);
+
+  const handleCopy = async () => {
+    if (!isValidNumericInsertValue(calcState.display)) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(calcState.display);
+      }
+      setCopied(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard unavailable in restricted contexts
+    }
+  };
+
+  const handleInsert = () => {
+    if (!canInsertNumerical || !isValidNumericInsertValue(calcState.display)) return;
+    onInsertValue(calcState.display);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (minimized) return;
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      handleDigit(e.key);
+    } else if (e.key === '.') {
+      e.preventDefault();
+      handleDecimal();
+    } else if (e.key === '+') {
+      e.preventDefault();
+      handleOperator('+');
+    } else if (e.key === '-') {
+      e.preventDefault();
+      handleOperator('-');
+    } else if (e.key === '*') {
+      e.preventDefault();
+      handleOperator('×');
+    } else if (e.key === '/') {
+      e.preventDefault();
+      handleOperator('÷');
+    } else if (e.key === '%') {
+      e.preventDefault();
+      handlePercent();
+    } else if (e.key === 'Enter' || e.key === '=') {
+      e.preventDefault();
+      handleEquals();
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      handleBackspace();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === 'Delete' || e.key.toLowerCase() === 'c') {
+      e.preventDefault();
+      handleClear();
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const canUseDisplayValue = isValidNumericInsertValue(calcState.display);
+
+  return (
+    <div
+      ref={containerRef}
+      role="dialog"
+      aria-label="Basic On-Screen Calculator"
+      aria-modal="false"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      style={
+        typeof window !== 'undefined' && window.innerWidth >= 768
+          ? { left: `${position.x}px`, top: `${position.y}px`, width: `${CALC_WIDTH}px` }
+          : undefined
+      }
+      className="fixed inset-x-3 bottom-24 z-40 rounded-xl border border-slate-300 bg-white shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/40 md:inset-x-auto md:bottom-auto"
+    >
+      {/* Title Bar (Draggable on desktop) */}
+      <div
+        onPointerDown={(e) => {
+          if (typeof window === 'undefined' || window.innerWidth < 768) return;
+          if ((e.target as HTMLElement).closest('button')) return;
+          dragRef.current = {
+            active: true,
+            offsetX: e.clientX - position.x,
+            offsetY: e.clientY - position.y,
+          };
+        }}
+        className="flex items-center justify-between gap-2 rounded-t-xl border-b border-slate-200 bg-[#1E3A8A] px-3 py-2 text-white md:cursor-move select-none"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <GripHorizontal className="hidden h-3.5 w-3.5 text-blue-200 md:inline" aria-hidden="true" />
+          <span className="truncate text-xs font-bold tracking-wide">Calculator</span>
+          {minimized && (
+            <span className="ml-1 rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums">
+              {calcState.display}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onMinimizeToggle}
+            aria-label={minimized ? 'Expand calculator' : 'Minimize calculator'}
+            title={minimized ? 'Expand' : 'Minimize'}
+            className="rounded p-1 text-blue-100 transition-colors hover:bg-white/15 hover:text-white"
+          >
+            {minimized ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close calculator"
+            title="Close"
+            className="rounded p-1 text-blue-100 transition-colors hover:bg-white/15 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {!minimized && (
+        <div className="p-2.5 sm:p-3">
+          {/* Display Readout */}
+          <div className="mb-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-right sm:mb-2.5 sm:py-2">
+            <div className="min-h-[14px] truncate font-mono text-[11px] text-slate-400 tabular-nums">
+              {calcState.expressionHint || '\u00A0'}
+            </div>
+            <div
+              data-testid="calculator-display"
+              className={`mt-0.5 truncate font-mono text-lg font-bold tabular-nums sm:text-xl ${
+                calcState.hasError ? 'text-[#DC2626]' : 'text-slate-900'
+              }`}
+            >
+              {calcState.display}
+            </div>
+          </div>
+
+          {/* Standard Keypad Grid */}
+          <div className="grid grid-cols-4 gap-1.5 font-mono text-sm font-bold">
+            <button
+              type="button"
+              onClick={handleClear}
+              className="rounded-lg border border-red-200 bg-red-50 py-1.5 text-xs font-bold text-[#DC2626] transition-colors hover:bg-red-100 md:py-2"
+            >
+              C
+            </button>
+            <button
+              type="button"
+              onClick={handleBackspace}
+              aria-label="Backspace"
+              className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 py-1.5 text-slate-700 transition-colors hover:bg-slate-200 md:py-2"
+            >
+              <Delete className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handlePercent}
+              className="rounded-lg border border-slate-200 bg-slate-100 py-1.5 text-slate-700 transition-colors hover:bg-slate-200 md:py-2"
+            >
+              %
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOperator('÷')}
+              aria-label="Divide"
+              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+                calcState.pendingOperator === '÷' && calcState.waitingForOperand
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                  : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
+              }`}
+            >
+              ÷
+            </button>
+
+            {['7', '8', '9'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => handleDigit(d)}
+                className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+              >
+                {d}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => handleOperator('×')}
+              aria-label="Multiply"
+              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+                calcState.pendingOperator === '×' && calcState.waitingForOperand
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                  : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
+              }`}
+            >
+              ×
+            </button>
+
+            {['4', '5', '6'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => handleDigit(d)}
+                className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+              >
+                {d}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => handleOperator('-')}
+              aria-label="Subtract"
+              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+                calcState.pendingOperator === '-' && calcState.waitingForOperand
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                  : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
+              }`}
+            >
+              -
+            </button>
+
+            {['1', '2', '3'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => handleDigit(d)}
+                className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+              >
+                {d}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => handleOperator('+')}
+              aria-label="Add"
+              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+                calcState.pendingOperator === '+' && calcState.waitingForOperand
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                  : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
+              }`}
+            >
+              +
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleSign}
+              aria-label="Toggle positive or negative sign"
+              className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-700 transition-colors hover:bg-slate-50 md:py-2"
+            >
+              ±
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDigit('0')}
+              className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              onClick={handleDecimal}
+              className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+            >
+              .
+            </button>
+            <button
+              type="button"
+              onClick={handleEquals}
+              aria-label="Equals"
+              className="rounded-lg bg-[#1E3A8A] py-1.5 text-white transition-colors hover:bg-[#172D6E] active:bg-[#13255B] md:py-2"
+            >
+              =
+            </button>
+          </div>
+
+          {/* Copy & Numerical Insert Actions */}
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!canUseDisplayValue}
+              onClick={() => void handleCopy()}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#16A34A]" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+
+            {canInsertNumerical && (
+              <button
+                type="button"
+                disabled={!canUseDisplayValue}
+                onClick={handleInsert}
+                className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#15803D] disabled:opacity-40"
+              >
+                Insert
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Calculator,
   CheckCircle2,
   Clock,
   Loader2,
@@ -25,6 +26,7 @@ import { PaletteSymbol } from './PaletteSymbol';
 export interface LaunchTimerConfig {
   timerMode: TimerMode;
   durationMinutes: number | null;
+  allowCalculator?: boolean;
 }
 
 interface InstructionsScreenProps {
@@ -62,6 +64,9 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     paper.durationMinutes && paper.durationMinutes > 0
       ? String(Math.round(paper.durationMinutes))
       : '60'
+  );
+  const [allowCalculator, setAllowCalculator] = useState<boolean>(() =>
+    Boolean(paper.allowCalculator)
   );
 
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
@@ -180,17 +185,19 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
   const buildLaunchConfig = (): LaunchTimerConfig => {
     if (timerMode === 'untimed') {
-      return { timerMode: 'untimed', durationMinutes: null };
+      return { timerMode: 'untimed', durationMinutes: null, allowCalculator };
     }
     if (timerMode === 'custom') {
       return {
         timerMode: 'custom',
         durationMinutes: Math.max(1, Math.min(600, Math.round(parsedCustomMinutes))),
+        allowCalculator,
       };
     }
     return {
       timerMode: defaultIsUntimed ? 'untimed' : 'default',
       durationMinutes: defaultIsUntimed ? null : paper.durationMinutes,
+      allowCalculator,
     };
   };
 
@@ -450,6 +457,40 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               )}
             </div>
           )}
+
+          {/* Optional On-Screen Basic Calculator Toggle (Default OFF) */}
+          <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <Calculator className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+              <div className="min-w-0">
+                <p id="calc-toggle-label" className="text-sm font-bold text-slate-900">
+                  Allow On-Screen Calculator
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Default off. Shows a compact basic calculator (+, -, ×, ÷, %) in the exam header during your test.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowCalculator}
+              aria-labelledby="calc-toggle-label"
+              onClick={() => setAllowCalculator((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                allowCalculator
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A]'
+                  : 'border-slate-300 bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                  allowCalculator ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
         </section>
 
         {/* 3. Question Palette Symbols Legend */}

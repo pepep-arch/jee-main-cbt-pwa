@@ -133,6 +133,7 @@ export interface RawTestPaper {
     text?: Partial<MarkingRule>;
     default?: Partial<MarkingRule>;
   };
+  allowCalculator?: boolean;
   questions: RawQuestion[];
 }
 
@@ -149,6 +150,7 @@ export interface TestPaper {
   sections?: SectionRule[];
   passages?: Record<string, PassageItem>;
   markingScheme: MarkingScheme;
+  allowCalculator?: boolean;
   questions: Question[];
   importedAt: number;
   totalMarks: number;
@@ -180,6 +182,194 @@ export interface QuestionRuntimeState {
   markedForReview: boolean;
 }
 
+export type EntryMethod =
+  | 'TEST_START'
+  | 'NEXT_BUTTON'
+  | 'PREV_BUTTON'
+  | 'PALETTE_CLICK'
+  | 'SUBJECT_TAB'
+  | 'REVIEW_NAV';
+
+export type ExitAction =
+  | 'SAVE_AND_NEXT'
+  | 'MARK_FOR_REVIEW_AND_NEXT'
+  | 'PREVIOUS'
+  | 'PALETTE_JUMP'
+  | 'SUBJECT_SWITCH'
+  | 'SUBMIT';
+
+export interface QuestionVisitEntry {
+  visitNo: number;
+  enteredAtSec: number;
+  exitedAtSec: number;
+  durationSec: number;
+  entryMethod: EntryMethod;
+  exitAction: ExitAction;
+  optionAtEntry: string | null;
+  optionAtExit: string | null;
+}
+
+export interface QuestionVisitTelemetry {
+  visits: QuestionVisitEntry[];
+  globalVisitSteps: number[];
+}
+
+export type SelectionEventAction = 'SELECT' | 'CHANGE' | 'CLEAR';
+
+export interface QuestionSelectionEvent {
+  step: number;
+  action: SelectionEventAction;
+  from: string | null;
+  to: string | null;
+  atSec: number;
+  visitNo: number;
+}
+
+export interface QuestionAnswerTelemetry {
+  selectionSequence: Array<string | null>;
+  selectionEvents: QuestionSelectionEvent[];
+  firstSelected: string | null;
+  finalSelected: string | null;
+  optionChangeCount: number;
+  clearCount: number;
+  timeToFirstClickSec: number | null;
+  timeAfterLastClickSec: number | null;
+}
+
+export interface QuestionReviewTelemetry {
+  markedForReviewCount: number;
+  wasEverMarkedForReview: boolean;
+  endedMarkedForReview: boolean;
+  skippedWithoutAttemptCount: number;
+}
+
+export type ChangeOutcome =
+  | 'UNATTEMPTED'
+  | 'UNCHANGED_RIGHT'
+  | 'UNCHANGED_WRONG'
+  | 'RIGHT_TO_WRONG'
+  | 'WRONG_TO_RIGHT'
+  | 'WRONG_TO_WRONG'
+  | 'CLEARED_FROM_RIGHT'
+  | 'CLEARED_FROM_WRONG'
+  | 'RIGHT_TO_RIGHT';
+
+export interface SubjectSequenceBlock {
+  subject: string;
+  enteredAtSec: number;
+  exitedAtSec: number;
+  durationSec: number;
+}
+
+export type RawTelemetryEventType =
+  | 'TEST_START'
+  | 'VISIT_START'
+  | 'VISIT_END'
+  | 'OPTION_SELECT'
+  | 'OPTION_CHANGE'
+  | 'OPTION_CLEAR'
+  | 'MARK_REVIEW'
+  | 'UNMARK_REVIEW'
+  | 'SUBJECT_SWITCH'
+  | 'TAB_HIDDEN'
+  | 'TAB_VISIBLE'
+  | 'TEST_SUBMIT'
+  | 'CALC_OPEN'
+  | 'CALC_CLOSE';
+
+export type RawTelemetryTuple = [
+  number,
+  RawTelemetryEventType,
+  string | null,
+  string | Record<string, unknown> | null,
+];
+
+export interface CalculatorQuestionUsage {
+  openCount: number;
+  openTimeSec: number;
+  evaluationsCount: number;
+}
+
+export interface CalculatorTelemetry {
+  enabled: boolean;
+  openCount: number;
+  totalOpenTimeSec: number;
+  evaluationsCount: number;
+  usedOnQuestions: Record<string, CalculatorQuestionUsage>;
+}
+
+export interface BehaviorSummary {
+  totalQuestions: number;
+  visitedCount: number;
+  notVisitedCount: number;
+  totalVisits: number;
+  totalOptionChanges: number;
+  totalClears: number;
+  rightToWrongSwitches: number;
+  wrongToRightSwitches: number;
+  wrongToWrongSwitches: number;
+  clearedFromRight: number;
+  subjectSwitchCount: number;
+  subjectSequence: SubjectSequenceBlock[];
+  avgTimeCorrectSec: number | null;
+  avgTimeIncorrectSec: number | null;
+  avgTimeSkippedSec: number | null;
+  wastedTimeSec: number;
+  tabSwitchCount: number;
+  totalAwaySec: number;
+}
+
+export interface InProgressAnswerRuntime {
+  selectionSequence: Array<string | null>;
+  selectionEvents: QuestionSelectionEvent[];
+  firstSelected: string | null;
+  optionChangeCount: number;
+  clearCount: number;
+  timeToFirstClickSec: number | null;
+  lastClickActiveSec: number | null;
+  lastRecordedValue: string | null;
+}
+
+export interface InProgressReviewRuntime {
+  markedForReviewCount: number;
+  wasEverMarkedForReview: boolean;
+  lastMarkedState: boolean;
+}
+
+export interface InProgressTelemetrySession {
+  globalVisitStep: number;
+  openVisit: {
+    questionId: string;
+    visitNo: number;
+    globalStep: number;
+    enteredAtSec: number;
+    entryMethod: EntryMethod;
+    optionAtEntry: string | null;
+  } | null;
+  openSubject: {
+    subject: string;
+    enteredAtSec: number;
+  } | null;
+  visitsByQuestion: Record<string, QuestionVisitTelemetry>;
+  answersByQuestion: Record<string, InProgressAnswerRuntime>;
+  reviewByQuestion: Record<string, InProgressReviewRuntime>;
+  subjectSequence: SubjectSequenceBlock[];
+  subjectSwitchCount: number;
+  tabSwitchCount: number;
+  totalAwaySec: number;
+  tabHiddenAtSec: number | null;
+  rawEventLog: RawTelemetryTuple[];
+  calculator: {
+    enabled: boolean;
+    openCount: number;
+    totalOpenTimeSec: number;
+    evaluationsCount: number;
+    usedOnQuestions: Record<string, CalculatorQuestionUsage>;
+    openSinceSec: number | null;
+    openQuestionId: string | null;
+  };
+}
+
 export interface InProgressExam {
   id: 'active';
   sessionId: string;
@@ -190,6 +380,7 @@ export interface InProgressExam {
   remainingSeconds: number;
   durationSeconds: number;
   timerMode?: TimerMode;
+  allowCalculator?: boolean;
   sectionRemainingSeconds?: Record<string, number>;
   lockedSections?: Record<string, boolean>;
   currentQuestionIndex: number;
@@ -199,6 +390,7 @@ export interface InProgressExam {
   focusExitCount: number;
   focusExitEvents: FocusExitEvent[];
   questionStates: Record<string, QuestionRuntimeState>;
+  telemetrySession?: InProgressTelemetrySession;
 }
 
 export type QuestionResultStatus = 'correct' | 'wrong' | 'partial' | 'unattempted';
@@ -219,6 +411,13 @@ export interface QuestionTelemetry {
   activeTimeSeconds: number;
   visitCount: number;
   markedForReview: boolean;
+  firstSelected?: string | null;
+  finalSelected?: string | null;
+  finalStatus?: PaletteStatus;
+  changeOutcome?: ChangeOutcome;
+  visitTelemetry?: QuestionVisitTelemetry;
+  answerTelemetry?: QuestionAnswerTelemetry;
+  reviewTelemetry?: QuestionReviewTelemetry;
 }
 
 export interface SubjectStats {
@@ -288,6 +487,7 @@ export interface ExamAttempt {
   durationMinutes?: number | null;
   actualMode?: TimerMode;
   timerMode?: TimerMode;
+  allowCalculator?: boolean;
   subjects?: string[];
   startedAt: number;
   submittedAt: number;
@@ -308,6 +508,9 @@ export interface ExamAttempt {
   focusExitEvents: FocusExitEvent[];
   subjectStats: SubjectStats[];
   questionTelemetry: QuestionTelemetry[];
+  behaviorSummary?: BehaviorSummary;
+  rawEventLog?: RawTelemetryTuple[];
+  calculatorTelemetry?: CalculatorTelemetry;
   paperSnapshot: TestPaper;
 }
 

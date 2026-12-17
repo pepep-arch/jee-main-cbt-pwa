@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   BookOpen,
@@ -30,8 +31,25 @@ import {
   formatSectionLabel,
   getPaperSubjects,
 } from '../utils/scoring';
+import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
 import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
+
+function formatSelectionTrail(row: QuestionTelemetry): string {
+  const seq = row.answerTelemetry?.selectionSequence;
+  const visits = Math.max(row.visitCount ?? 0, row.visitTelemetry?.visits.length ?? 0);
+  const visitLabel = `${visits} ${visits === 1 ? 'visit' : 'visits'}`;
+  const timeLabel = `${Math.round(row.activeTimeSeconds)}s`;
+
+  if (seq && seq.length > 0) {
+    const trail = seq.map((item) => (item === null ? 'Cleared' : item)).join(' → ');
+    return `${trail} (${visitLabel}, ${timeLabel})`;
+  }
+  if (row.selectedAnswer) {
+    return `${row.selectedAnswer} (${visitLabel}, ${timeLabel})`;
+  }
+  return `Unattempted (${visitLabel}, ${timeLabel})`;
+}
 
 interface AttemptReviewProps {
   attempt: ExamAttempt;
@@ -93,6 +111,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   }, [attempt.paperSnapshot.questions]);
 
   const timewiseSummary = useMemo(() => computeTimewiseAnalysis(attempt), [attempt]);
+  const behaviorSummary = useMemo(() => resolveAttemptBehaviorSummary(attempt), [attempt]);
   const sectionStats = useMemo(() => computeSectionStats(attempt), [attempt]);
   const chapterStats = useMemo(() => computeChapterStats(attempt), [attempt]);
   const topicStats = useMemo(() => computeTopicStats(attempt), [attempt]);
@@ -592,6 +611,90 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     )}
                   </div>
                 )}
+              </div>
+            </section>
+
+            {/* Compact Behavioral Insights Card */}
+            <section
+              aria-label="Behavioral Insights"
+              className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+                <h2 className="inline-flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Activity className="h-4 w-4 text-[#1E3A8A]" aria-hidden="true" />
+                  Behavioral Insights
+                </h2>
+                <span className="font-mono text-xs text-slate-500 tabular-nums">
+                  {behaviorSummary.visitedCount}/{behaviorSummary.totalQuestions} visited ·{' '}
+                  {behaviorSummary.totalVisits} total visits
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Answer Switches (R→W vs W→R)
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums">
+                    <span className="text-[#DC2626]">{behaviorSummary.rightToWrongSwitches}</span>
+                    <span className="mx-1.5 text-xs font-normal text-slate-400">vs</span>
+                    <span className="text-[#16A34A]">{behaviorSummary.wrongToRightSwitches}</span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {behaviorSummary.wrongToWrongSwitches} W→W · {behaviorSummary.clearedFromRight} cleared from right
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Option Changes &amp; Clears
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums">
+                    {behaviorSummary.totalOptionChanges}{' '}
+                    <span className="text-xs font-normal text-slate-500">
+                      {behaviorSummary.totalOptionChanges === 1 ? 'change' : 'changes'}
+                    </span>
+                    <span className="mx-1.5 text-xs font-normal text-slate-400">·</span>
+                    {behaviorSummary.totalClears}{' '}
+                    <span className="text-xs font-normal text-slate-500">
+                      {behaviorSummary.totalClears === 1 ? 'clear' : 'clears'}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {behaviorSummary.subjectSwitchCount} subject{' '}
+                    {behaviorSummary.subjectSwitchCount === 1 ? 'switch' : 'switches'} ·{' '}
+                    {behaviorSummary.tabSwitchCount} tab{' '}
+                    {behaviorSummary.tabSwitchCount === 1 ? 'exit' : 'exits'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Avg Time (Correct / Incorrect / Skipped)
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold tabular-nums">
+                    <span className="text-[#16A34A]">
+                      {behaviorSummary.avgTimeCorrectSec !== null
+                        ? formatDurationShort(behaviorSummary.avgTimeCorrectSec)
+                        : '—'}
+                    </span>
+                    <span className="mx-1 text-xs font-normal text-slate-400">/</span>
+                    <span className="text-[#DC2626]">
+                      {behaviorSummary.avgTimeIncorrectSec !== null
+                        ? formatDurationShort(behaviorSummary.avgTimeIncorrectSec)
+                        : '—'}
+                    </span>
+                    <span className="mx-1 text-xs font-normal text-slate-400">/</span>
+                    <span className="text-slate-600">
+                      {behaviorSummary.avgTimeSkippedSec !== null
+                        ? formatDurationShort(behaviorSummary.avgTimeSkippedSec)
+                        : '—'}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Non-scoring time: {formatDurationShort(behaviorSummary.wastedTimeSec)}
+                  </p>
+                </div>
               </div>
             </section>
 
@@ -1114,17 +1217,22 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                         </div>
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
-                            <span>
-                              Ans: <strong className="text-slate-900">{row.selectedAnswer || '—'}</strong>
-                            </span>
-                            <span>
-                              Key: <strong className="text-[#16A34A]">{row.correctAnswer}</strong>
-                            </span>
-                            <span>{formatDurationShort(row.activeTimeSeconds)}</span>
-                            <span>
-                              {row.visitCount} {row.visitCount === 1 ? 'visit' : 'visits'}
-                            </span>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-slate-600">
+                              <span>
+                                Ans: <strong className="text-slate-900">{row.selectedAnswer || '—'}</strong>
+                              </span>
+                              <span>
+                                Key: <strong className="text-[#16A34A]">{row.correctAnswer}</strong>
+                              </span>
+                              <span>{formatDurationShort(row.activeTimeSeconds)}</span>
+                              <span>
+                                {row.visitCount} {row.visitCount === 1 ? 'visit' : 'visits'}
+                              </span>
+                            </div>
+                            <p className="truncate font-mono text-[11px] text-slate-500 tabular-nums">
+                              {formatSelectionTrail(row)}
+                            </p>
                           </div>
 
                           <button
@@ -1194,8 +1302,13 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                                 {row.chapter || '—'}
                               </td>
                             )}
-                            <td className="px-3 py-2.5 text-center font-mono font-semibold tabular-nums">
-                              {row.selectedAnswer || '—'}
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                              <div className="font-semibold text-slate-900">
+                                {row.selectedAnswer || '—'}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                {formatSelectionTrail(row)}
+                              </div>
                             </td>
                             <td className="px-3 py-2.5 text-center font-mono font-semibold text-[#16A34A] tabular-nums">
                               {row.correctAnswer}

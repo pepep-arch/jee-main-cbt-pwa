@@ -38,6 +38,7 @@ import {
   isUntimedDuration,
   validateAndNormalizePaper,
 } from './utils/scoring';
+import { createInitialTelemetrySession } from './utils/telemetry';
 import {
   SAMPLE_ANALYSIS_01,
   SAMPLE_TEST_01_RAW,
@@ -389,6 +390,18 @@ export default function App() {
       }
     }
 
+    const activeSubject = paperSubjects[0] ?? paper.questions[0]?.subject ?? 'General';
+    const allowCalculator = Boolean(
+      timerConfig?.allowCalculator ?? paper.allowCalculator ?? false
+    );
+    const questionStates = createInitialQuestionStates(paper.questions);
+    const telemetrySession = createInitialTelemetrySession({
+      questions: paper.questions,
+      activeSubject,
+      allowCalculator,
+      questionStates,
+    });
+
     const newSession: InProgressExam = {
       id: 'active',
       sessionId: `SES-${paper.testId}-${now}`,
@@ -399,14 +412,16 @@ export default function App() {
       remainingSeconds: durationSeconds,
       durationSeconds,
       timerMode: resolvedTimerMode,
+      allowCalculator,
       ...(sectionRemainingSeconds ? { sectionRemainingSeconds, lockedSections: {} } : {}),
       currentQuestionIndex: 0,
-      activeSubject: paperSubjects[0] ?? paper.questions[0]?.subject ?? 'General',
+      activeSubject,
       strictMode,
       strictExitStartedAt: null,
       focusExitCount: 0,
       focusExitEvents: [],
-      questionStates: createInitialQuestionStates(paper.questions),
+      questionStates,
+      telemetrySession,
     };
     await saveInProgressExam(newSession);
     await refreshAllFromDB();

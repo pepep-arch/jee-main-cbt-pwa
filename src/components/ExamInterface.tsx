@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   Bug,
+  Calculator,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -15,9 +16,12 @@ import {
 } from 'lucide-react';
 import type {
   AutoSubmitReason,
+  EntryMethod,
   ExamAttempt,
+  ExitAction,
   FocusExitEvent,
   InProgressExam,
+  InProgressTelemetrySession,
   Question,
   SubjectName,
   TestPaper,
@@ -40,12 +44,27 @@ import {
   shouldRecordFocusExit,
 } from '../utils/scoring';
 import {
+  closeOpenVisit,
+  computeElapsedSecFromStart,
+  ensureTelemetrySession,
+  recordAnswerChange,
+  recordCalculatorCloseTelemetry,
+  recordCalculatorEvaluationTelemetry,
+  recordCalculatorOpenTelemetry,
+  recordReviewStateTransition,
+  recordTabHiddenTelemetry,
+  recordTabVisibleTelemetry,
+  startVisit,
+  switchSubjectBlock,
+} from '../utils/telemetry';
+import {
   getStrictExitTimestamp,
   saveInProgressExam,
   setStrictExitTimestamp,
 } from '../utils/db';
 import { dismissOverlaySilently, registerOverlayBackHandler } from '../utils/historyNav';
 import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
+import { BasicCalculator } from './BasicCalculator';
 import { ExamTimer } from './ExamTimer';
 import { MathContent } from './MathContent';
 import { NumericKeypad } from './NumericKeypad';
@@ -100,9 +119,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [showBackBlockedBanner, setShowBackBlockedBanner] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [mobilePassageOpen, setMobilePassageOpen] = useState(true);
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [calcMinimized, setCalcMinimized] = useState(false);
 
   const sessionRef = useRef<InProgressExam>(session);
   sessionRef.current = session;
+  const telemetryRef = useRef<InProgressTelemetrySession>(
+    ensureTelemetrySession(initialSession, paper)
+  );
   const activeTimeMapRef = useRef<Record<string, number>>(
     Object.fromEntries(
       Object.entries(initialSession.questionStates).map(([qId, st]) => [
@@ -169,6 +193,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     }, 5000);
   }, []);
 
+  const getElapsedSec = useCallback((nowMs: number = Date.now()) => {
+    return computeElapsedSecFromStart(sessionRef.current.startedAt, nowMs);
+  }, []);
+
   const buildMergedSessionSnapshot = useCallback(
     (base: InProgressExam, nowMs: number = Date.now()): InProgressExam => {
       const merged = applyActiveTimeSnapshot(
@@ -182,6 +210,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       if (Object.keys(lockedSectionsRef.current).length > 0) {
         merged.lockedSections = { ...lockedSectionsRef.current };
       }
+      merged.telemetrySession = telemetryRef.current;
       return merged;
     },
     []
@@ -214,8 +243,25 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       dismissOverlaySilently('bug-report-modal');
       setShowSubmitModal(false);
       setMobileDrawerOpen(false);
+      setCalcOpen(false);
 
       const now = Date.now();
+      const atSec = getElapsedSec(now);
+      const currentQ = paper.questions[sessionRef.current.currentQuestionIndex];
+      if (currentQ && (currentQ.type === 'NUMERICAL' || currentQ.type === 'TEXT')) {
+        const committedVal =
+          sanitizeSavedAnswer(
+            sessionRef.current.questionStates[currentQ.id]?.selectedAnswer,
+            currentQ.type
+          ) || null;
+        recordAnswerChange(telemetryRef.current, {
+          questionId: currentQ.id,
+          nextValue: committedVal,
+          atSec,
+          questionActiveSec: activeTimeMapRef.current[currentQ.id] ?? 0,
+        });
+      }
+
       const snap = buildMergedSessionSnapshot(sessionRef.current, now);
       sessionRef.current = snap;
       setStrictExitTimestamp(snap.sessionId, null);
@@ -231,7 +277,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       onExamSubmitted(attempt);
     },
-    [buildMergedSessionSnapshot, onExamSubmitted, paper]
+    [buildMergedSessionSnapshot, getElapsedSec, onExamSubmitted, paper]
   );
 
   const handleTimerExpire = useCallback(() => {
@@ -349,20 +395,59 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     syncWallClockDeadline();
   }, [finalizeSubmit, persistNow, syncWallClockDeadline]);
 
-  // Navigate to a question index while marking visited and flushing active time
+  // Navigate to a question index while marking visited, recording telemetry, and flushing active time
   const navigateToQuestion = useCallback(
-    (targetIdx: number) => {
+    (
+      targetIdx: number,
+      entryMethod: EntryMethod = 'PALETTE_CLICK',
+      exitAction: ExitAction = 'PALETTE_JUMP'
+    ) => {
       const safeIdx = Math.max(0, Math.min(paper.questions.length - 1, targetIdx));
       const targetQ = paper.questions[safeIdx];
       if (!targetQ) return;
+
+      const currentIdx = sessionRef.current.currentQuestionIndex;
+      const prevQ = paper.questions[currentIdx];
+      if (prevQ && prevQ.id === targetQ.id) return;
 
       if (isQuestionLocked(targetQ)) {
         showTransientNotice(`Section ${targetQ.section} timer has expired and is locked.`);
         return;
       }
 
+      const now = Date.now();
+      const atSec = getElapsedSec(now);
+
+      if (prevQ) {
+        const prevSaved = sanitizeSavedAnswer(
+          sessionRef.current.questionStates[prevQ.id]?.selectedAnswer,
+          prevQ.type
+        );
+        if (prevQ.type === 'NUMERICAL' || prevQ.type === 'TEXT') {
+          recordAnswerChange(telemetryRef.current, {
+            questionId: prevQ.id,
+            nextValue: prevSaved || null,
+            atSec,
+            questionActiveSec: activeTimeMapRef.current[prevQ.id] ?? 0,
+          });
+        }
+        closeOpenVisit(telemetryRef.current, exitAction, prevSaved || null, atSec);
+      }
+
+      switchSubjectBlock(telemetryRef.current, targetQ.subject, atSec);
+      const targetSavedAtEntry = sanitizeSavedAnswer(
+        sessionRef.current.questionStates[targetQ.id]?.selectedAnswer,
+        targetQ.type
+      );
+      startVisit(
+        telemetryRef.current,
+        targetQ.id,
+        entryMethod,
+        targetSavedAtEntry || null,
+        atSec
+      );
+
       setSession((prev) => {
-        const now = Date.now();
         const flushed = buildMergedSessionSnapshot(prev, now);
         const existing = flushed.questionStates[targetQ.id] ?? {
           selectedAnswer: '',
@@ -390,6 +475,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               visitCount: existing.visitCount + 1,
             },
           },
+          telemetrySession: telemetryRef.current,
           lastSavedAt: now,
         };
         persistNow(updated);
@@ -402,7 +488,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       );
       setDraftAnswer(savedTarget);
     },
-    [buildMergedSessionSnapshot, isQuestionLocked, paper.questions, persistNow, showTransientNotice]
+    [
+      buildMergedSessionSnapshot,
+      getElapsedSec,
+      isQuestionLocked,
+      paper.questions,
+      persistNow,
+      showTransientNotice,
+    ]
   );
 
   // Ref-based per-question active time + sectional countdown + silent 10s IndexedDB flush
@@ -581,11 +674,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
 
     const handleVisibilityChange = () => {
+      const atSec = getElapsedSec(Date.now());
       if (document.visibilityState === 'hidden') {
         isAppFocusedRef.current = false;
+        recordTabHiddenTelemetry(telemetryRef.current, atSec);
         startExit(true);
       } else if (document.visibilityState === 'visible') {
         isAppFocusedRef.current = true;
+        recordTabVisibleTelemetry(telemetryRef.current, atSec);
         endExit();
         syncWallClockDeadline();
       }
@@ -601,6 +697,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     };
     const handlePageHide = () => {
       isAppFocusedRef.current = false;
+      recordTabHiddenTelemetry(telemetryRef.current, getElapsedSec(Date.now()));
       startExit(true);
       void saveInProgressExam(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
     };
@@ -619,7 +716,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         window.clearInterval(strictTimerRef.current);
       }
     };
-  }, [buildMergedSessionSnapshot, finalizeSubmit, syncWallClockDeadline]);
+  }, [buildMergedSessionSnapshot, finalizeSubmit, getElapsedSec, syncWallClockDeadline]);
 
   // Strict Mode Offline-Only Guard
   useEffect(() => {
@@ -750,6 +847,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         setDraftAnswer('');
       }
 
+      const now = Date.now();
+      const atSec = getElapsedSec(now);
       const currentIdx = sessionRef.current.currentQuestionIndex;
       const nextCandidate = advance ? findNextUnlockedIndex(currentIdx, 1) : null;
       const nextIdx = nextCandidate !== null ? nextCandidate : currentIdx;
@@ -761,8 +860,39 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         q.type
       );
 
+      recordAnswerChange(telemetryRef.current, {
+        questionId: q.id,
+        nextValue: committedPreview.selectedAnswer || null,
+        atSec,
+        questionActiveSec: activeTimeMapRef.current[q.id] ?? 0,
+      });
+      recordReviewStateTransition(
+        telemetryRef.current,
+        q.id,
+        committedPreview.markedForReview,
+        atSec
+      );
+
+      if (nextIdx !== currentIdx && nextQ) {
+        const exitAction: ExitAction =
+          action === 'mark_for_review'
+            ? 'MARK_FOR_REVIEW_AND_NEXT'
+            : 'SAVE_AND_NEXT';
+        closeOpenVisit(
+          telemetryRef.current,
+          exitAction,
+          committedPreview.selectedAnswer || null,
+          atSec
+        );
+        switchSubjectBlock(telemetryRef.current, nextQ.subject, atSec);
+        const nextSaved = sanitizeSavedAnswer(
+          sessionRef.current.questionStates[nextQ.id]?.selectedAnswer,
+          nextQ.type
+        );
+        startVisit(telemetryRef.current, nextQ.id, 'NEXT_BUTTON', nextSaved || null, atSec);
+      }
+
       setSession((prev) => {
-        const now = Date.now();
         const flushed = buildMergedSessionSnapshot(prev, now);
         const prevState = flushed.questionStates[q.id];
         const committed = resolveQuestionCommit(action, prevState, draftAnswer, q.type);
@@ -797,6 +927,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           currentQuestionIndex: nextIdx,
           activeSubject: nextQ ? nextQ.subject : flushed.activeSubject,
           questionStates: nextStates,
+          telemetrySession: telemetryRef.current,
           lastSavedAt: now,
         };
         persistNow(updated);
@@ -817,6 +948,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       buildMergedSessionSnapshot,
       draftAnswer,
       findNextUnlockedIndex,
+      getElapsedSec,
       isQuestionLocked,
       paper.questions,
       paper.sections,
@@ -834,8 +966,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         ? firstUnlockedIdx
         : paper.questions.findIndex((q) => q.subject === subject);
     if (firstIdx >= 0) {
-      navigateToQuestion(firstIdx);
+      navigateToQuestion(firstIdx, 'SUBJECT_TAB', 'SUBJECT_SWITCH');
     }
+  };
+
+  const selectMcqOption = (optId: string) => {
+    setDraftAnswer(optId);
+    recordAnswerChange(telemetryRef.current, {
+      questionId: currentQuestion.id,
+      nextValue: optId || null,
+      atSec: getElapsedSec(),
+      questionActiveSec: activeTimeMapRef.current[currentQuestion.id] ?? 0,
+    });
   };
 
   const toggleMsqOption = (optionId: string) => {
@@ -853,8 +995,35 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     const ordered = currentQuestion.options
       .map((o) => o.id)
       .filter((id) => currentSelected.has(id));
-    setDraftAnswer(ordered.join(','));
+    const nextValue = ordered.join(',');
+    setDraftAnswer(nextValue);
+    recordAnswerChange(telemetryRef.current, {
+      questionId: currentQuestion.id,
+      nextValue: nextValue || null,
+      atSec: getElapsedSec(),
+      questionActiveSec: activeTimeMapRef.current[currentQuestion.id] ?? 0,
+    });
   };
+
+  const toggleCalculatorOverlay = useCallback(() => {
+    const atSec = getElapsedSec();
+    setCalcOpen((prev) => {
+      if (prev) {
+        recordCalculatorCloseTelemetry(telemetryRef.current, atSec);
+        setCalcMinimized(false);
+        persistNow(buildMergedSessionSnapshot(sessionRef.current));
+        return false;
+      }
+      recordCalculatorOpenTelemetry(
+        telemetryRef.current,
+        currentQuestion?.id ?? null,
+        atSec
+      );
+      setCalcMinimized(false);
+      persistNow(buildMergedSessionSnapshot(sessionRef.current));
+      return true;
+    });
+  }, [buildMergedSessionSnapshot, currentQuestion?.id, getElapsedSec, persistNow]);
 
   const subjectProgress = useMemo(() => {
     return paperSubjects.map((subj) => {
@@ -1055,7 +1224,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                       label={q.qNo}
                       isCurrent={index === session.currentQuestionIndex}
                       ariaLabel={`Jump to Question ${q.qNo}, ${q.subject}, status ${st.replace(/_/g, ' ')}`}
-                      onClick={() => navigateToQuestion(index)}
+                      onClick={() => navigateToQuestion(index, 'PALETTE_CLICK', 'PALETTE_JUMP')}
                     />
                   );
                 })}
@@ -1138,7 +1307,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  onClick={() => setDraftAnswer(optId)}
+                  onClick={() => selectMcqOption(optId)}
                   className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
                     selected
                       ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
@@ -1289,6 +1458,23 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               <LayoutGrid className="h-4 w-4" />
               <span className="hidden sm:inline">Palette</span>
             </button>
+
+            {Boolean(session.allowCalculator ?? paper.allowCalculator) && (
+              <button
+                type="button"
+                onClick={toggleCalculatorOverlay}
+                aria-label="Toggle Calculator"
+                aria-pressed={calcOpen}
+                title="Calculator"
+                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 ${
+                  calcOpen
+                    ? 'bg-white text-[#1E3A8A]'
+                    : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
+                }`}
+              >
+                <Calculator className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
 
             {onOpenBugReport && (
               <button
@@ -1495,7 +1681,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 type="button"
                 disabled={prevUnlockedIdx === null}
                 onClick={() => {
-                  if (prevUnlockedIdx !== null) navigateToQuestion(prevUnlockedIdx);
+                  if (prevUnlockedIdx !== null) {
+                    navigateToQuestion(prevUnlockedIdx, 'PREV_BUTTON', 'PREVIOUS');
+                  }
                 }}
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
               >
@@ -1509,7 +1697,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 type="button"
                 disabled={nextUnlockedIdx === null}
                 onClick={() => {
-                  if (nextUnlockedIdx !== null) navigateToQuestion(nextUnlockedIdx);
+                  if (nextUnlockedIdx !== null) {
+                    navigateToQuestion(nextUnlockedIdx, 'NEXT_BUTTON', 'PALETTE_JUMP');
+                  }
                 }}
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
               >
@@ -1600,6 +1790,29 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           onConfirmSubmit={() => {
             setShowSubmitModal(false);
             finalizeSubmit(false, null);
+          }}
+        />
+      )}
+
+      {Boolean(session.allowCalculator ?? paper.allowCalculator) && (
+        <BasicCalculator
+          isOpen={calcOpen}
+          minimized={calcMinimized}
+          canInsertNumerical={currentQuestion.type === 'NUMERICAL'}
+          onMinimizeToggle={() => setCalcMinimized((v) => !v)}
+          onClose={() => {
+            setCalcOpen(false);
+            setCalcMinimized(false);
+            recordCalculatorCloseTelemetry(telemetryRef.current, getElapsedSec());
+            persistNow(buildMergedSessionSnapshot(sessionRef.current));
+          }}
+          onInsertValue={(val) => {
+            if (currentQuestion.type === 'NUMERICAL') {
+              setDraftAnswer(val);
+            }
+          }}
+          onEvaluation={() => {
+            recordCalculatorEvaluationTelemetry(telemetryRef.current, currentQuestion.id);
           }}
         />
       )}

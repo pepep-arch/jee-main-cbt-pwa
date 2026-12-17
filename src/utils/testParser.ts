@@ -854,6 +854,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
   }
 
   const totalMarks = computePaperMaxMarks(questions, sections, markingScheme);
+  const allowCalculator = data.allowCalculator === true;
 
   return {
     testId,
@@ -868,6 +869,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
     ...(sections && sections.length > 0 ? { sections } : {}),
     ...(passages ? { passages } : {}),
     markingScheme,
+    ...(allowCalculator ? { allowCalculator: true } : {}),
     questions,
     importedAt: Date.now(),
     totalMarks,

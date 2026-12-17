@@ -29,33 +29,35 @@ import {
   resolveQuestionMarkingScheme,
   validateAndNormalizePaper,
 } from './testParser';
+import {
+  evaluateQuestionResponse,
+  isAnswerCorrect,
+  sanitizeSavedAnswer,
+} from './questionEvaluation';
+import {
+  buildQuestionBehaviorSnapshot,
+  computeBehaviorSummary,
+  computeElapsedSecFromStart,
+  finalizeTelemetryBeforeSubmit,
+  resolveAttemptBehaviorSummary,
+} from './telemetry';
 
 export {
   DEFAULT_MARKING_SCHEME,
   computePaperMaxMarks,
+  evaluateQuestionResponse,
   formatSectionLabel,
   getPaperSubjects,
   getSectionKey,
   getSectionRule,
+  isAnswerCorrect,
   isUntimedDuration,
   resolveQuestionMarkingScheme,
+  sanitizeSavedAnswer,
   validateAndNormalizePaper,
 };
 
 export const STRICT_EXIT_LIMIT_SECONDS = 30;
-const INCOMPLETE_NUMERICAL_ANSWERS = new Set(['-', '.', '-.']);
-
-export function sanitizeSavedAnswer(
-  rawAnswer: string | undefined | null,
-  type?: QuestionType
-): string {
-  const trimmed = String(rawAnswer ?? '').trim();
-  if (!trimmed) return '';
-  if (type !== 'TEXT' && INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed)) {
-    return '';
-  }
-  return trimmed;
-}
 
 export function computeRemainingSeconds(
   startedAt: number,
@@ -68,149 +70,6 @@ export function computeRemainingSeconds(
 
 export function computeElapsedSeconds(startedAt: number, nowMs: number = Date.now()): number {
   return Math.max(0, Math.floor((nowMs - startedAt) / 1000));
-}
-
-export function isAnswerCorrect(
-  type: QuestionType,
-  selectedAnswer: string,
-  correctAnswer: string
-): boolean {
-  const cleanSelected = sanitizeSavedAnswer(selectedAnswer, type);
-  const cleanCorrect = correctAnswer.trim();
-  if (!cleanSelected) return false;
-
-  if (type === 'MCQ') {
-    return cleanSelected.toUpperCase() === cleanCorrect.toUpperCase();
-  }
-
-  if (type === 'MSQ') {
-    const selectedSet = new Set(
-      cleanSelected
-        .split(',')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean)
-    );
-    const correctSet = new Set(
-      cleanCorrect
-        .split(',')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean)
-    );
-    if (selectedSet.size === 0 || selectedSet.size !== correctSet.size) return false;
-    for (const item of selectedSet) {
-      if (!correctSet.has(item)) return false;
-    }
-    return true;
-  }
-
-  if (type === 'TEXT') {
-    return cleanSelected.toLowerCase() === cleanCorrect.toLowerCase();
-  }
-
-  if (cleanSelected === cleanCorrect) return true;
-  const numSelected = Number(cleanSelected);
-  const numCorrect = Number(cleanCorrect);
-  if (Number.isFinite(numSelected) && Number.isFinite(numCorrect)) {
-    return Math.abs(numSelected - numCorrect) <= 1e-4;
-  }
-  return false;
-}
-
-export function evaluateQuestionResponse(
-  question: Question,
-  selectedAnswer: string,
-  rule: MarkingRule
-): { status: QuestionResultStatus; marks: number } {
-  const cleanSelected = sanitizeSavedAnswer(selectedAnswer, question.type);
-  if (!cleanSelected) {
-    return { status: 'unattempted', marks: rule.unattempted ?? 0 };
-  }
-
-  if (question.type === 'MCQ') {
-    const matched = cleanSelected.toUpperCase() === question.correctAnswer.trim().toUpperCase();
-    return matched
-      ? { status: 'correct', marks: rule.correct }
-      : { status: 'wrong', marks: rule.wrong };
-  }
-
-  if (question.type === 'MSQ') {
-    const selectedTokens = Array.from(
-      new Set(
-        cleanSelected
-          .split(',')
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean)
-      )
-    );
-    const correctTokens = Array.from(
-      new Set(
-        (question.correctAnswers ?? question.correctAnswer.split(','))
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean)
-      )
-    );
-    const correctSet = new Set(correctTokens);
-
-    if (selectedTokens.length === 0) {
-      return { status: 'unattempted', marks: rule.unattempted ?? 0 };
-    }
-
-    const allSelectedAreCorrect = selectedTokens.every((tok) => correctSet.has(tok));
-    if (allSelectedAreCorrect && selectedTokens.length === correctSet.size) {
-      return { status: 'correct', marks: rule.correct };
-    }
-
-    const partialEnabled =
-      rule.partial === true ||
-      (typeof rule.partial === 'number' && Number.isFinite(rule.partial) && rule.partial > 0);
-    if (allSelectedAreCorrect && partialEnabled) {
-      const perOption = typeof rule.partial === 'number' ? rule.partial : 1;
-      const partialMarks = Number(
-        Math.min(rule.correct, selectedTokens.length * perOption).toFixed(2)
-      );
-      return { status: 'partial', marks: partialMarks };
-    }
-
-    return { status: 'wrong', marks: rule.wrong };
-  }
-
-  if (question.type === 'TEXT') {
-    const accepted =
-      question.acceptedTextAnswers && question.acceptedTextAnswers.length > 0
-        ? question.acceptedTextAnswers
-        : [question.correctAnswer];
-    const needle = cleanSelected.toLowerCase();
-    const matched = accepted.some((ans) => ans.trim().toLowerCase() === needle);
-    return matched
-      ? { status: 'correct', marks: rule.correct }
-      : { status: 'wrong', marks: rule.wrong };
-  }
-
-  // NUMERICAL
-  const numSelected = Number(cleanSelected);
-  if (question.numericalRange) {
-    const matched =
-      Number.isFinite(numSelected) &&
-      numSelected >= question.numericalRange.min - 1e-6 &&
-      numSelected <= question.numericalRange.max + 1e-6;
-    return matched
-      ? { status: 'correct', marks: rule.correct }
-      : { status: 'wrong', marks: rule.wrong };
-  }
-
-  if (question.acceptedNumericalValues && question.acceptedNumericalValues.length > 0) {
-    const matched =
-      Number.isFinite(numSelected) &&
-      question.acceptedNumericalValues.some((val) => Math.abs(numSelected - val) <= 1e-4);
-    return matched
-      ? { status: 'correct', marks: rule.correct }
-      : { status: 'wrong', marks: rule.wrong };
-  }
-
-  const matched = isAnswerCorrect('NUMERICAL', cleanSelected, question.correctAnswer);
-  return matched
-    ? { status: 'correct', marks: rule.correct }
-    : { status: 'wrong', marks: rule.wrong };
 }
 
 export function createInitialQuestionStates(
@@ -320,6 +179,23 @@ export function evaluateExamAttempt(params: {
 
   const focusExitEvents = [...session.focusExitEvents, ...(extraExitEvents ?? [])];
   const focusExitCount = Math.max(session.focusExitCount, focusExitEvents.length);
+
+  const isUntimed = session.timerMode === 'untimed' || session.durationSeconds <= 0;
+  const elapsedSubmitSec = computeElapsedSecFromStart(session.startedAt, submittedAt);
+  const clampedSubmitSec = isUntimed
+    ? elapsedSubmitSec
+    : Math.min(session.durationSeconds, elapsedSubmitSec);
+
+  const finalizedTelemetry = session.telemetrySession
+    ? finalizeTelemetryBeforeSubmit({
+        tel: session.telemetrySession,
+        paper,
+        questionStates: session.questionStates,
+        currentQuestionIndex: session.currentQuestionIndex,
+        atSec: clampedSubmitSec,
+        autoSubmitted,
+      })
+    : null;
 
   const paperSubjects = getPaperSubjects(paper);
   const hasSubjects = paperSubjects.length > 0;
@@ -432,6 +308,16 @@ export function evaluateExamAttempt(params: {
       sb.score = Number((sb.score + outcome.marks).toFixed(2));
     }
 
+    const evaluatedSelected = isEvaluated ? selectedAnswer : '';
+    const behaviorSnap = buildQuestionBehaviorSnapshot({
+      question: q,
+      paper,
+      runtime: rt,
+      resultStatus: outcome.status,
+      finalSelected: evaluatedSelected,
+      tel: finalizedTelemetry?.tel,
+    });
+
     questionTelemetry.push({
       questionId: q.id,
       qNo: q.qNo,
@@ -440,14 +326,15 @@ export function evaluateExamAttempt(params: {
       type: q.type,
       chapter: q.chapter,
       topic: q.topic,
-      selectedAnswer: isEvaluated ? selectedAnswer : '',
+      selectedAnswer: evaluatedSelected,
       correctAnswer: q.correctAnswer,
       status: outcome.status,
       marks: outcome.marks,
       maxMarks: rule.correct,
       activeTimeSeconds: Math.round(rt.activeTimeSeconds),
-      visitCount: rt.visitCount,
+      visitCount: Math.max(rt.visitCount, behaviorSnap.visitTelemetry.visits.length),
       markedForReview: rt.markedForReview,
+      ...behaviorSnap,
     });
   }
 
@@ -492,7 +379,6 @@ export function evaluateExamAttempt(params: {
   const accuracy =
     totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0;
 
-  const isUntimed = session.timerMode === 'untimed' || session.durationSeconds <= 0;
   const rawElapsed = Math.max(1, Math.round((submittedAt - session.startedAt) / 1000));
   const totalTimeSeconds = isUntimed ? rawElapsed : Math.min(session.durationSeconds, rawElapsed);
 
@@ -507,6 +393,21 @@ export function evaluateExamAttempt(params: {
   const resolvedTimerMode =
     session.timerMode ?? (isUntimed ? 'untimed' : 'default');
 
+  const behaviorSummary = computeBehaviorSummary({
+    questionTelemetry,
+    tel: finalizedTelemetry?.tel,
+    focusExitCount,
+    totalAwayTimeSeconds,
+  });
+
+  const calculatorTelemetry = finalizedTelemetry?.calculatorTelemetry ?? {
+    enabled: Boolean(session.allowCalculator ?? paper.allowCalculator),
+    openCount: 0,
+    totalOpenTimeSec: 0,
+    evaluationsCount: 0,
+    usedOnQuestions: {},
+  };
+
   return {
     attemptId: `ATT-${paper.testId}-${submittedAt}`,
     testId: paper.testId,
@@ -516,6 +417,7 @@ export function evaluateExamAttempt(params: {
     durationMinutes: paper.durationMinutes,
     actualMode: resolvedTimerMode,
     timerMode: resolvedTimerMode,
+    allowCalculator: Boolean(session.allowCalculator ?? paper.allowCalculator),
     subjects: paperSubjects,
     startedAt: session.startedAt,
     submittedAt,
@@ -536,6 +438,9 @@ export function evaluateExamAttempt(params: {
     focusExitEvents,
     subjectStats,
     questionTelemetry,
+    behaviorSummary,
+    ...(finalizedTelemetry ? { rawEventLog: finalizedTelemetry.tel.rawEventLog } : {}),
+    calculatorTelemetry,
     paperSnapshot: paper,
   };
 }
@@ -818,8 +723,85 @@ export function buildResultExportPayload(
 
   const paperSubjects = attempt.subjects ?? getPaperSubjects(attempt.paperSnapshot);
   const timerMode = attempt.timerMode ?? attempt.actualMode ?? 'default';
+  const durationMin =
+    attempt.durationMinutes !== undefined
+      ? attempt.durationMinutes
+      : attempt.paperSnapshot.durationMinutes;
+  const allowedDurationSec =
+    typeof durationMin === 'number' && durationMin > 0 ? Math.round(durationMin * 60) : 0;
+
+  const behaviorSummary = resolveAttemptBehaviorSummary(attempt);
+  const calculatorTelemetry = attempt.calculatorTelemetry ?? {
+    enabled: Boolean(attempt.allowCalculator ?? attempt.paperSnapshot?.allowCalculator),
+    openCount: 0,
+    totalOpenTimeSec: 0,
+    evaluationsCount: 0,
+    usedOnQuestions: {},
+  };
+
+  const mappedQuestions = attempt.questionTelemetry.map((q) => {
+    const base = {
+      qNo: q.qNo,
+      questionId: q.questionId,
+      subject: q.subject,
+      section: q.section,
+      type: q.type,
+      chapter: q.chapter,
+      topic: q.topic,
+      selectedAnswer: q.selectedAnswer,
+      correctAnswer: q.correctAnswer,
+      status: q.status,
+      marks: q.marks,
+      ...(typeof q.maxMarks === 'number' ? { maxMarks: q.maxMarks } : {}),
+      activeTimeSeconds: q.activeTimeSeconds,
+      visitCount: q.visitCount,
+      markedForReview: q.markedForReview,
+      firstSelected: q.firstSelected ?? (q.selectedAnswer || null),
+      finalSelected: q.finalSelected ?? (q.selectedAnswer || null),
+      finalStatus: q.finalStatus ?? (q.selectedAnswer ? 'answered' : 'not_visited'),
+      changeOutcome:
+        q.changeOutcome ??
+        (q.status === 'unattempted'
+          ? 'UNATTEMPTED'
+          : q.status === 'correct'
+            ? 'UNCHANGED_RIGHT'
+            : 'UNCHANGED_WRONG'),
+      answerTelemetry: q.answerTelemetry ?? {
+        selectionSequence: q.selectedAnswer ? [q.selectedAnswer] : [],
+        selectionEvents: [],
+        firstSelected: q.selectedAnswer || null,
+        finalSelected: q.selectedAnswer || null,
+        optionChangeCount: 0,
+        clearCount: 0,
+        timeToFirstClickSec: null,
+        timeAfterLastClickSec: null,
+      },
+      visitTelemetry: q.visitTelemetry ?? {
+        visits: [],
+        globalVisitSteps: [],
+      },
+      reviewTelemetry: q.reviewTelemetry ?? {
+        markedForReviewCount: q.markedForReview ? 1 : 0,
+        wasEverMarkedForReview: q.markedForReview,
+        endedMarkedForReview: q.markedForReview,
+        skippedWithoutAttemptCount: 0,
+      },
+    };
+    if (!includeQuestionsAndSolutions) {
+      return base;
+    }
+    const fullQ = questionMap?.get(q.questionId);
+    return {
+      ...base,
+      questionHtml: fullQ?.questionHtml ?? '',
+      options:
+        fullQ && (fullQ.type === 'MCQ' || fullQ.type === 'MSQ') ? fullQ.options : [],
+      solutionHtml: fullQ?.solutionHtml ?? '',
+    };
+  });
 
   return {
+    schemaVersion: '2.0-telemetry' as const,
     attemptId: attempt.attemptId,
     testId: attempt.testId,
     paperTitle: attempt.paperTitle,
@@ -829,16 +811,22 @@ export function buildResultExportPayload(
     ...(attempt.tags ?? attempt.paperSnapshot.tags
       ? { tags: attempt.tags ?? attempt.paperSnapshot.tags }
       : {}),
-    durationMinutes:
-      attempt.durationMinutes !== undefined
-        ? attempt.durationMinutes
-        : attempt.paperSnapshot.durationMinutes,
+    durationMinutes: durationMin,
     timerMode,
     actualMode: timerMode,
     maxMarks: attempt.maxMarks,
     subjects: paperSubjects,
     startedAt: new Date(attempt.startedAt).toISOString(),
     submittedAt: new Date(attempt.submittedAt).toISOString(),
+    testMeta: {
+      testId: attempt.testId,
+      testTitle: attempt.paperTitle,
+      startedAt: new Date(attempt.startedAt).toISOString(),
+      submittedAt: new Date(attempt.submittedAt).toISOString(),
+      allowedDurationSec,
+      timeUsedSec: attempt.totalTimeSeconds,
+      autoSubmitted: attempt.autoSubmitted,
+    },
     overall: {
       score: attempt.totalScore,
       maxMarks: attempt.maxMarks,
@@ -864,37 +852,12 @@ export function buildResultExportPayload(
       returnedAt: new Date(ev.returnedAt).toISOString(),
       durationSeconds: ev.durationSeconds,
     })),
+    behaviorSummary,
     subjectStats: attempt.subjectStats,
-    questionTelemetry: attempt.questionTelemetry.map((q) => {
-      const base = {
-        qNo: q.qNo,
-        questionId: q.questionId,
-        subject: q.subject,
-        section: q.section,
-        type: q.type,
-        chapter: q.chapter,
-        topic: q.topic,
-        selectedAnswer: q.selectedAnswer,
-        correctAnswer: q.correctAnswer,
-        status: q.status,
-        marks: q.marks,
-        ...(typeof q.maxMarks === 'number' ? { maxMarks: q.maxMarks } : {}),
-        activeTimeSeconds: q.activeTimeSeconds,
-        visitCount: q.visitCount,
-        markedForReview: q.markedForReview,
-      };
-      if (!includeQuestionsAndSolutions) {
-        return base;
-      }
-      const fullQ = questionMap?.get(q.questionId);
-      return {
-        ...base,
-        questionHtml: fullQ?.questionHtml ?? '',
-        options:
-          fullQ && (fullQ.type === 'MCQ' || fullQ.type === 'MSQ') ? fullQ.options : [],
-        solutionHtml: fullQ?.solutionHtml ?? '',
-      };
-    }),
+    questions: mappedQuestions,
+    questionTelemetry: mappedQuestions,
+    rawEventLog: attempt.rawEventLog ?? [],
+    calculatorTelemetry,
   };
 }
 

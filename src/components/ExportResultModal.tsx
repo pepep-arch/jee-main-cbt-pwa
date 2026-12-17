@@ -69,7 +69,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
             <p className="font-bold text-slate-900">{attempt.paperTitle}</p>
             <p className="mt-0.5 font-mono text-[11px] text-slate-600 tabular-nums">
               Score {attempt.totalScore}/{attempt.maxMarks} · {attempt.questionTelemetry.length}{' '}
-              questions · Includes question type &amp; timing telemetry
+              questions · Behavioral &amp; timing telemetry (v2.0)
             </p>
           </div>
 
