@@ -926,3 +926,120 @@ export function applyActiveTimeSnapshot(
     lastSavedAt: nowMs,
   };
 }
+
+export interface SectionTimerAdvanceResult {
+  switchedToIndex: number | null;
+  allSectionsExpired: boolean;
+  expiredSectionNames: string[];
+  changed: boolean;
+}
+
+export function resolveQuestionSectionTimerKey(
+  q: Pick<Question, 'subject' | 'section'> | undefined,
+  sectionRemaining: Record<string, number>,
+  hasSubjects: boolean
+): string | null {
+  if (!q) return null;
+  const subjectScopedKey = getSectionKey(q.subject, q.section, hasSubjects);
+  if (subjectScopedKey in sectionRemaining) return subjectScopedKey;
+  const plainKey = q.section.trim();
+  if (plainKey in sectionRemaining) return plainKey;
+  return null;
+}
+
+export function advanceSectionTimersByElapsed(params: {
+  questions: Question[];
+  hasSubjects: boolean;
+  currentQuestionIndex: number;
+  sectionRemaining: Record<string, number>;
+  lockedSections: Record<string, boolean>;
+  elapsedSeconds: number;
+}): SectionTimerAdvanceResult {
+  const {
+    questions,
+    hasSubjects,
+    currentQuestionIndex,
+    sectionRemaining,
+    lockedSections,
+    elapsedSeconds,
+  } = params;
+
+  if (questions.length === 0 || Object.keys(sectionRemaining).length === 0) {
+    return {
+      switchedToIndex: null,
+      allSectionsExpired: false,
+      expiredSectionNames: [],
+      changed: false,
+    };
+  }
+
+  const isLocked = (cand: Question): boolean => {
+    const key = resolveQuestionSectionTimerKey(cand, sectionRemaining, hasSubjects);
+    return key ? Boolean(lockedSections[key]) : false;
+  };
+
+  let idx = Math.max(0, Math.min(questions.length - 1, currentQuestionIndex));
+  let switchedToIndex: number | null = null;
+  const expiredSectionNames: string[] = [];
+  let changed = false;
+  let remaining = Math.max(0, Math.floor(elapsedSeconds));
+
+  if (isLocked(questions[idx])) {
+    const nextIdx = questions.findIndex((cand) => !isLocked(cand));
+    if (nextIdx < 0) {
+      return {
+        switchedToIndex: null,
+        allSectionsExpired: true,
+        expiredSectionNames,
+        changed: false,
+      };
+    }
+    idx = nextIdx;
+    switchedToIndex = nextIdx;
+    changed = true;
+  }
+
+  while (true) {
+    const q = questions[idx];
+    const secKey = resolveQuestionSectionTimerKey(q, sectionRemaining, hasSubjects);
+    if (!secKey) {
+      break;
+    }
+
+    const avail = Math.max(0, sectionRemaining[secKey] ?? 0);
+    if (avail > 0 && remaining < avail) {
+      if (remaining > 0) {
+        sectionRemaining[secKey] = avail - remaining;
+        remaining = 0;
+        changed = true;
+      }
+      break;
+    }
+
+    remaining -= avail;
+    sectionRemaining[secKey] = 0;
+    lockedSections[secKey] = true;
+    expiredSectionNames.push(q.section);
+    changed = true;
+
+    const nextUnlockedIdx = questions.findIndex((cand) => !isLocked(cand));
+    if (nextUnlockedIdx < 0) {
+      return {
+        switchedToIndex,
+        allSectionsExpired: true,
+        expiredSectionNames,
+        changed,
+      };
+    }
+
+    idx = nextUnlockedIdx;
+    switchedToIndex = nextUnlockedIdx;
+  }
+
+  return {
+    switchedToIndex,
+    allSectionsExpired: false,
+    expiredSectionNames,
+    changed,
+  };
+}

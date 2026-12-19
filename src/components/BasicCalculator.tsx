@@ -17,6 +17,7 @@ import {
   clearCalculator,
   createInitialCalculatorState,
   evaluateCalculatorEquals,
+  formatCalculatorInsertValue,
   inputCalculatorDecimal,
   inputCalculatorDigit,
   isValidNumericInsertValue,
@@ -48,6 +49,8 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   const [calcState, setCalcState] = useState<CalculatorState>(() =>
     createInitialCalculatorState()
   );
+  const calcStateRef = useRef<CalculatorState>(calcState);
+  calcStateRef.current = calcState;
   const [copied, setCopied] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 68 };
@@ -114,43 +117,57 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
     };
   }, []);
 
-  const handleDigit = useCallback((d: string) => {
-    setCalcState((prev) => inputCalculatorDigit(prev, d));
+  const updateCalcState = useCallback((updater: (prev: CalculatorState) => CalculatorState) => {
+    const next = updater(calcStateRef.current);
+    calcStateRef.current = next;
+    setCalcState(next);
+    return next;
   }, []);
+
+  const handleDigit = useCallback(
+    (d: string) => {
+      updateCalcState((prev) => inputCalculatorDigit(prev, d));
+    },
+    [updateCalcState]
+  );
 
   const handleDecimal = useCallback(() => {
-    setCalcState((prev) => inputCalculatorDecimal(prev));
-  }, []);
+    updateCalcState((prev) => inputCalculatorDecimal(prev));
+  }, [updateCalcState]);
 
-  const handleOperator = useCallback((op: CalcOperator) => {
-    setCalcState((prev) => applyCalculatorOperator(prev, op));
-  }, []);
+  const handleOperator = useCallback(
+    (op: CalcOperator) => {
+      updateCalcState((prev) => applyCalculatorOperator(prev, op));
+    },
+    [updateCalcState]
+  );
 
   const handleEquals = useCallback(() => {
-    setCalcState((prev) => {
-      const res = evaluateCalculatorEquals(prev);
-      if (res.didEvaluate) {
-        onEvaluation();
-      }
-      return res.nextState;
-    });
+    const res = evaluateCalculatorEquals(calcStateRef.current);
+    calcStateRef.current = res.nextState;
+    setCalcState(res.nextState);
+    if (res.didEvaluate) {
+      onEvaluation();
+    }
   }, [onEvaluation]);
 
   const handleClear = useCallback(() => {
-    setCalcState(clearCalculator());
+    const next = clearCalculator();
+    calcStateRef.current = next;
+    setCalcState(next);
   }, []);
 
   const handleBackspace = useCallback(() => {
-    setCalcState((prev) => backspaceCalculator(prev));
-  }, []);
+    updateCalcState((prev) => backspaceCalculator(prev));
+  }, [updateCalcState]);
 
   const handlePercent = useCallback(() => {
-    setCalcState((prev) => applyCalculatorPercent(prev));
-  }, []);
+    updateCalcState((prev) => applyCalculatorPercent(prev));
+  }, [updateCalcState]);
 
   const handleToggleSign = useCallback(() => {
-    setCalcState((prev) => toggleCalculatorSign(prev));
-  }, []);
+    updateCalcState((prev) => toggleCalculatorSign(prev));
+  }, [updateCalcState]);
 
   const handleCopy = async () => {
     if (!isValidNumericInsertValue(calcState.display)) return;
@@ -167,8 +184,9 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   };
 
   const handleInsert = () => {
-    if (!canInsertNumerical || !isValidNumericInsertValue(calcState.display)) return;
-    onInsertValue(calcState.display);
+    const insertVal = formatCalculatorInsertValue(calcState.display);
+    if (!canInsertNumerical || !insertVal) return;
+    onInsertValue(insertVal);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

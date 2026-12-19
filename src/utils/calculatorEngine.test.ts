@@ -7,6 +7,7 @@ import {
   clearCalculator,
   createInitialCalculatorState,
   evaluateCalculatorEquals,
+  formatCalculatorInsertValue,
   inputCalculatorDecimal,
   inputCalculatorDigit,
   isValidNumericInsertValue,
@@ -68,4 +69,16 @@ test('calculator supports chaining, sign toggle, backspace, and percent', () => 
   pct = enterNumber(pct, '25');
   pct = applyCalculatorPercent(pct);
   assert.equal(pct.display, '0.25');
+});
+
+test('formatCalculatorInsertValue expands small scientific-notation results to plain decimals', () => {
+  let s = createInitialCalculatorState();
+  s = enterNumber(s, '1');
+  s = applyCalculatorOperator(s, '÷');
+  s = enterNumber(s, '10000000');
+  const eq = evaluateCalculatorEquals(s);
+  assert.equal(eq.nextState.display, '1e-7');
+  assert.equal(formatCalculatorInsertValue(eq.nextState.display), '0.0000001');
+  assert.equal(formatCalculatorInsertValue('-2.5e-8'), '-0.000000025');
+  assert.equal(formatCalculatorInsertValue('Error'), '');
 });

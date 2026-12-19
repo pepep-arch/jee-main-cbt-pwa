@@ -91,3 +91,38 @@ test('normal programmatic close pops history and ignores its own popstate, while
     resetOverlayBackStackForTest();
   }
 });
+
+test('direct overlay handoff replaces dismissed overlay entry without racing history.back()', () => {
+  resetOverlayBackStackForTest();
+  const env = installMockWindowHistory();
+  try {
+    let drawerClosed = false;
+    let modalClosed = false;
+
+    const unregisterDrawer = registerOverlayBackHandler('mobile-palette-drawer', () => {
+      drawerClosed = true;
+    });
+    assert.equal(env.stack.length, 2);
+
+    // Transition directly from drawer -> modal without triggering async history.back()
+    assert.equal(dismissOverlaySilently('mobile-palette-drawer'), true);
+    const unregisterModal = registerOverlayBackHandler('submit-exam-modal', () => {
+      modalClosed = true;
+    });
+    unregisterDrawer();
+
+    assert.equal(env.getBackCalls(), 0);
+    assert.equal(env.stack.length, 2);
+    assert.deepEqual(env.stack[1], { jeeCbtOverlay: 'submit-exam-modal' });
+    assert.equal(drawerClosed, false);
+
+    // Single Back press closes submit-exam-modal and returns directly to base view
+    assert.equal(consumeOverlayPopstate(), 'overlay_closed');
+    assert.equal(modalClosed, true);
+    unregisterModal();
+    assert.equal(consumeOverlayPopstate(), 'none');
+  } finally {
+    env.cleanup();
+    resetOverlayBackStackForTest();
+  }
+});

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advanceSectionTimersByElapsed,
   applyActiveTimeSnapshot,
   buildResultExportPayload,
   computeDashboardKPIs,
@@ -726,5 +727,72 @@ test('validateAndNormalizePaper rejects invalid MCQ options, invalid answers, an
       ),
     /Question 5.*duplicate question number/i
   );
+});
+
+test('advanceSectionTimersByElapsed deducts wall-clock elapsed time across section transitions and lockouts', () => {
+  const paper = validateAndNormalizePaper({
+    title: 'Sectional Wall-Clock Test',
+    sections: [
+      { name: 'A', subject: 'Physics', durationMinutes: 10 },
+      { name: 'B', subject: 'Chemistry', durationMinutes: 5 },
+    ],
+    questions: [
+      {
+        id: 'Q1',
+        qNo: 1,
+        subject: 'Physics',
+        section: 'A',
+        type: 'mcq',
+        questionHtml: 'P1',
+        options: ['1', '2'],
+        correctAnswer: 'A',
+      },
+      {
+        id: 'Q2',
+        qNo: 2,
+        subject: 'Chemistry',
+        section: 'B',
+        type: 'mcq',
+        questionHtml: 'C1',
+        options: ['1', '2'],
+        correctAnswer: 'A',
+      },
+    ],
+  });
+
+  const sectionRemaining: Record<string, number> = {
+    'Physics::A': 600,
+    'Chemistry::B': 300,
+  };
+  const lockedSections: Record<string, boolean> = {};
+
+  // Away for 650s while on Physics::A -> locks Physics::A and deducts remaining 50s from Chemistry::B
+  const res1 = advanceSectionTimersByElapsed({
+    questions: paper.questions,
+    hasSubjects: true,
+    currentQuestionIndex: 0,
+    sectionRemaining,
+    lockedSections,
+    elapsedSeconds: 650,
+  });
+
+  assert.equal(res1.allSectionsExpired, false);
+  assert.equal(res1.switchedToIndex, 1);
+  assert.equal(lockedSections['Physics::A'], true);
+  assert.equal(sectionRemaining['Physics::A'], 0);
+  assert.equal(sectionRemaining['Chemistry::B'], 250);
+
+  // Away another 250s -> expires final section
+  const res2 = advanceSectionTimersByElapsed({
+    questions: paper.questions,
+    hasSubjects: true,
+    currentQuestionIndex: 1,
+    sectionRemaining,
+    lockedSections,
+    elapsedSeconds: 250,
+  });
+  assert.equal(res2.allSectionsExpired, true);
+  assert.equal(lockedSections['Chemistry::B'], true);
+  assert.equal(sectionRemaining['Chemistry::B'], 0);
 });
 

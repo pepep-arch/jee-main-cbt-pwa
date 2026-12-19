@@ -139,19 +139,25 @@ function normalizePartialMarkingRule(
     typeof rawRule?.unattempted === 'number' && Number.isFinite(rawRule.unattempted)
       ? rawRule.unattempted
       : fallback.unattempted ?? 0;
-  const partial =
-    rawRule?.partial === true ||
-    (typeof rawRule?.partial === 'number' &&
-      Number.isFinite(rawRule.partial) &&
-      rawRule.partial > 0)
-      ? rawRule.partial
-      : fallback.partial;
+  let partial: boolean | number | undefined = fallback.partial;
+  if (rawRule && 'partial' in rawRule && rawRule.partial !== undefined) {
+    if (rawRule.partial === false || rawRule.partial === 0) {
+      partial = false;
+    } else if (
+      rawRule.partial === true ||
+      (typeof rawRule.partial === 'number' &&
+        Number.isFinite(rawRule.partial) &&
+        rawRule.partial > 0)
+    ) {
+      partial = rawRule.partial;
+    }
+  }
 
   return {
     correct,
     wrong,
     unattempted,
-    ...(partial !== undefined ? { partial } : {}),
+    ...(partial !== undefined && partial !== false ? { partial } : {}),
   };
 }
 
@@ -778,6 +784,8 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
         qMarkingOverride.unattempted = q.markingScheme.unattempted;
       }
       if (
+        q.markingScheme.partial === false ||
+        q.markingScheme.partial === 0 ||
         q.markingScheme.partial === true ||
         (typeof q.markingScheme.partial === 'number' &&
           Number.isFinite(q.markingScheme.partial) &&

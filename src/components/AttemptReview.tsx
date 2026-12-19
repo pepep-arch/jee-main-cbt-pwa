@@ -1283,7 +1283,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
                       const colSpan =
-                        7 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0);
+                        8 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0);
 
                       return (
                         <React.Fragment key={row.questionId}>

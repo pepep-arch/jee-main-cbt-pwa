@@ -166,6 +166,50 @@ export function ensureTelemetrySession(
   return tel;
 }
 
+export function reconcileRecoveredTelemetryOnMount(params: {
+  tel: InProgressTelemetrySession;
+  questions: Question[];
+  questionStates: Record<string, QuestionRuntimeState>;
+  nowSec: number;
+  lastSavedSec: number;
+  isVisible: boolean;
+}): boolean {
+  const { tel, questions, questionStates, nowSec, lastSavedSec, isVisible } = params;
+  let changed = false;
+
+  if (isVisible && tel.tabHiddenAtSec !== null) {
+    recordTabVisibleTelemetry(tel, Math.max(tel.tabHiddenAtSec, nowSec));
+    changed = true;
+  }
+
+  if (tel.calculator.openSinceSec !== null) {
+    const closeSec = Math.max(tel.calculator.openSinceSec, Math.min(nowSec, lastSavedSec));
+    recordCalculatorCloseTelemetry(tel, closeSec);
+    changed = true;
+  }
+
+  for (const q of questions) {
+    const ans = tel.answersByQuestion[q.id];
+    const saved = toNullableAnswer(
+      sanitizeSavedAnswer(questionStates[q.id]?.selectedAnswer, q.type)
+    );
+    if (ans && ans.lastRecordedValue !== saved) {
+      if (
+        recordAnswerChange(tel, {
+          questionId: q.id,
+          nextValue: saved,
+          atSec: Math.max(0, Math.min(nowSec, lastSavedSec)),
+          questionActiveSec: questionStates[q.id]?.activeTimeSeconds ?? 0,
+        })
+      ) {
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+}
+
 export function closeOpenVisit(
   tel: InProgressTelemetrySession,
   exitAction: ExitAction,

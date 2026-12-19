@@ -307,3 +307,21 @@ export function isValidNumericInsertValue(display: string): boolean {
   const num = Number(display);
   return Number.isFinite(num);
 }
+
+/**
+ * Expands small scientific-notation calculator results (e.g. "1e-7") into plain
+ * decimal strings when representable within NumericKeypad's 14-char decimal input.
+ */
+export function formatCalculatorInsertValue(display: string): string {
+  if (!isValidNumericInsertValue(display)) return '';
+  if (!/[eE]/.test(display)) return display;
+
+  const num = Number(display);
+  if (num === 0) return '0';
+  const abs = Math.abs(num);
+  if (abs >= 1e-12 && abs < 1e14) {
+    const plain = num.toFixed(12).replace(/\.?0+$/, '');
+    if (plain.length <= 14) return plain;
+  }
+  return display;
+}

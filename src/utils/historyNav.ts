@@ -20,7 +20,17 @@ export function registerOverlayBackHandler(id: string, onClose: () => void): () 
   overlayStack.push(entry);
 
   try {
-    window.history.pushState({ jeeCbtOverlay: id }, '');
+    const curOverlay = (
+      window.history.state as { jeeCbtOverlay?: string } | null
+    )?.jeeCbtOverlay;
+    const curStillActive = Boolean(
+      curOverlay && overlayStack.some((e) => e !== entry && e.id === curOverlay)
+    );
+    if (curOverlay && !curStillActive) {
+      window.history.replaceState({ jeeCbtOverlay: id }, '');
+    } else {
+      window.history.pushState({ jeeCbtOverlay: id }, '');
+    }
   } catch {
     // Ignore history restrictions in sandboxed environments
   }

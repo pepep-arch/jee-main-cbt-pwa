@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bug, Check, Copy, Download, Send, Trash2, X } from 'lucide-react';
 import type { BugReport } from '../types/exam';
-import { registerOverlayBackHandler } from '../utils/historyNav';
+import { dismissOverlaySilently, registerOverlayBackHandler } from '../utils/historyNav';
 import {
   SUPPORT_EMAIL,
   buildAllBugReportsMailto,
@@ -98,8 +98,9 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
           <button
             type="button"
             onClick={() => {
+              dismissOverlaySilently('bug-reports-drawer');
               onClose();
-              window.setTimeout(() => onNewReport(), 60);
+              onNewReport();
             }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172D6E]"
           >

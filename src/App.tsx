@@ -206,8 +206,17 @@ export default function App() {
 
       const currentView = viewRef.current;
       if (currentView.name === 'instructions' || currentView.name === 'review') {
-        setView({ name: 'dashboard' });
+        const nextView: AppView = { name: 'dashboard' };
+        viewRef.current = nextView;
+        setView(nextView);
         window.scrollTo(0, 0);
+        if (currentView.name === 'review' && histState?.jeeCbtView === 'exam') {
+          try {
+            window.history.back();
+          } catch {
+            // Ignore history restrictions
+          }
+        }
         return;
       }
 

@@ -430,3 +430,85 @@ test('partial per-question marking override preserves test/section wrong=0 witho
   assert.equal(evaluateQuestionResponse(paper.questions[0], 'B', q1Rule).marks, 0);
   assert.equal(paper.totalMarks, 5);
 });
+
+test('section and per-question markingScheme overrides can explicitly disable partial marking via false or 0', () => {
+  const paper = validateAndNormalizePaper({
+    title: 'Disable Partial Override Test',
+    markingScheme: {
+      msq: { correct: 4, wrong: -2, partial: 1 },
+    },
+    sections: [
+      {
+        name: 'B',
+        markingScheme: { partial: false },
+      },
+    ],
+    questions: [
+      {
+        id: 'Q1',
+        qNo: 1,
+        section: 'A',
+        type: 'msq',
+        questionHtml: 'Inherits partial=1',
+        options: ['A', 'B', 'C', 'D'],
+        correctAnswer: ['A', 'B'],
+      },
+      {
+        id: 'Q2',
+        qNo: 2,
+        section: 'A',
+        type: 'msq',
+        markingScheme: { partial: false },
+        questionHtml: 'Disables partial at question level with false',
+        options: ['A', 'B', 'C', 'D'],
+        correctAnswer: ['A', 'B'],
+      },
+      {
+        id: 'Q3',
+        qNo: 3,
+        section: 'A',
+        type: 'msq',
+        markingScheme: { partial: 0 },
+        questionHtml: 'Disables partial at question level with 0',
+        options: ['A', 'B', 'C', 'D'],
+        correctAnswer: ['A', 'B'],
+      },
+      {
+        id: 'Q4',
+        qNo: 4,
+        section: 'B',
+        type: 'msq',
+        questionHtml: 'Disables partial via section override',
+        options: ['A', 'B', 'C', 'D'],
+        correctAnswer: ['A', 'B'],
+      },
+    ],
+  });
+
+  const r1 = resolveQuestionMarkingScheme(paper.questions[0], paper);
+  const r2 = resolveQuestionMarkingScheme(paper.questions[1], paper);
+  const r3 = resolveQuestionMarkingScheme(paper.questions[2], paper);
+  const r4 = resolveQuestionMarkingScheme(paper.questions[3], paper);
+
+  assert.equal(r1.partial, 1);
+  assert.equal(r2.partial, undefined);
+  assert.equal(r3.partial, undefined);
+  assert.equal(r4.partial, undefined);
+
+  assert.deepEqual(evaluateQuestionResponse(paper.questions[0], 'A', r1), {
+    status: 'partial',
+    marks: 1,
+  });
+  assert.deepEqual(evaluateQuestionResponse(paper.questions[1], 'A', r2), {
+    status: 'wrong',
+    marks: -2,
+  });
+  assert.deepEqual(evaluateQuestionResponse(paper.questions[2], 'A', r3), {
+    status: 'wrong',
+    marks: -2,
+  });
+  assert.deepEqual(evaluateQuestionResponse(paper.questions[3], 'A', r4), {
+    status: 'wrong',
+    marks: -2,
+  });
+});

@@ -10,6 +10,7 @@ import {
   classifyChangeOutcome,
   closeOpenVisit,
   createInitialTelemetrySession,
+  reconcileRecoveredTelemetryOnMount,
   recordAnswerChange,
   recordCalculatorCloseTelemetry,
   recordCalculatorEvaluationTelemetry,
@@ -293,4 +294,47 @@ test('classifyChangeOutcome covers cleared, wrong-to-right, and legacy fallback 
   assert.equal(fallbackSummary.totalQuestions, 3);
   assert.equal(fallbackSummary.visitedCount, 1);
   assert.equal(fallbackSummary.notVisitedCount, 2);
+});
+
+test('reconcileRecoveredTelemetryOnMount closes stale tabHiddenAtSec, open calculator, and unsaved drafts on recovery', () => {
+  const paper = validateAndNormalizePaper(MULTI_TYPE_PAPER_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+  const tel = createInitialTelemetrySession({
+    questions: paper.questions,
+    activeSubject: 'Physics',
+    allowCalculator: true,
+    questionStates: states,
+  });
+
+  // Simulate user clicking MCQ option without saving, opening calculator, and leaving tab before reload
+  recordAnswerChange(tel, {
+    questionId: 'Q1',
+    nextValue: 'B',
+    atSec: 20,
+    questionActiveSec: 20,
+  });
+  recordCalculatorOpenTelemetry(tel, 'Q1', 30);
+  recordTabHiddenTelemetry(tel, 50);
+
+  const changed = reconcileRecoveredTelemetryOnMount({
+    tel,
+    questions: paper.questions,
+    questionStates: states,
+    nowSec: 120,
+    lastSavedSec: 50,
+    isVisible: true,
+  });
+
+  assert.equal(changed, true);
+  assert.equal(tel.tabHiddenAtSec, null);
+  assert.equal(tel.totalAwaySec, 70);
+  assert.equal(tel.calculator.openSinceSec, null);
+  assert.equal(tel.calculator.totalOpenTimeSec, 20);
+  assert.equal(tel.answersByQuestion.Q1.lastRecordedValue, null);
+
+  // Subsequent tab switch and calculator open after recovery must record normally
+  recordTabHiddenTelemetry(tel, 130);
+  assert.equal(tel.tabSwitchCount, 2);
+  recordCalculatorOpenTelemetry(tel, 'Q1', 135);
+  assert.equal(tel.calculator.openCount, 2);
 });
