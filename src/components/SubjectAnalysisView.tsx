@@ -11,8 +11,10 @@ import {
   ListChecks,
   Tag,
   Target,
+  TrendingDown,
 } from 'lucide-react';
 import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
+import type { AnalysisTimeWindow } from '../utils/analytics';
 import { buildCombinedSubjectBreakdown } from '../utils/offlineAnalysis';
 import { computeTimeSinkTraps } from '../utils/insights';
 import { formatDurationShort } from '../utils/scoring';
@@ -20,6 +22,8 @@ import { formatDurationShort } from '../utils/scoring';
 interface SubjectAnalysisViewProps {
   attempts: ExamAttempt[];
   offlineAnalyses: OfflineTestAnalysis[];
+  timeWindow?: AnalysisTimeWindow;
+  onTimeWindowChange?: (window: AnalysisTimeWindow) => void;
   onSwitchToOverall: () => void;
   onOpenMistakeNotebook: (subject: string) => void;
   onReviewAttempt?: (attempt: ExamAttempt) => void;
@@ -45,9 +49,26 @@ function textColor(band: 'strong' | 'moderate' | 'weak'): string {
   return 'text-[#DC2626]';
 }
 
+function renderTrendDelta(delta: number | null | undefined) {
+  if (delta === null || delta === undefined || Math.abs(delta) < 1) return null;
+  const up = delta > 0;
+  const rounded = Math.abs(Math.round(delta));
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
+        up ? 'bg-[#ECFDF5] text-[#059669]' : 'bg-[#FEF2F2] text-[#DC2626]'
+      }`}
+    >
+      {up ? '↑' : '↓'} {rounded}%
+    </span>
+  );
+}
+
 export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
   attempts,
   offlineAnalyses,
+  timeWindow = 'all',
+  onTimeWindowChange,
   onSwitchToOverall,
   onOpenMistakeNotebook,
   onReviewAttempt,
@@ -138,6 +159,41 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
         </button>
       </div>
 
+      {/* Synchronized Time-Window Pill Selector */}
+      {onTimeWindowChange && (
+        <div
+          role="tablist"
+          aria-label="Analysis time window"
+          className="inline-flex w-fit items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-1 shadow-2xs"
+        >
+          {(
+            [
+              { key: 'all', label: 'All Time' },
+              { key: 'last_5', label: 'Last 5 Tests' },
+              { key: 'last_30_days', label: 'Last 30 Days' },
+            ] as const
+          ).map((opt) => {
+            const isSel = timeWindow === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={isSel}
+                onClick={() => onTimeWindowChange(opt.key)}
+                className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors whitespace-nowrap sm:text-xs ${
+                  isSel
+                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {!active ? (
         <div className="app-card rounded-3xl p-8 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">No subject breakdown yet</p>
@@ -221,10 +277,13 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
             </div>
 
             <div className="w-full space-y-2.5 text-center sm:text-left">
-              <p className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A] tabular-nums">
-                <Target className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
-                Score: {active.score}/{active.maxMarks}
-              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                <p className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A] tabular-nums">
+                  <Target className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+                  Score: {active.score}/{active.maxMarks}
+                </p>
+                {renderTrendDelta(active.accuracyDelta)}
+              </div>
               <p className="flex items-center justify-center gap-2 text-base font-bold text-[#0F172A] tabular-nums sm:justify-start">
                 <AlertTriangle className="h-5 w-5 text-[#F59E0B]" aria-hidden="true" />
                 Missed: {active.missedCount} Qs
@@ -234,6 +293,43 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
               </p>
             </div>
           </section>
+
+          {/* Subject-Scoped Negative-Marking Leak Card */}
+          {active.negativeLeak && (
+            <section className="app-card rounded-3xl p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FFF1F2] text-[#E11D48]">
+                    <TrendingDown className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-[#0F172A] sm:text-base">
+                      Negative-Marking Leak ({active.subject})
+                    </h2>
+                    <p className="text-[11px] text-[#64748B]">
+                      {active.negativeLeak.marksLost > 0
+                        ? `-${active.negativeLeak.marksLost} marks from ${active.negativeLeak.wrongNegativeCount} wrong ${active.negativeLeak.wrongNegativeCount === 1 ? 'Q' : 'Qs'}`
+                        : 'No negative marks lost in this subject'}
+                    </p>
+                  </div>
+                </div>
+                {active.negativeLeak.marksLost > 0 ? (
+                  <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                    <span className="rounded-full bg-[#FFF1F2] px-2.5 py-1 font-bold text-[#E11D48]">
+                      -{active.negativeLeak.marksLost}
+                    </span>
+                    <span className="rounded-full bg-[#EFF6FF] px-2.5 py-1 font-bold text-[#2563EB]">
+                      Potential: {active.negativeLeak.potentialScore}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#059669]">
+                    Clean
+                  </span>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* Chapter-wise & Topic-wise Breakdown Mastery Bars */}
           <section className="app-card rounded-3xl p-5 sm:p-6">
@@ -279,20 +375,23 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
               <div className="mt-5 space-y-4">
                 {rows.map((row) => (
                   <div key={`${activeDim}-${row.label}-${row.chapter ?? ''}`} className="space-y-1.5">
-                    <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex items-center justify-between gap-3">
                       <span className="truncate text-sm font-medium text-[#0F172A]">
                         {row.label}
                         {activeDim === 'topics' && row.chapter ? (
                           <span className="ml-1.5 text-xs text-[#64748B]">({row.chapter})</span>
                         ) : null}
                       </span>
-                      <span
-                        className={`shrink-0 font-mono text-sm font-bold tabular-nums ${textColor(
-                          row.band
-                        )}`}
-                      >
-                        {Math.round(row.accuracy)}%
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {activeDim === 'chapters' && renderTrendDelta(row.accuracyDelta)}
+                        <span
+                          className={`font-mono text-sm font-bold tabular-nums ${textColor(
+                            row.band
+                          )}`}
+                        >
+                          {Math.round(row.accuracy)}%
+                        </span>
+                      </div>
                     </div>
                     <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F8]">
                       <div

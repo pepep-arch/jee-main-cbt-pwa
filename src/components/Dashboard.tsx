@@ -20,8 +20,10 @@ import {
   Settings,
   Smartphone,
   Trash2,
+  TrendingDown,
   Upload,
   User,
+  Zap,
 } from 'lucide-react';
 import type {
   BugReport,
@@ -54,6 +56,11 @@ import {
   buildCombinedTrendPoints,
   computeCombinedDashboardMetrics,
 } from '../utils/offlineAnalysis';
+import {
+  type AnalysisTimeWindow,
+  computeCrossAttemptAnalytics,
+  filterCombinedByTimeWindow,
+} from '../utils/analytics';
 import {
   computeSubjectOrderInsights,
   computeTimeSinkTraps,
@@ -217,6 +224,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [testsMenuOpen, setTestsMenuOpen] = useState(false);
   const [testsSubView, setTestsSubView] = useState<TestsSubView>('pyqs');
   const [analysisView, setAnalysisView] = useState<AnalysisSubView>('overall');
+  const [timeWindow, setTimeWindow] = useState<AnalysisTimeWindow>('all');
   const [trendFilter, setTrendFilter] = useState<'all' | 'cbt' | 'offline'>('all');
   const [mistakePrefilter, setMistakePrefilter] = useState<string>('All');
   const [expandedOfflineId, setExpandedOfflineId] = useState<string | null>(null);
@@ -257,24 +265,37 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [attempts]
   );
 
+  const windowed = useMemo(
+    () => filterCombinedByTimeWindow(analysisAttempts, offlineAnalyses, timeWindow),
+    [analysisAttempts, offlineAnalyses, timeWindow]
+  );
+
+  const windowedAttempts = windowed.attempts;
+  const windowedOffline = windowed.offlineAnalyses;
+
+  const crossAnalytics = useMemo(
+    () => computeCrossAttemptAnalytics(windowedAttempts),
+    [windowedAttempts]
+  );
+
   const metrics = useMemo(
-    () => computeCombinedDashboardMetrics(analysisAttempts, offlineAnalyses),
-    [analysisAttempts, offlineAnalyses]
+    () => computeCombinedDashboardMetrics(windowedAttempts, windowedOffline),
+    [windowedAttempts, windowedOffline]
   );
 
   const trendPoints = useMemo(
-    () => buildCombinedTrendPoints(analysisAttempts, offlineAnalyses, trendFilter),
-    [analysisAttempts, offlineAnalyses, trendFilter]
+    () => buildCombinedTrendPoints(windowedAttempts, windowedOffline, trendFilter),
+    [windowedAttempts, windowedOffline, trendFilter]
   );
 
   const timeSinkSummary = useMemo(
-    () => computeTimeSinkTraps(analysisAttempts),
-    [analysisAttempts]
+    () => computeTimeSinkTraps(windowedAttempts),
+    [windowedAttempts]
   );
 
   const subjectOrderInsights = useMemo(
-    () => computeSubjectOrderInsights(analysisAttempts),
-    [analysisAttempts]
+    () => computeSubjectOrderInsights(windowedAttempts),
+    [windowedAttempts]
   );
 
   const combinedHistory = useMemo(() => {
@@ -528,12 +549,45 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {/* TAB: ANALYSIS — OVERALL (Default Home View, Ref: Screen 2) */}
         {bottomTab === 'analysis' && analysisView === 'overall' && (
           <div className="space-y-5 ui-fade-in">
-            {/* Greeting Banner */}
-            <div>
-              <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
-                {greeting}, {userPrefs.displayName}
-              </h1>
-              <p className="mt-1 text-sm text-[#64748B]">{dateLabel}</p>
+            {/* Greeting Banner + Time-Window Selector */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+                  {greeting}, {userPrefs.displayName}
+                </h1>
+                <p className="mt-1 text-sm text-[#64748B]">{dateLabel}</p>
+              </div>
+              <div
+                role="tablist"
+                aria-label="Analysis time window"
+                className="inline-flex w-fit items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-1 shadow-2xs"
+              >
+                {(
+                  [
+                    { key: 'all', label: 'All Time' },
+                    { key: 'last_5', label: 'Last 5 Tests' },
+                    { key: 'last_30_days', label: 'Last 30 Days' },
+                  ] as const
+                ).map((opt) => {
+                  const active = timeWindow === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setTimeWindow(opt.key)}
+                      className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors whitespace-nowrap sm:text-xs ${
+                        active
+                          ? 'bg-[#2563EB] text-white shadow-xs'
+                          : 'text-[#475569] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* 2x2 KPI Stats Grid */}
@@ -629,8 +683,173 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </section>
 
-            {/* Time-Sink Traps Card (Overall, respects includeInAnalysis) */}
-            {analysisAttempts.length > 0 && (
+            {/* Negative-Marking Leak & Speed-vs-Accuracy Quadrant */}
+            {windowedAttempts.length > 0 && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Negative-Marking Leak Card */}
+                <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FFF1F2] text-[#E11D48]">
+                        <TrendingDown className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                          Negative-Marking Leak
+                        </h2>
+                        <p className="text-xs text-[#64748B]">
+                          Exact marks lost to wrong penalized answers
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {crossAnalytics.negativeLeak.totalMarksLost <= 0 ? (
+                    <p className="rounded-2xl bg-[#ECFDF5] px-4 py-3 text-xs font-medium text-[#065F46]">
+                      Zero negative marks lost in this window. Outstanding accuracy discipline!
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="rounded-2xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5">
+                          <p className="text-[11px] font-medium text-[#9F1239]">Marks Lost</p>
+                          <p className="mt-1 font-display text-2xl font-bold text-[#E11D48] tabular-nums">
+                            -{crossAnalytics.negativeLeak.totalMarksLost}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#9F1239]">
+                            from {crossAnalytics.negativeLeak.wrongNegativeCount} wrong{' '}
+                            {crossAnalytics.negativeLeak.wrongNegativeCount === 1 ? 'Q' : 'Qs'}
+                          </p>
+                        </div>
+                        <div className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] p-3.5">
+                          <p className="text-[11px] font-medium text-[#1E40AF]">Without Wrong Guesses</p>
+                          <p className="mt-1 font-display text-2xl font-bold text-[#2563EB] tabular-nums">
+                            {crossAnalytics.negativeLeak.potentialScoreWithoutNegatives}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#1E40AF]">
+                            vs {crossAnalytics.negativeLeak.currentScore} current
+                          </p>
+                        </div>
+                      </div>
+
+                      {crossAnalytics.negativeLeak.worstSubject && (
+                        <p className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#475569]">
+                          Biggest leak:{' '}
+                          <strong className="text-[#0F172A]">
+                            {crossAnalytics.negativeLeak.worstSubject.subject}
+                          </strong>{' '}
+                          <span className="font-mono font-bold text-[#E11D48] tabular-nums">
+                            (-{crossAnalytics.negativeLeak.worstSubject.marksLost} marks
+                          </span>{' '}
+                          from {crossAnalytics.negativeLeak.worstSubject.wrongNegativeCount} wrong)
+                        </p>
+                      )}
+
+                      {crossAnalytics.negativeLeak.perSubject.length > 1 && (
+                        <div className="flex flex-wrap gap-2">
+                          {crossAnalytics.negativeLeak.perSubject.map((s) => (
+                            <span
+                              key={s.subject}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#334155] tabular-nums"
+                            >
+                              <span>{s.subject}:</span>
+                              <strong className={s.marksLost > 0 ? 'font-mono text-[#E11D48]' : 'font-mono text-[#059669]'}>
+                                {s.marksLost > 0 ? `-${s.marksLost}` : '0'}
+                              </strong>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+
+                {/* Speed vs. Accuracy Quadrant Summary */}
+                <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                        <Zap className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                          Speed vs. Accuracy
+                        </h2>
+                        <p className="text-xs text-[#64748B]">
+                          Fast &le; {Math.round(crossAnalytics.quadrants.thresholdSeconds / 60)}m vs Slow &gt; {Math.round(crossAnalytics.quadrants.thresholdSeconds / 60)}m per attempted Q
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {crossAnalytics.quadrants.totalClassified === 0 ? (
+                    <p className="rounded-2xl bg-[#F8FAFC] px-4 py-3 text-xs text-[#64748B]">
+                      Attempted question timing data will appear here after your next test.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {(
+                        [
+                          {
+                            label: 'Fast & Correct',
+                            hint: 'Ideal pace',
+                            count: crossAnalytics.quadrants.fastCorrect,
+                            box: 'border-[#A7F3D0] bg-[#ECFDF5]',
+                            num: 'text-[#059669]',
+                            txt: 'text-[#065F46]',
+                          },
+                          {
+                            label: 'Slow & Correct',
+                            hint: 'Speed drills',
+                            count: crossAnalytics.quadrants.slowCorrect,
+                            box: 'border-[#FDE68A] bg-[#FFFBEB]',
+                            num: 'text-[#D97706]',
+                            txt: 'text-[#92400E]',
+                          },
+                          {
+                            label: 'Fast & Wrong',
+                            hint: 'Silly / rushed',
+                            count: crossAnalytics.quadrants.fastWrong,
+                            box: 'border-[#FED7AA] bg-[#FFF7ED]',
+                            num: 'text-[#EA580C]',
+                            txt: 'text-[#9A3412]',
+                          },
+                          {
+                            label: 'Slow & Wrong',
+                            hint: 'Time-sink traps',
+                            count: crossAnalytics.quadrants.slowWrong,
+                            box: 'border-[#FECDD3] bg-[#FFF1F2]',
+                            num: 'text-[#E11D48]',
+                            txt: 'text-[#9F1239]',
+                          },
+                        ] as const
+                      ).map((q) => {
+                        const pct = Math.round(
+                          (q.count / Math.max(1, crossAnalytics.quadrants.totalClassified)) * 100
+                        );
+                        return (
+                          <div key={q.label} className={`rounded-2xl border p-3.5 ${q.box}`}>
+                            <p className={`text-[11px] font-bold ${q.txt}`}>{q.label}</p>
+                            <div className="mt-1 flex items-baseline justify-between gap-1">
+                              <span className={`font-display text-2xl font-bold tabular-nums ${q.num}`}>
+                                {q.count}
+                              </span>
+                              <span className={`font-mono text-[11px] font-semibold tabular-nums ${q.txt}`}>
+                                {pct}%
+                              </span>
+                            </div>
+                            <p className={`mt-0.5 text-[10px] font-medium ${q.txt} opacity-80`}>{q.hint}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* Time-Sink Traps Card (Overall, respects includeInAnalysis & time window) */}
+            {windowedAttempts.length > 0 && (
               <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -1005,8 +1224,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {/* TAB: ANALYSIS — SUBJECT-WISE DRILLDOWN (Ref: Screen 4) */}
         {bottomTab === 'analysis' && analysisView === 'subject' && (
           <SubjectAnalysisView
-            attempts={analysisAttempts}
-            offlineAnalyses={offlineAnalyses}
+            attempts={windowedAttempts}
+            offlineAnalyses={windowedOffline}
+            timeWindow={timeWindow}
+            onTimeWindowChange={setTimeWindow}
             onSwitchToOverall={() => setAnalysisView('overall')}
             onOpenMistakeNotebook={(subject) => {
               setMistakePrefilter(subject);
