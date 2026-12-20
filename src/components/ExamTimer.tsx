@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
 import {
-  computeElapsedSeconds,
   computeRemainingSeconds,
   formatCountdown,
 } from '../utils/scoring';
@@ -10,20 +9,36 @@ interface ExamTimerProps {
   startedAt: number;
   durationSeconds: number;
   untimed?: boolean;
+  paused?: boolean;
+  pausedAt?: number | null;
+  totalPausedMs?: number;
   onExpire: () => void;
 }
 
 /**
  * Isolated memoized timer badge that updates once per second from wall-clock time
  * without causing the parent ExamInterface tree to re-render on every tick.
- * Supports both countdown mode and count-up untimed stopwatch mode.
+ * Supports both countdown mode and pausable count-up untimed stopwatch mode.
  */
 export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
-  ({ startedAt, durationSeconds, untimed = false, onExpire }) => {
+  ({
+    startedAt,
+    durationSeconds,
+    untimed = false,
+    paused = false,
+    pausedAt = null,
+    totalPausedMs = 0,
+    onExpire,
+  }) => {
     const isUntimed = untimed || durationSeconds <= 0;
+    const computeUntimedElapsed = (nowMs: number) => {
+      const effectiveNow = paused && pausedAt ? pausedAt : nowMs;
+      return Math.max(0, Math.floor((effectiveNow - startedAt - totalPausedMs) / 1000));
+    };
+
     const [displaySeconds, setDisplaySeconds] = useState<number>(() =>
       isUntimed
-        ? computeElapsedSeconds(startedAt)
+        ? computeUntimedElapsed(Date.now())
         : computeRemainingSeconds(startedAt, durationSeconds)
     );
     const expiredRef = useRef(false);
@@ -35,7 +50,8 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
 
       const sync = () => {
         if (isUntimed) {
-          const elapsed = computeElapsedSeconds(startedAt, Date.now());
+          const effectiveNow = paused && pausedAt ? pausedAt : Date.now();
+          const elapsed = Math.max(0, Math.floor((effectiveNow - startedAt - totalPausedMs) / 1000));
           setDisplaySeconds((prev) => (prev === elapsed ? prev : elapsed));
           return;
         }
@@ -48,6 +64,9 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
       };
 
       sync();
+      if (isUntimed && paused) {
+        return;
+      }
       const interval = window.setInterval(sync, 1000);
       const handleVisibilityOrFocus = () => sync();
 
@@ -59,25 +78,35 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
         document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
         window.removeEventListener('focus', handleVisibilityOrFocus);
       };
-    }, [durationSeconds, isUntimed, startedAt]);
+    }, [durationSeconds, isUntimed, paused, pausedAt, startedAt, totalPausedMs]);
 
     const isLowTime = !isUntimed && displaySeconds <= 600;
 
     return (
       <div
         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
-          isLowTime ? 'bg-[#DC2626] text-white' : 'bg-white/15 text-white'
+          isLowTime
+            ? 'bg-[#DC2626] text-white'
+            : paused && isUntimed
+              ? 'bg-amber-400/90 text-slate-950'
+              : 'bg-white/15 text-white'
         }`}
         aria-label={
           isUntimed
-            ? `Elapsed time ${formatCountdown(displaySeconds)}`
+            ? paused
+              ? `Paused at ${formatCountdown(displaySeconds)}`
+              : `Elapsed time ${formatCountdown(displaySeconds)}`
             : `Time remaining ${formatCountdown(displaySeconds)}`
         }
       >
         <Clock className="h-4 w-4 shrink-0" />
         {isUntimed && (
-          <span className="hidden text-[11px] font-sans font-semibold uppercase tracking-wide text-blue-100 sm:inline">
-            Untimed
+          <span
+            className={`hidden text-[11px] font-sans font-semibold uppercase tracking-wide sm:inline ${
+              paused ? 'text-slate-900' : 'text-blue-100'
+            }`}
+          >
+            {paused ? 'Paused' : 'Untimed'}
           </span>
         )}
         <span>{formatCountdown(displaySeconds)}</span>

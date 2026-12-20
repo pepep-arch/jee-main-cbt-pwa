@@ -4,7 +4,9 @@ import {
   Calculator,
   CheckCircle2,
   Clock,
+  Gauge,
   Loader2,
+  PenTool,
   RefreshCw,
   ShieldCheck,
   Wifi,
@@ -27,12 +29,16 @@ export interface LaunchTimerConfig {
   timerMode: TimerMode;
   durationMinutes: number | null;
   allowCalculator?: boolean;
+  allowScratchpad?: boolean;
+  softPacingAlert?: boolean;
   includeInAnalysis?: boolean;
 }
 
 interface InstructionsScreenProps {
   paper: TestPaper;
   initialTimerMode?: TimerMode;
+  initialAllowScratchpad?: boolean;
+  initialSoftPacingAlert?: boolean;
   initialIncludeInAnalysis?: boolean;
   onCancel: () => void;
   onStartExam: (strictMode: boolean, timerConfig: LaunchTimerConfig) => void;
@@ -52,6 +58,8 @@ interface StructureRow {
 export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   paper,
   initialTimerMode = 'default',
+  initialAllowScratchpad = false,
+  initialSoftPacingAlert = true,
   initialIncludeInAnalysis = true,
   onCancel,
   onStartExam,
@@ -73,6 +81,8 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   const [allowCalculator, setAllowCalculator] = useState<boolean>(() =>
     Boolean(paper.allowCalculator)
   );
+  const [allowScratchpad, setAllowScratchpad] = useState<boolean>(initialAllowScratchpad);
+  const [softPacingAlert, setSoftPacingAlert] = useState<boolean>(initialSoftPacingAlert);
   const [includeInAnalysis, setIncludeInAnalysis] = useState<boolean>(initialIncludeInAnalysis);
 
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
@@ -191,13 +201,22 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
   const buildLaunchConfig = (): LaunchTimerConfig => {
     if (timerMode === 'untimed') {
-      return { timerMode: 'untimed', durationMinutes: null, allowCalculator, includeInAnalysis };
+      return {
+        timerMode: 'untimed',
+        durationMinutes: null,
+        allowCalculator,
+        allowScratchpad,
+        softPacingAlert,
+        includeInAnalysis,
+      };
     }
     if (timerMode === 'custom') {
       return {
         timerMode: 'custom',
         durationMinutes: Math.max(1, Math.min(600, Math.round(parsedCustomMinutes))),
         allowCalculator,
+        allowScratchpad,
+        softPacingAlert,
         includeInAnalysis,
       };
     }
@@ -205,6 +224,8 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
       timerMode: defaultIsUntimed ? 'untimed' : 'default',
       durationMinutes: defaultIsUntimed ? null : paper.durationMinutes,
       allowCalculator,
+      allowScratchpad,
+      softPacingAlert,
       includeInAnalysis,
     };
   };
@@ -495,6 +516,74 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
                   allowCalculator ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Optional Rough Scratchpad Toggle (Default OFF) */}
+          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <PenTool className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+              <div className="min-w-0">
+                <p id="scratchpad-toggle-label" className="text-sm font-bold text-slate-900">
+                  Allow Rough Scratchpad
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Optional. Opens a per-question drawing canvas in the exam header for rough calculations.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowScratchpad}
+              aria-labelledby="scratchpad-toggle-label"
+              onClick={() => setAllowScratchpad((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                allowScratchpad
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A]'
+                  : 'border-slate-300 bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                  allowScratchpad ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Soft Per-Question Pacing Alert Toggle (Default ON for practice) */}
+          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+              <div className="min-w-0">
+                <p id="pacing-toggle-label" className="text-sm font-bold text-slate-900">
+                  Soft Pacing Alert (Practice)
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Shows a gentle time cue after 2m 30s on one question. Automatically disabled in Strict Mode.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={softPacingAlert}
+              aria-labelledby="pacing-toggle-label"
+              onClick={() => setSoftPacingAlert((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                softPacingAlert
+                  ? 'border-[#1E3A8A] bg-[#1E3A8A]'
+                  : 'border-slate-300 bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                  softPacingAlert ? 'translate-x-6' : 'translate-x-1'
                 }`}
               />
             </button>

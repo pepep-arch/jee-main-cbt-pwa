@@ -4,6 +4,7 @@ import { motion, MotionConfig } from 'motion/react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   BarChart2,
   Bell,
   BookOpen,
@@ -43,6 +44,9 @@ import type {
   StorageSummary,
   TestPaper,
   UserPreferences,
+  UserRequestItem,
+  UserRequestKind,
+  UserRequestStatus,
 } from '../types/exam';
 import {
   type ResultExportOptions,
@@ -75,6 +79,7 @@ import {
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import { BugReportsDrawer } from './BugReportsDrawer';
+import { CompareAttemptsModal } from './CompareAttemptsModal';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
 import { ExportResultModal } from './ExportResultModal';
 import { ImportFilesModal, type ImportActionResult } from './ImportFilesModal';
@@ -138,6 +143,21 @@ interface DashboardProps {
     body: string;
   }) => Promise<void>;
   onDeleteNotification: (notifId: string) => Promise<void>;
+  userRequests: UserRequestItem[];
+  userRequestsLoading: boolean;
+  onSubmitUserRequest: (params: {
+    kind: UserRequestKind;
+    title: string;
+    details: string;
+    examMeta?: string;
+  }) => Promise<void>;
+  onRefreshUserRequests: () => Promise<void>;
+  onUpdateUserRequestStatus: (params: {
+    requestId: string;
+    status: UserRequestStatus;
+    adminNote?: string;
+  }) => Promise<void>;
+  onDeleteUserRequest: (requestId: string) => Promise<void>;
   onStartPaper: (paper: TestPaper) => void;
   onStartPublicPaper: (entry: PublicPaperEntry) => void;
   onLaunchReattempt: (paper: TestPaper) => void;
@@ -202,6 +222,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDeletePyq,
   onPublishNotification,
   onDeleteNotification,
+  userRequests,
+  userRequestsLoading,
+  onSubmitUserRequest,
+  onRefreshUserRequests,
+  onUpdateUserRequestStatus,
+  onDeleteUserRequest,
   onStartPaper,
   onStartPublicPaper,
   onLaunchReattempt,
@@ -244,6 +270,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     { kind: 'paper' | 'attempt' | 'offline'; id: string; label: string } | null
   >(null);
   const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
@@ -1195,20 +1222,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
             {/* Combined Exam History (CBT + Offline) */}
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
                   Exam History ({combinedHistory.length})
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMistakePrefilter('All');
-                    setAnalysisView('mistakes');
-                  }}
-                  className="text-xs font-semibold text-[#2563EB] hover:underline"
-                >
-                  Mistake Notebook
-                </button>
+                <div className="flex items-center gap-3">
+                  {attempts.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setCompareModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE]"
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      Compare
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMistakePrefilter('All');
+                      setAnalysisView('mistakes');
+                    }}
+                    className="text-xs font-semibold text-[#2563EB] hover:underline"
+                  >
+                    Mistake Notebook
+                  </button>
+                </div>
               </div>
 
               {combinedHistory.length === 0 ? (
@@ -1488,6 +1527,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onDeletePyq={onDeletePyq}
             onPublishNotification={onPublishNotification}
             onDeleteNotification={onDeleteNotification}
+            userRequests={userRequests}
+            userRequestsLoading={userRequestsLoading}
+            onSubmitUserRequest={onSubmitUserRequest}
+            onRefreshUserRequests={onRefreshUserRequests}
+            onUpdateUserRequestStatus={onUpdateUserRequestStatus}
+            onDeleteUserRequest={onDeleteUserRequest}
           />
         )}
       </main>
@@ -1760,6 +1805,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attempt={exportAttemptTarget}
           onClose={() => setExportAttemptTarget(null)}
           onConfirmExport={onExportAttemptResult}
+        />
+      )}
+
+      {compareModalOpen && attempts.length >= 2 && (
+        <CompareAttemptsModal
+          attempts={attempts}
+          onClose={() => setCompareModalOpen(false)}
         />
       )}
 

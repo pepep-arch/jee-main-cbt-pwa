@@ -9,9 +9,13 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Keyboard,
   LayoutGrid,
   Lock,
+  Pause,
+  PenTool,
+  Play,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -82,6 +86,7 @@ import { MathContent } from './MathContent';
 import { NumericKeypad } from './NumericKeypad';
 import { OfflineHeaderBadge } from './PWAInstallButton';
 import { PaletteSymbol } from './PaletteSymbol';
+import { ScratchpadOverlay } from './ScratchpadOverlay';
 import { SubmitExamModal } from './SubmitExamModal';
 
 interface ExamInterfaceProps {
@@ -133,9 +138,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [mobilePassageOpen, setMobilePassageOpen] = useState(true);
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcMinimized, setCalcMinimized] = useState(false);
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
+  const [pacingLevel, setPacingLevel] = useState<0 | 1 | 2>(0);
   const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  const isPaused = isUntimed && Boolean(session.pausedAt);
+  const allowScratchpad = Boolean(session.allowScratchpad);
+  const softPacingEnabled = Boolean(session.softPacingAlert && !session.strictMode);
   const fontMeta = FONT_SCALE_META[fontScale];
 
   const handleStepFont = useCallback((delta: -1 | 1) => {
@@ -218,8 +228,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   }, []);
 
   const getElapsedSec = useCallback((nowMs: number = Date.now()) => {
-    return computeElapsedSecFromStart(sessionRef.current.startedAt, nowMs);
-  }, []);
+    const snap = sessionRef.current;
+    const totalPaused = snap.totalPausedMs ?? 0;
+    if (isUntimed) {
+      const effectiveNow = snap.pausedAt ?? nowMs;
+      return Math.max(0, Math.floor((effectiveNow - snap.startedAt - totalPaused) / 1000));
+    }
+    return computeElapsedSecFromStart(snap.startedAt, nowMs);
+  }, [isUntimed]);
 
   const updateDraftAnswer = useCallback((nextDraft: string) => {
     draftAnswerRef.current = nextDraft;
@@ -519,6 +535,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       lastTickMsRef.current += deltaSec * 1000;
 
       const snap = sessionRef.current;
+      if (isUntimed && snap.pausedAt) {
+        return;
+      }
+
       const q = paper.questions[snap.currentQuestionIndex];
       if (
         countActiveTime &&
@@ -527,14 +547,52 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         exitActiveSinceRef.current === null &&
         document.visibilityState === 'visible'
       ) {
-        activeTimeMapRef.current[q.id] =
-          (activeTimeMapRef.current[q.id] ?? 0) + Math.min(deltaSec, 2);
+        const nextActive = (activeTimeMapRef.current[q.id] ?? 0) + Math.min(deltaSec, 2);
+        activeTimeMapRef.current[q.id] = nextActive;
+
+        if (snap.softPacingAlert && !snap.strictMode) {
+          const nextLevel: 0 | 1 | 2 = nextActive >= 210 ? 2 : nextActive >= 150 ? 1 : 0;
+          setPacingLevel((prev) => (prev === nextLevel ? prev : nextLevel));
+        }
       }
 
       applySectionTimerSync(deltaSec, now);
     },
-    [applySectionTimerSync, paper.questions]
+    [applySectionTimerSync, isUntimed, paper.questions]
   );
+
+  // Sync soft pacing indicator immediately when switching questions
+  useEffect(() => {
+    if (!softPacingEnabled || !currentQuestion) {
+      setPacingLevel(0);
+      return;
+    }
+    const elapsed = activeTimeMapRef.current[currentQuestion.id] ?? 0;
+    setPacingLevel(elapsed >= 210 ? 2 : elapsed >= 150 ? 1 : 0);
+  }, [currentQuestion, softPacingEnabled]);
+
+  const toggleUntimedPause = useCallback(() => {
+    if (!isUntimed || submittedRef.current) return;
+    const now = Date.now();
+    lastTickMsRef.current = now;
+    applySessionUpdate((prev) => {
+      const merged = buildMergedSessionSnapshot(prev, now);
+      if (prev.pausedAt) {
+        const addedPause = Math.max(0, now - prev.pausedAt);
+        return {
+          ...merged,
+          pausedAt: null,
+          totalPausedMs: (prev.totalPausedMs ?? 0) + addedPause,
+          lastSavedAt: now,
+        };
+      }
+      return {
+        ...merged,
+        pausedAt: now,
+        lastSavedAt: now,
+      };
+    }, true);
+  }, [applySessionUpdate, buildMergedSessionSnapshot, isUntimed]);
 
   // Strict Mode 30s exit, telemetry reconciliation & wall-clock deadline check on mount
   useEffect(() => {
@@ -1573,6 +1631,24 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               A+
             </button>
           </div>
+          {softPacingEnabled && pacingLevel > 0 && (
+            <span
+              role="status"
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                pacingLevel === 2
+                  ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+              }`}
+              title={
+                pacingLevel === 2
+                  ? 'Over 3m 30s on this question — consider marking for review and moving on.'
+                  : 'Over 2m 30s on this question — keep an eye on your pace.'
+              }
+            >
+              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {pacingLevel === 2 ? '3m 30s+ · Move on?' : '2m 30s+'}
+            </span>
+          )}
           <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono font-semibold text-[#16A34A] tabular-nums">
             +{markingRule.correct} / {markingRule.wrong}
             {markingRule.partial ? ' · Partial' : ''}
@@ -1735,8 +1811,32 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               startedAt={session.startedAt}
               durationSeconds={session.durationSeconds}
               untimed={isUntimed}
+              paused={isPaused}
+              pausedAt={session.pausedAt ?? null}
+              totalPausedMs={session.totalPausedMs ?? 0}
               onExpire={handleTimerExpire}
             />
+
+            {isUntimed && (
+              <button
+                type="button"
+                onClick={toggleUntimedPause}
+                aria-label={isPaused ? 'Resume practice' : 'Pause practice'}
+                aria-pressed={isPaused}
+                title={isPaused ? 'Resume practice' : 'Pause practice'}
+                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 ${
+                  isPaused
+                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                    : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
+                }`}
+              >
+                {isPaused ? (
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Pause className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -1753,6 +1853,23 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               <LayoutGrid className="h-4 w-4" />
               <span className="hidden sm:inline">Palette</span>
             </button>
+
+            {allowScratchpad && (
+              <button
+                type="button"
+                onClick={() => setScratchpadOpen((v) => !v)}
+                aria-label="Toggle Rough Scratchpad"
+                aria-pressed={scratchpadOpen}
+                title="Rough Scratchpad"
+                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 ${
+                  scratchpadOpen
+                    ? 'bg-white text-[#1E3A8A]'
+                    : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
+                }`}
+              >
+                <PenTool className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
 
             {Boolean(session.allowCalculator ?? paper.allowCalculator) && (
               <button
@@ -2171,6 +2288,41 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             <p className="mt-3 text-[11px] text-slate-500">
               Shortcuts pause automatically while typing inside a numerical or short-answer field.
             </p>
+          </div>
+        </div>
+      )}
+      {allowScratchpad && (
+        <ScratchpadOverlay
+          isOpen={scratchpadOpen}
+          questionKey={currentQuestion.id}
+          questionLabel={`Q.${currentQuestion.qNo}`}
+          onClose={() => setScratchpadOpen(false)}
+        />
+      )}
+
+      {isPaused && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Practice Paused"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl">
+            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+              <Pause className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <h2 className="mt-3 text-lg font-bold text-slate-900">Practice Paused</h2>
+            <p className="mt-1 text-xs text-slate-600">
+              Your stopwatch and active question timer are frozen. Progress is saved on this device.
+            </p>
+            <button
+              type="button"
+              onClick={toggleUntimedPause}
+              className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#172D6E]"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              Resume Practice
+            </button>
           </div>
         </div>
       )}

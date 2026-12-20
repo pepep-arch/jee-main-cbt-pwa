@@ -32,6 +32,9 @@ import type {
   StorageMode,
   TestPaper,
   UserPreferences,
+  UserRequestItem,
+  UserRequestKind,
+  UserRequestStatus,
 } from '../types/exam';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { formatRelativeTime } from './adminConfig';
@@ -874,6 +877,152 @@ export async function deleteDeveloperNotification(notifId: string): Promise<void
   const path = `developer_notifications/${notifId}`;
   try {
     await deleteDoc(doc(db, 'developer_notifications', notifId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ─── User QP & Feature Requests (Firestore, owner + admin private) ───────────
+
+export async function fetchUserRequests(params: {
+  user: User;
+  isAdmin: boolean;
+}): Promise<UserRequestItem[]> {
+  const { user, isAdmin } = params;
+  const path = 'user_requests';
+  try {
+    const q = isAdmin
+      ? query(collection(db, path), orderBy('createdAt', 'desc'), limit(100))
+      : query(collection(db, path), where('requesterUid', '==', user.uid), limit(50));
+    const snap = await getDocs(q);
+    const items: UserRequestItem[] = snap.docs.map((docSnap) => {
+      const data = docSnap.data();
+      const createdAtMs = timestampToMs(data.createdAt) ?? Date.now();
+      const updatedAtMs = timestampToMs(data.updatedAt) ?? createdAtMs;
+      const kind: UserRequestKind = data.kind === 'qp' ? 'qp' : 'feature';
+      const status: UserRequestStatus =
+        data.status === 'planned' || data.status === 'done' || data.status === 'declined'
+          ? data.status
+          : 'open';
+      return {
+        id: String(data.requestId ?? docSnap.id),
+        kind,
+        title: typeof data.title === 'string' ? data.title : 'Untitled request',
+        details: typeof data.details === 'string' ? data.details : '',
+        ...(typeof data.examMeta === 'string' && data.examMeta.trim()
+          ? { examMeta: data.examMeta.trim() }
+          : {}),
+        status,
+        requesterUid: typeof data.requesterUid === 'string' ? data.requesterUid : '',
+        requesterName:
+          typeof data.requesterName === 'string' && data.requesterName.trim()
+            ? data.requesterName.trim()
+            : 'Student',
+        ...(typeof data.requesterEmail === 'string' && data.requesterEmail.trim()
+          ? { requesterEmail: data.requesterEmail.trim() }
+          : {}),
+        ...(typeof data.adminNote === 'string' && data.adminNote.trim()
+          ? { adminNote: data.adminNote.trim() }
+          : {}),
+        createdAtMs,
+        updatedAtMs,
+        relativeTime: formatRelativeTime(createdAtMs),
+      };
+    });
+    return items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    console.warn('Could not load user_requests:', error);
+    throw error;
+  }
+}
+
+export async function submitUserRequest(params: {
+  user: User;
+  kind: UserRequestKind;
+  title: string;
+  details: string;
+  examMeta?: string;
+  displayName?: string;
+}): Promise<UserRequestItem> {
+  const { user, kind, title, details, examMeta, displayName } = params;
+  const requestId = toSafeDocId(
+    `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  );
+  const cleanTitle = title.trim().slice(0, 160);
+  const cleanDetails = details.trim().slice(0, 2000);
+  const cleanMeta = examMeta?.trim().slice(0, 120) || '';
+  const cleanName = (displayName?.trim() || user.displayName?.trim() || 'Student').slice(0, 120);
+  const cleanEmail = (user.email ?? '').trim().slice(0, 200);
+
+  if (!cleanTitle || !cleanDetails) {
+    throw new Error('Please enter both a title and details for your request.');
+  }
+
+  const payload: Record<string, unknown> = {
+    requestId,
+    kind,
+    title: cleanTitle,
+    details: cleanDetails,
+    ...(cleanMeta ? { examMeta: cleanMeta } : {}),
+    status: 'open',
+    requesterUid: user.uid,
+    requesterName: cleanName,
+    ...(cleanEmail ? { requesterEmail: cleanEmail } : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `user_requests/${requestId}`;
+  try {
+    await setDoc(doc(db, 'user_requests', requestId), payload);
+    const now = Date.now();
+    return {
+      id: requestId,
+      kind,
+      title: cleanTitle,
+      details: cleanDetails,
+      ...(cleanMeta ? { examMeta: cleanMeta } : {}),
+      status: 'open',
+      requesterUid: user.uid,
+      requesterName: cleanName,
+      ...(cleanEmail ? { requesterEmail: cleanEmail } : {}),
+      createdAtMs: now,
+      updatedAtMs: now,
+      relativeTime: 'Just now',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateUserRequestStatus(params: {
+  requestId: string;
+  status: UserRequestStatus;
+  adminNote?: string;
+}): Promise<void> {
+  const { requestId, status, adminNote } = params;
+  const path = `user_requests/${requestId}`;
+  const cleanNote = adminNote?.trim().slice(0, 500) ?? '';
+  try {
+    const ref = doc(db, 'user_requests', requestId);
+    await setDoc(
+      ref,
+      {
+        status,
+        ...(cleanNote ? { adminNote: cleanNote } : { adminNote: '' }),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteUserRequest(requestId: string): Promise<void> {
+  const path = `user_requests/${requestId}`;
+  try {
+    await deleteDoc(doc(db, 'user_requests', requestId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

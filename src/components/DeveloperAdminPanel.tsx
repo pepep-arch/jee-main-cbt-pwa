@@ -8,6 +8,8 @@ import {
   FileJson2,
   Loader2,
   MailCheck,
+  MessageSquarePlus,
+  RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
@@ -19,6 +21,8 @@ import type {
   PublicPaperEntry,
   PyqCatalogEntry,
   TestPaper,
+  UserRequestItem,
+  UserRequestStatus,
 } from '../types/exam';
 import {
   PUBLIC_PAPER_CHUNK_CHARS,
@@ -55,7 +59,23 @@ interface DeveloperAdminPanelProps {
     body: string;
   }) => Promise<void>;
   onDeleteNotification: (notifId: string) => Promise<void>;
+  userRequests: UserRequestItem[];
+  userRequestsLoading: boolean;
+  onRefreshUserRequests: () => Promise<void>;
+  onUpdateUserRequestStatus: (params: {
+    requestId: string;
+    status: UserRequestStatus;
+    adminNote?: string;
+  }) => Promise<void>;
+  onDeleteUserRequest: (requestId: string) => Promise<void>;
 }
+
+const REQUEST_STATUS_STYLE: Record<UserRequestStatus, { label: string; className: string }> = {
+  open: { label: 'Open', className: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]' },
+  planned: { label: 'Planned', className: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' },
+  done: { label: 'Done', className: 'bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]' },
+  declined: { label: 'Closed', className: 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]' },
+};
 
 const ADMIN_YEARS = [2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020];
 
@@ -74,8 +94,16 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
   onDeletePyq,
   onPublishNotification,
   onDeleteNotification,
+  userRequests,
+  userRequestsLoading,
+  onRefreshUserRequests,
+  onUpdateUserRequestStatus,
+  onDeleteUserRequest,
 }) => {
-  const [tab, setTab] = useState<'paper' | 'notif' | 'manage'>('paper');
+  const [tab, setTab] = useState<'paper' | 'notif' | 'manage' | 'requests'>('paper');
+  const [requestFilter, setRequestFilter] = useState<'all' | 'open' | 'qp' | 'feature'>('all');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [statusDrafts, setStatusDrafts] = useState<Record<string, UserRequestStatus>>({});
   const [busy, setBusy] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -99,11 +127,19 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
 
   // Inline delete confirm state
   const [confirmDelete, setConfirmDelete] = useState<{
-    kind: 'public_paper' | 'pyq' | 'notif';
+    kind: 'public_paper' | 'pyq' | 'notif' | 'request';
     id: string;
     label: string;
     entry?: PublicPaperEntry;
   } | null>(null);
+
+  const openRequestsCount = userRequests.filter((r) => r.status === 'open').length;
+  const filteredRequests = userRequests.filter((r) => {
+    if (requestFilter === 'open') return r.status === 'open';
+    if (requestFilter === 'qp') return r.kind === 'qp';
+    if (requestFilter === 'feature') return r.kind === 'feature';
+    return true;
+  });
 
   const willChunk = parsedBytes > PUBLIC_PAPER_INLINE_LIMIT_BYTES;
   const estChunks = willChunk ? Math.ceil(parsedBytes / PUBLIC_PAPER_CHUNK_CHARS) : 0;
@@ -211,6 +247,9 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
       } else if (confirmDelete.kind === 'pyq') {
         await onDeletePyq(confirmDelete.id);
         setStatus({ type: 'success', text: `Deleted PYQ "${confirmDelete.label}".` });
+      } else if (confirmDelete.kind === 'request') {
+        await onDeleteUserRequest(confirmDelete.id);
+        setStatus({ type: 'success', text: `Deleted request "${confirmDelete.label}".` });
       } else {
         await onDeleteNotification(confirmDelete.id);
         setStatus({ type: 'success', text: `Deleted update "${confirmDelete.label}".` });
@@ -267,12 +306,13 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
       )}
 
       {/* Segmented Admin Tabs */}
-      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[#EEF2F8] p-1" role="tablist">
+      <div className="grid grid-cols-4 gap-1 rounded-2xl bg-[#EEF2F8] p-1" role="tablist">
         {(
           [
-            { id: 'paper', label: 'Publish Paper' },
-            { id: 'notif', label: 'Post Update' },
+            { id: 'paper', label: 'Paper' },
+            { id: 'notif', label: 'Update' },
             { id: 'manage', label: 'Manage' },
+            { id: 'requests', label: 'Requests' },
           ] as const
         ).map((item) => (
           <button
@@ -284,13 +324,18 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               setTab(item.id);
               setStatus(null);
             }}
-            className={`min-h-[38px] truncate rounded-xl px-1.5 text-[11px] font-semibold transition-all whitespace-nowrap sm:px-2 sm:text-xs ${
+            className={`inline-flex min-h-[38px] items-center justify-center gap-1 truncate rounded-xl px-1 text-[11px] font-semibold transition-all whitespace-nowrap sm:px-2 sm:text-xs ${
               tab === item.id
                 ? 'bg-white text-[#2563EB] shadow-2xs'
                 : 'text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
-            {item.label}
+            <span>{item.label}</span>
+            {item.id === 'requests' && openRequestsCount > 0 && (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2563EB] px-1 text-[9px] font-bold text-white tabular-nums">
+                {openRequestsCount}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -678,6 +723,193 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Tab 4: User QP & Feature Requests Inbox */}
+      {tab === 'requests' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter requests">
+              {(
+                [
+                  { id: 'all', label: `All (${userRequests.length})` },
+                  { id: 'open', label: `Open (${openRequestsCount})` },
+                  { id: 'qp', label: 'QP' },
+                  { id: 'feature', label: 'Feature' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setRequestFilter(pill.id)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    requestFilter === pill.id
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-[#EEF2F8] text-[#475569] hover:bg-[#E2E8F0]'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={userRequestsLoading}
+              onClick={() => void onRefreshUserRequests()}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-[#DCE5F2] bg-[#F8FBFF] px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF] disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${userRequestsLoading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Refresh
+            </button>
+          </div>
+
+          {userRequestsLoading && userRequests.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl bg-[#F8FAFC] p-6 text-xs text-[#64748B]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" aria-hidden="true" />
+              Loading requests...
+            </div>
+          ) : filteredRequests.length === 0 ? (
+            <div className="rounded-2xl bg-[#F8FAFC] p-5 text-center space-y-1">
+              <MessageSquarePlus className="mx-auto h-5 w-5 text-[#94A3B8]" aria-hidden="true" />
+              <p className="text-xs font-semibold text-[#475569]">No requests in this view yet.</p>
+              <p className="text-[11px] text-[#64748B]">
+                Student QP and feature requests submitted from Profile appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">
+              {filteredRequests.map((req) => {
+                const stMeta = REQUEST_STATUS_STYLE[req.status];
+                const draftStatus = statusDrafts[req.id] ?? req.status;
+                const draftNote = replyDrafts[req.id] ?? req.adminNote ?? '';
+                const isDirty =
+                  draftStatus !== req.status || draftNote.trim() !== (req.adminNote ?? '').trim();
+                return (
+                  <div
+                    key={req.id}
+                    className="rounded-2xl border border-[#E6ECF5] bg-[#F8FBFF]/60 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              req.kind === 'qp'
+                                ? 'bg-[#DBEAFE] text-[#1D4ED8]'
+                                : 'bg-[#E0E7FF] text-[#4338CA]'
+                            }`}
+                          >
+                            {req.kind === 'qp' ? 'QP Request' : 'Feature'}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${stMeta.className}`}
+                          >
+                            {stMeta.label}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-[#0F172A] break-words">{req.title}</p>
+                        {req.examMeta && (
+                          <p className="text-[11px] font-medium text-[#2563EB]">{req.examMeta}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !emailVerified}
+                        aria-label={`Delete request ${req.title}`}
+                        onClick={() =>
+                          setConfirmDelete({ kind: 'request', id: req.id, label: req.title })
+                        }
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#FEE2E2] bg-white text-[#EF4444] hover:bg-[#FEF2F2] disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#334155]">
+                      {req.details}
+                    </p>
+
+                    <p className="text-[11px] text-[#64748B]">
+                      From <span className="font-semibold text-[#0F172A]">{req.requesterName}</span>
+                      {req.requesterEmail ? ` (${req.requesterEmail})` : ''} · {req.relativeTime}
+                    </p>
+
+                    {emailVerified && (
+                      <div className="space-y-2 border-t border-[#E6ECF5] pt-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label={`Status for ${req.title}`}
+                            value={draftStatus}
+                            onChange={(e) =>
+                              setStatusDrafts((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value as UserRequestStatus,
+                              }))
+                            }
+                            className="rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-base sm:text-xs font-semibold text-[#0F172A]"
+                          >
+                            <option value="open">Open</option>
+                            <option value="planned">Planned</option>
+                            <option value="done">Done</option>
+                            <option value="declined">Closed</option>
+                          </select>
+                          <input
+                            type="text"
+                            maxLength={500}
+                            value={draftNote}
+                            onChange={(e) =>
+                              setReplyDrafts((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Optional reply visible to student..."
+                            className="min-w-[160px] flex-1 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-base sm:text-xs text-[#0F172A]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy || !isDirty}
+                          onClick={() => {
+                            void (async () => {
+                              setBusy(true);
+                              setStatus(null);
+                              try {
+                                await onUpdateUserRequestStatus({
+                                  requestId: req.id,
+                                  status: draftStatus,
+                                  adminNote: draftNote,
+                                });
+                                setStatus({
+                                  type: 'success',
+                                  text: `Updated "${req.title}" to ${REQUEST_STATUS_STYLE[draftStatus].label}.`,
+                                });
+                              } catch (err) {
+                                setStatus({
+                                  type: 'error',
+                                  text:
+                                    err instanceof Error ? err.message : 'Failed to update request.',
+                                });
+                              } finally {
+                                setBusy(false);
+                              }
+                            })();
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-45"
+                        >
+                          Save Update
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

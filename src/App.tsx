@@ -17,6 +17,9 @@ import type {
   StorageSummary,
   TestPaper,
   UserPreferences,
+  UserRequestItem,
+  UserRequestKind,
+  UserRequestStatus,
 } from './types/exam';
 import {
   clearAllBugReports,
@@ -49,10 +52,12 @@ import {
   deleteDeveloperNotification,
   deletePublicPaper,
   deletePublicPyq,
+  deleteUserRequest,
   fetchDeveloperNotifications,
   fetchPublicPapers,
   fetchPublicPyqs,
   fetchUserProfileFromCloud,
+  fetchUserRequests,
   friendlyAuthError,
   loadFullPublicPaper,
   publishDeveloperNotification,
@@ -66,6 +71,8 @@ import {
   signInWithGoogleForBackup,
   signOutFromBackup,
   signUpWithEmailPassword,
+  submitUserRequest,
+  updateUserRequestStatus,
 } from './utils/cloudSync';
 import { isAdminEmail } from './utils/adminConfig';
 import {
@@ -133,6 +140,8 @@ export default function App() {
     DEFAULT_DEVELOPER_NOTIFICATIONS
   );
   const [notificationsAreLive, setNotificationsAreLive] = useState(false);
+  const [userRequests, setUserRequests] = useState<UserRequestItem[]>([]);
+  const [userRequestsLoading, setUserRequestsLoading] = useState(false);
 
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
@@ -165,6 +174,11 @@ export default function App() {
   userPrefsRef.current = userPrefs;
   const pyqCatalogRef = useRef<PyqCatalogEntry[]>(pyqCatalog);
   pyqCatalogRef.current = pyqCatalog;
+  const authUserRef = useRef<FirebaseUser | null>(authUser);
+  authUserRef.current = authUser;
+  const bgSyncTimerRef = useRef<number | null>(null);
+  const bgSyncInFlightRef = useRef(false);
+  const bgSyncDirtyRef = useRef(false);
 
   const updatePrefs = useCallback((patch: Partial<UserPreferences>) => {
     setUserPrefs((prev) => {
@@ -414,6 +428,35 @@ export default function App() {
     };
   }, [isAdminSignedIn]);
 
+  // Load private QP & feature requests (all for verified admin, own for signed-in users)
+  const refreshUserRequests = useCallback(async () => {
+    const activeUser = authUserRef.current;
+    if (!activeUser) {
+      setUserRequests([]);
+      return;
+    }
+    setUserRequestsLoading(true);
+    try {
+      const items = await fetchUserRequests({
+        user: activeUser,
+        isAdmin: isAdminEmail(activeUser.email) && Boolean(activeUser.emailVerified),
+      });
+      setUserRequests(items);
+    } catch {
+      // Non-fatal when offline or before rules deploy
+    } finally {
+      setUserRequestsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authUser) {
+      setUserRequests([]);
+      return;
+    }
+    void refreshUserRequests();
+  }, [authUser, isAdminSignedIn, refreshUserRequests]);
+
   const syncWithFirebase = useCallback(
     async (
       targetUser: FirebaseUser,
@@ -490,6 +533,69 @@ export default function App() {
     },
     [refreshAllFromDB, updatePrefs]
   );
+
+  const runSilentBackgroundSync = useCallback(async () => {
+    const targetUser = authUserRef.current;
+    const curPrefs = userPrefsRef.current;
+    if (!targetUser || curPrefs.storageMode !== 'cloud') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (bgSyncInFlightRef.current) {
+      bgSyncDirtyRef.current = true;
+      return;
+    }
+
+    bgSyncInFlightRef.current = true;
+    try {
+      const local = await refreshAllFromDB();
+      await pushLocalBackupToCloud({
+        user: targetUser,
+        papers: local.papers,
+        attempts: local.attempts,
+        mistakeMeta: local.mistakeMeta,
+        analyses: local.analyses,
+        offlineAnalyses: local.offlineAnalyses,
+        profile: {
+          displayName: curPrefs.displayName ?? targetUser.displayName ?? 'Student',
+          username: curPrefs.username,
+          storageMode: 'cloud',
+          preferences: curPrefs,
+        },
+      });
+    } catch {
+      // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
+    } finally {
+      bgSyncInFlightRef.current = false;
+      if (bgSyncDirtyRef.current) {
+        bgSyncDirtyRef.current = false;
+        window.setTimeout(() => {
+          void runSilentBackgroundSync();
+        }, 1200);
+      }
+    }
+  }, [refreshAllFromDB]);
+
+  const scheduleBackgroundSync = useCallback(
+    (delayMs = 1800) => {
+      const targetUser = authUserRef.current;
+      if (!targetUser || userPrefsRef.current.storageMode !== 'cloud') return;
+      if (bgSyncTimerRef.current !== null) {
+        window.clearTimeout(bgSyncTimerRef.current);
+      }
+      bgSyncTimerRef.current = window.setTimeout(() => {
+        bgSyncTimerRef.current = null;
+        void runSilentBackgroundSync();
+      }, delayMs);
+    },
+    [runSilentBackgroundSync]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (bgSyncTimerRef.current !== null) {
+        window.clearTimeout(bgSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleEmailSignUp = useCallback(
     async (params: {
@@ -651,6 +757,49 @@ export default function App() {
     setFeedback({ type: 'success', text: 'Removed developer notification.' });
   }, []);
 
+  const handleSubmitUserRequest = useCallback(
+    async (params: {
+      kind: UserRequestKind;
+      title: string;
+      details: string;
+      examMeta?: string;
+    }) => {
+      if (!authUser) throw new Error('Sign in first to send a request directly.');
+      const created = await submitUserRequest({
+        user: authUser,
+        ...params,
+        displayName: userPrefsRef.current.displayName,
+      });
+      setUserRequests((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+    },
+    [authUser]
+  );
+
+  const handleUpdateUserRequestStatus = useCallback(
+    async (params: { requestId: string; status: UserRequestStatus; adminNote?: string }) => {
+      await updateUserRequestStatus(params);
+      const cleanNote = params.adminNote?.trim();
+      setUserRequests((prev) =>
+        prev.map((item) =>
+          item.id === params.requestId
+            ? {
+                ...item,
+                status: params.status,
+                ...(cleanNote ? { adminNote: cleanNote } : { adminNote: undefined }),
+                updatedAtMs: Date.now(),
+              }
+            : item
+        )
+      );
+    },
+    []
+  );
+
+  const handleDeleteUserRequest = useCallback(async (requestId: string) => {
+    await deleteUserRequest(requestId);
+    setUserRequests((prev) => prev.filter((item) => item.id !== requestId));
+  }, []);
+
   const handleImportTestJson = async (file: File): Promise<ImportActionResult> => {
     try {
       const text = await file.text();
@@ -658,6 +807,7 @@ export default function App() {
       const paper = validateAndNormalizePaper(parsed);
       await savePaper(paper);
       await refreshAllFromDB();
+      scheduleBackgroundSync();
       setFeedback({
         type: 'success',
         text: `Imported "${paper.title}" (${paper.questions.length} questions, ${paper.totalMarks} marks).`,
@@ -680,6 +830,7 @@ export default function App() {
       const normalized = normalizeOfflineTestAnalysis(parsed);
       await saveOfflineAnalysis(normalized);
       await refreshAllFromDB();
+      scheduleBackgroundSync();
       setFeedback({
         type: 'success',
         text: `Imported offline test "${normalized.title}" (${normalized.totalScore}/${normalized.maxMarks}, ${normalized.accuracy.toFixed(1)}% accuracy).`,
@@ -775,6 +926,13 @@ export default function App() {
     const allowCalculator = Boolean(
       timerConfig?.allowCalculator ?? paper.allowCalculator ?? false
     );
+    const allowScratchpad = Boolean(
+      timerConfig?.allowScratchpad ?? userPrefsRef.current.defaultAllowScratchpad ?? false
+    );
+    const softPacingAlert = Boolean(
+      !strictMode &&
+        (timerConfig?.softPacingAlert ?? userPrefsRef.current.softPacingAlertEnabled ?? true)
+    );
     const questionStates = createInitialQuestionStates(paper.questions);
     const telemetrySession = createInitialTelemetrySession({
       questions: paper.questions,
@@ -794,6 +952,10 @@ export default function App() {
       durationSeconds,
       timerMode: resolvedTimerMode,
       allowCalculator,
+      allowScratchpad,
+      softPacingAlert,
+      pausedAt: null,
+      totalPausedMs: 0,
       ...(sectionRemainingSeconds ? { sectionRemainingSeconds, lockedSections: {} } : {}),
       currentQuestionIndex: 0,
       activeSubject,
@@ -843,6 +1005,7 @@ export default function App() {
     await saveAttempt(attempt);
     await clearInProgressExam();
     await refreshAllFromDB();
+    scheduleBackgroundSync(1000);
     syncHistory('replace', 'review', attempt.attemptId);
     setView({ name: 'review', attemptId: attempt.attemptId });
     void pwaUpdateController.applyDeferredUpdateAfterExam();
@@ -868,6 +1031,7 @@ export default function App() {
       const updated: ExamAttempt = { ...target, includeInAnalysis: nextIncluded };
       await saveAttempt(updated);
       await refreshAllFromDB();
+      scheduleBackgroundSync();
       setFeedback({
         type: 'success',
         text: nextIncluded
@@ -875,7 +1039,7 @@ export default function App() {
           : `"${target.paperTitle}" excluded from analysis & charts.`,
       });
     },
-    [attempts, refreshAllFromDB]
+    [attempts, refreshAllFromDB, scheduleBackgroundSync]
   );
 
   const handleExportAttemptResult = (attempt: ExamAttempt, options?: ResultExportOptions) => {
@@ -898,6 +1062,7 @@ export default function App() {
       const analysis = normalizeImportedAnalysis(parsed, attemptId);
       await saveAnalysis(analysis);
       await refreshAllFromDB();
+      scheduleBackgroundSync();
       setFeedback({
         type: 'success',
         text: `Attached analysis "${analysis.title}" to attempt.`,
@@ -981,8 +1146,9 @@ export default function App() {
     async (meta: MistakeMeta) => {
       await saveMistakeMeta(meta);
       await refreshAllFromDB();
+      scheduleBackgroundSync(2000);
     },
-    [refreshAllFromDB]
+    [refreshAllFromDB, scheduleBackgroundSync]
   );
 
   const handleLaunchReattempt = useCallback(
@@ -1070,6 +1236,12 @@ export default function App() {
           onDeletePyq={handleDeletePyq}
           onPublishNotification={handlePublishNotification}
           onDeleteNotification={handleDeleteNotification}
+          userRequests={userRequests}
+          userRequestsLoading={userRequestsLoading}
+          onSubmitUserRequest={handleSubmitUserRequest}
+          onRefreshUserRequests={refreshUserRequests}
+          onUpdateUserRequestStatus={handleUpdateUserRequestStatus}
+          onDeleteUserRequest={handleDeleteUserRequest}
           onStartPaper={handleStartPaperInstructions}
           onStartPublicPaper={(entry) => void handleStartPublicPaper(entry)}
           onLaunchReattempt={handleLaunchReattempt}
@@ -1107,6 +1279,8 @@ export default function App() {
         <InstructionsScreen
           paper={view.paper}
           initialTimerMode={userPrefs.defaultTimerMode ?? 'default'}
+          initialAllowScratchpad={Boolean(userPrefs.defaultAllowScratchpad)}
+          initialSoftPacingAlert={userPrefs.softPacingAlertEnabled !== false}
           onCancel={navigateBackToDashboard}
           onStartExam={(strictMode, timerConfig) =>
             void handleLaunchExam(view.paper, strictMode, timerConfig)

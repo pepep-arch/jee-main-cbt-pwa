@@ -14,6 +14,8 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   targetScore: 250,
   keyboardShortcutsEnabled: true,
   defaultTimerMode: 'default',
+  defaultAllowScratchpad: false,
+  softPacingAlertEnabled: true,
   hasCompletedOnboarding: false,
   hasUsedSampleTemplates: false,
   readNotificationIds: [],
@@ -154,6 +156,11 @@ export function loadUserPreferences(): UserPreferences {
         parsed.defaultTimerMode === 'custom' || parsed.defaultTimerMode === 'untimed'
           ? parsed.defaultTimerMode
           : 'default',
+      defaultAllowScratchpad: Boolean(parsed.defaultAllowScratchpad),
+      softPacingAlertEnabled:
+        typeof parsed.softPacingAlertEnabled === 'boolean'
+          ? parsed.softPacingAlertEnabled
+          : true,
       hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
       hasUsedSampleTemplates: Boolean(parsed.hasUsedSampleTemplates),
       readNotificationIds: Array.isArray(parsed.readNotificationIds)

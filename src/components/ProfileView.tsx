@@ -11,7 +11,10 @@ import {
   Download,
   Loader2,
   LogOut,
+  Mail,
+  MessageSquarePlus,
   RefreshCw,
+  Send,
   Target,
   UserCheck,
   X,
@@ -28,13 +31,16 @@ import type {
   TestPaper,
   TimerMode,
   UserPreferences,
+  UserRequestItem,
+  UserRequestKind,
+  UserRequestStatus,
 } from '../types/exam';
 import {
   FOURTH_STAT_META,
   getAvatarInitial,
   sanitizeUsername,
 } from '../utils/appPrefs';
-import { isAdminEmail } from '../utils/adminConfig';
+import { ADMIN_EMAIL, isAdminEmail } from '../utils/adminConfig';
 import {
   loadExamFontScale,
   saveExamFontScale,
@@ -89,9 +95,31 @@ interface ProfileViewProps {
     body: string;
   }) => Promise<void>;
   onDeleteNotification: (notifId: string) => Promise<void>;
+  userRequests: UserRequestItem[];
+  userRequestsLoading: boolean;
+  onSubmitUserRequest: (params: {
+    kind: UserRequestKind;
+    title: string;
+    details: string;
+    examMeta?: string;
+  }) => Promise<void>;
+  onRefreshUserRequests: () => Promise<void>;
+  onUpdateUserRequestStatus: (params: {
+    requestId: string;
+    status: UserRequestStatus;
+    adminNote?: string;
+  }) => Promise<void>;
+  onDeleteUserRequest: (requestId: string) => Promise<void>;
 }
 
-type ActiveSheet = null | 'target_exam' | 'edit_profile' | 'cloud_auth';
+type ActiveSheet = null | 'target_exam' | 'edit_profile' | 'cloud_auth' | 'request_sheet';
+
+const USER_REQUEST_BADGE: Record<UserRequestStatus, { label: string; className: string }> = {
+  open: { label: 'Open', className: 'bg-[#FFFBEB] text-[#B45309]' },
+  planned: { label: 'Planned', className: 'bg-[#EFF6FF] text-[#1D4ED8]' },
+  done: { label: 'Done', className: 'bg-[#ECFDF5] text-[#047857]' },
+  declined: { label: 'Closed', className: 'bg-[#F1F5F9] text-[#475569]' },
+};
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   prefs,
@@ -120,6 +148,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeletePyq,
   onPublishNotification,
   onDeleteNotification,
+  userRequests,
+  userRequestsLoading,
+  onSubmitUserRequest,
+  onRefreshUserRequests,
+  onUpdateUserRequestStatus,
+  onDeleteUserRequest,
 }) => {
   const [sheet, setSheet] = useState<ActiveSheet>(null);
   const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
@@ -136,8 +170,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [draftTargetYear, setDraftTargetYear] = useState(prefs.targetYear);
   const [draftTargetScore, setDraftTargetScore] = useState(prefs.targetScore);
 
+  // Request QP / Feature draft state
+  const [reqKind, setReqKind] = useState<UserRequestKind>('qp');
+  const [reqExamMeta, setReqExamMeta] = useState('');
+  const [reqTitle, setReqTitle] = useState('');
+  const [reqDetails, setReqDetails] = useState('');
+  const [reqBusy, setReqBusy] = useState(false);
+  const [reqFeedback, setReqFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   const isSignedIn = Boolean(authUser);
   const isAdmin = Boolean(authUser && isAdminEmail(authUser.email));
+  const myRequests = authUser
+    ? userRequests.filter((r) => r.requesterUid === authUser.uid)
+    : [];
+  const openRequestsCount = userRequests.filter((r) => r.status === 'open').length;
   const totalAnalysesCount =
     storageSummary.analysisCount + (storageSummary.offlineAnalysisCount ?? 0);
 
@@ -180,6 +226,79 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setDraftTargetScore(prefs.targetScore);
     setSheet('target_exam');
   };
+
+  const openRequestSheet = () => {
+    setReqFeedback(null);
+    setSheet('request_sheet');
+    if (authUser) {
+      void onRefreshUserRequests();
+    }
+  };
+
+  const handleRequestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReqFeedback(null);
+    if (!authUser) {
+      setReqFeedback({
+        type: 'error',
+        text: 'Sign in to send your request directly to the developer.',
+      });
+      return;
+    }
+    if (!reqTitle.trim() || !reqDetails.trim()) {
+      setReqFeedback({
+        type: 'error',
+        text: 'Please fill in both the title and details.',
+      });
+      return;
+    }
+    setReqBusy(true);
+    try {
+      await onSubmitUserRequest({
+        kind: reqKind,
+        title: reqTitle.trim(),
+        details: reqDetails.trim(),
+        examMeta: reqExamMeta.trim() || undefined,
+      });
+      setReqTitle('');
+      setReqDetails('');
+      setReqExamMeta('');
+      setReqFeedback({
+        type: 'success',
+        text:
+          reqKind === 'qp'
+            ? 'QP request sent to the developer! Track status below.'
+            : 'Feature suggestion sent to the developer! Track status below.',
+      });
+    } catch (err) {
+      setReqFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not send request. Please try again.',
+      });
+    } finally {
+      setReqBusy(false);
+    }
+  };
+
+  const requestMailtoHref = (() => {
+    const subject = `[${reqKind === 'qp' ? 'QP Request' : 'Feature Request'}] ${
+      reqTitle.trim() || 'JEE Main CBT App'
+    }`;
+    const body = [
+      `Type: ${reqKind === 'qp' ? 'Question Paper (QP)' : 'Feature / Improvement'}`,
+      reqExamMeta.trim()
+        ? `${reqKind === 'qp' ? 'Exam / Shift' : 'Area'}: ${reqExamMeta.trim()}`
+        : null,
+      `Title: ${reqTitle.trim() || '(not specified)'}`,
+      '',
+      reqDetails.trim() || '(add details here)',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return `mailto:${encodeURIComponent(ADMIN_EMAIL)}?subject=${encodeURIComponent(
+      subject
+    )}&body=${encodeURIComponent(body)}`;
+  })();
 
   const handleSelectFont = (scale: ExamFontScale) => {
     setFontScale(scale);
@@ -339,7 +458,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         <p className="text-xs leading-relaxed text-[#64748B]">
           {isSignedIn && prefs.storageMode === 'cloud'
-            ? 'Your papers, attempts, mistake notes, offline analyses, and preferences sync securely with Firebase Firestore.'
+            ? 'Auto-syncs silently in the background after exam submissions, imports, and mistake edits while staying instant offline.'
             : isSignedIn
               ? 'Signed in, currently saving to Local Device only. Switch to Cloud Sync anytime to push & pull with Firestore.'
               : '100% offline IndexedDB mode — no login required. Sign in anytime to sync across devices with Firebase.'}
@@ -400,6 +519,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           onDeletePyq={onDeletePyq}
           onPublishNotification={onPublishNotification}
           onDeleteNotification={onDeleteNotification}
+          userRequests={userRequests}
+          userRequestsLoading={userRequestsLoading}
+          onRefreshUserRequests={onRefreshUserRequests}
+          onUpdateUserRequestStatus={onUpdateUserRequestStatus}
+          onDeleteUserRequest={onDeleteUserRequest}
         />
       )}
 
@@ -464,6 +588,62 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <span
               className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
                 prefs.keyboardShortcutsEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Inline Default Rough Scratchpad Toggle (Default OFF) */}
+        <div className="flex items-center justify-between gap-3 border-t border-[#EEF2F8] pt-3.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-[#0F172A]">Default Rough Scratchpad</p>
+            <p className="text-xs text-[#64748B]">
+              Off by default. Enables an optional drawing pad in the exam header for rough work.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(prefs.defaultAllowScratchpad)}
+            aria-label="Toggle default rough scratchpad"
+            onClick={() =>
+              onUpdatePrefs({ defaultAllowScratchpad: !prefs.defaultAllowScratchpad })
+            }
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+              prefs.defaultAllowScratchpad ? 'bg-[#2563EB]' : 'bg-[#CBD5E1]'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                prefs.defaultAllowScratchpad ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Inline Soft Pacing Alert Toggle (Default ON) */}
+        <div className="flex items-center justify-between gap-3 border-t border-[#EEF2F8] pt-3.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-[#0F172A]">Soft Pacing Alert</p>
+            <p className="text-xs text-[#64748B]">
+              Gentle time badge after 2m 30s on one question during practice (off in Strict Mode).
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={prefs.softPacingAlertEnabled !== false}
+            aria-label="Toggle soft pacing alert"
+            onClick={() =>
+              onUpdatePrefs({ softPacingAlertEnabled: prefs.softPacingAlertEnabled === false })
+            }
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+              prefs.softPacingAlertEnabled !== false ? 'bg-[#2563EB]' : 'bg-[#CBD5E1]'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                prefs.softPacingAlertEnabled !== false ? 'translate-x-6' : 'translate-x-1'
               }`}
             />
           </button>
@@ -596,6 +776,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <button
             type="button"
+            onClick={openRequestSheet}
+            className="flex min-h-[58px] w-full items-center gap-3.5 px-5 py-3 text-left transition-colors hover:bg-[#F8FAFC]"
+          >
+            <MessageSquarePlus className="h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-[#0F172A]">Request QP or Feature</p>
+              <p className="text-xs text-[#64748B]">
+                Ask for a missing paper or suggest an app improvement
+              </p>
+            </div>
+            {(isAdmin ? openRequestsCount : myRequests.length) > 0 && (
+              <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#2563EB] tabular-nums">
+                {isAdmin ? openRequestsCount : myRequests.length}
+              </span>
+            )}
+            <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenBugReports}
             className="flex min-h-[56px] w-full items-center gap-3.5 px-5 py-3 text-left transition-colors hover:bg-[#F8FAFC]"
           >
@@ -645,12 +845,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <h3 className="font-display text-lg font-bold text-[#0F172A]">
                   {sheet === 'target_exam' && 'Target Exam & Score'}
                   {sheet === 'edit_profile' && 'Edit Profile'}
+                  {sheet === 'request_sheet' && 'Request QP or Feature'}
                   {sheet === 'cloud_auth' &&
                     (authMode === 'signup' ? 'Create Cloud Account' : 'Sign In to Cloud')}
                 </h3>
                 <button
                   type="button"
-                  disabled={authBusy}
+                  disabled={authBusy || reqBusy}
                   onClick={() => setSheet(null)}
                   aria-label="Close settings dialog"
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] disabled:opacity-50"
@@ -851,6 +1052,189 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </p>
                   </form>
                 )}
+
+                {sheet === 'request_sheet' && (
+                  <div className="space-y-4">
+                    <form
+                      id="user-request-form"
+                      onSubmit={(e) => void handleRequestSubmit(e)}
+                      className="space-y-3.5"
+                    >
+                      <div
+                        className="grid grid-cols-2 gap-1 rounded-2xl bg-[#EEF2F8] p-1"
+                        role="group"
+                        aria-label="Request type"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={reqKind === 'qp'}
+                          onClick={() => {
+                            setReqKind('qp');
+                            setReqFeedback(null);
+                          }}
+                          className={`min-h-[40px] rounded-xl px-2 text-xs font-semibold transition-all ${
+                            reqKind === 'qp'
+                              ? 'bg-white text-[#2563EB] shadow-2xs'
+                              : 'text-[#64748B] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          Question Paper (QP)
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={reqKind === 'feature'}
+                          onClick={() => {
+                            setReqKind('feature');
+                            setReqFeedback(null);
+                          }}
+                          className={`min-h-[40px] rounded-xl px-2 text-xs font-semibold transition-all ${
+                            reqKind === 'feature'
+                              ? 'bg-white text-[#2563EB] shadow-2xs'
+                              : 'text-[#64748B] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          Feature / Upgrade
+                        </button>
+                      </div>
+
+                      <label className="block text-xs font-semibold text-[#64748B]">
+                        {reqKind === 'qp' ? 'Paper Title' : 'Feature Title'}
+                        <input
+                          type="text"
+                          required
+                          maxLength={160}
+                          value={reqTitle}
+                          onFocus={scrollFieldIntoViewOnFocus}
+                          onChange={(e) => setReqTitle(e.target.value)}
+                          placeholder={
+                            reqKind === 'qp'
+                              ? 'e.g. JEE Main 2025 April Shift 2'
+                              : 'e.g. Formula sheet quick-view in review'
+                          }
+                          className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A]"
+                        />
+                      </label>
+
+                      <label className="block text-xs font-semibold text-[#64748B]">
+                        {reqKind === 'qp'
+                          ? 'Exam / Year / Shift (optional)'
+                          : 'App Area (optional)'}
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={reqExamMeta}
+                          onFocus={scrollFieldIntoViewOnFocus}
+                          onChange={(e) => setReqExamMeta(e.target.value)}
+                          placeholder={
+                            reqKind === 'qp'
+                              ? 'e.g. JEE Main · 2025 · 4 Apr S2'
+                              : 'e.g. Analysis, Live Exam, Mistake Notebook'
+                          }
+                          className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A]"
+                        />
+                      </label>
+
+                      <label className="block text-xs font-semibold text-[#64748B]">
+                        Details
+                        <textarea
+                          required
+                          rows={3}
+                          maxLength={2000}
+                          value={reqDetails}
+                          onFocus={scrollFieldIntoViewOnFocus}
+                          onChange={(e) => setReqDetails(e.target.value)}
+                          placeholder={
+                            reqKind === 'qp'
+                              ? 'Add any details such as subject-wise split, memory-based vs official, or answer key notes...'
+                              : 'Describe what would help you study or practice better...'
+                          }
+                          className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A]"
+                        />
+                      </label>
+
+                      {!isSignedIn && (
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] p-3 text-xs text-[#1E3A8A]">
+                          <p className="min-w-0 flex-1 font-medium leading-snug">
+                            Sign in to send directly to the developer&apos;s inbox and track replies.
+                          </p>
+                          <a
+                            href={requestMailtoHref}
+                            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-[#93C5FD] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#F8FBFF]"
+                          >
+                            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                            Email Instead
+                          </a>
+                        </div>
+                      )}
+
+                      {reqFeedback && (
+                        <p
+                          role="status"
+                          className={`rounded-xl p-2.5 text-xs font-medium ${
+                            reqFeedback.type === 'success'
+                              ? 'bg-[#ECFDF5] text-[#065F46]'
+                              : 'bg-[#FEF2F2] text-[#DC2626]'
+                          }`}
+                        >
+                          {reqFeedback.text}
+                        </p>
+                      )}
+                    </form>
+
+                    {isSignedIn && (
+                      <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-[#64748B]">
+                            My Submitted Requests ({myRequests.length})
+                          </h4>
+                          {userRequestsLoading && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2563EB]" aria-hidden="true" />
+                          )}
+                        </div>
+                        {myRequests.length === 0 ? (
+                          <p className="rounded-2xl bg-[#F8FAFC] p-3 text-xs text-[#64748B]">
+                            You haven&apos;t sent any requests yet.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {myRequests.map((req) => {
+                              const badge = USER_REQUEST_BADGE[req.status];
+                              return (
+                                <div
+                                  key={req.id}
+                                  className="rounded-2xl border border-[#E6ECF5] bg-[#F8FAFC] p-3 space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <span className="text-[10px] font-bold uppercase tracking-wide text-[#2563EB]">
+                                      {req.kind === 'qp' ? 'QP Request' : 'Feature'}
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badge.className}`}
+                                    >
+                                      {badge.label}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-bold text-[#0F172A] break-words">
+                                    {req.title}
+                                  </p>
+                                  <p className="text-[11px] text-[#475569] line-clamp-3">
+                                    {req.details}
+                                  </p>
+                                  {req.adminNote && (
+                                    <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1.5 text-[11px] text-[#1E3A8A]">
+                                      <span className="font-bold">Developer note:</span> {req.adminNote}
+                                    </div>
+                                  )}
+                                  <p className="text-[10px] text-[#94A3B8]">{req.relativeTime}</p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 3. Sticky Action Footer */}
@@ -909,6 +1293,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       Continue with Google
                     </button>
                   </>
+                )}
+
+                {sheet === 'request_sheet' && (
+                  isSignedIn ? (
+                    <button
+                      type="submit"
+                      form="user-request-form"
+                      disabled={reqBusy}
+                      className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] text-sm font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60"
+                    >
+                      {reqBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Send className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      {reqKind === 'qp' ? 'Send QP Request' : 'Send Feature Request'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={openCloudAuth}
+                      className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                    >
+                      <UserCheck className="h-4 w-4" aria-hidden="true" />
+                      Sign In to Send Directly
+                    </button>
+                  )
                 )}
               </div>
             </div>

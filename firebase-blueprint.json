@@ -209,6 +209,36 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["notifId", "badge", "title", "body", "createdBy", "createdAt", "updatedAt"]
+    },
+    "UserRequest": {
+      "title": "UserRequest",
+      "description": "Student-submitted request for a question paper (QP) or app feature, readable only by the requester and developer admin.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["qp", "feature"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "examMeta": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "planned", "done", "declined"] },
+        "requesterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requesterEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "kind",
+        "title",
+        "details",
+        "status",
+        "requesterUid",
+        "requesterName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -243,6 +273,10 @@
     "/developer_notifications/{notifId}": {
       "schema": { "$ref": "#/entities/DeveloperNotification" },
       "description": "Publicly readable developer announcements published exclusively by the developer admin."
+    },
+    "/user_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/UserRequest" },
+      "description": "Private QP and feature requests submitted by signed-in users and triaged by the developer admin."
     }
   }
 }

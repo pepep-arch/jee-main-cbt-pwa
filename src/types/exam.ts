@@ -381,6 +381,10 @@ export interface InProgressExam {
   durationSeconds: number;
   timerMode?: TimerMode;
   allowCalculator?: boolean;
+  allowScratchpad?: boolean;
+  softPacingAlert?: boolean;
+  pausedAt?: number | null;
+  totalPausedMs?: number;
   sectionRemainingSeconds?: Record<string, number>;
   lockedSections?: Record<string, boolean>;
   currentQuestionIndex: number;
@@ -604,6 +608,8 @@ export interface UserPreferences {
   targetScore: number;
   keyboardShortcutsEnabled: boolean;
   defaultTimerMode?: TimerMode;
+  defaultAllowScratchpad?: boolean;
+  softPacingAlertEnabled?: boolean;
   hasCompletedOnboarding: boolean;
   hasUsedSampleTemplates: boolean;
   readNotificationIds: string[];
@@ -668,6 +674,25 @@ export interface DeveloperNotification {
   title: string;
   body: string;
   createdAt: string;
+  relativeTime: string;
+}
+
+export type UserRequestKind = 'qp' | 'feature';
+export type UserRequestStatus = 'open' | 'planned' | 'done' | 'declined';
+
+export interface UserRequestItem {
+  id: string;
+  kind: UserRequestKind;
+  title: string;
+  details: string;
+  examMeta?: string;
+  status: UserRequestStatus;
+  requesterUid: string;
+  requesterName: string;
+  requesterEmail?: string;
+  adminNote?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
   relativeTime: string;
 }
 
