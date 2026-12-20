@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Bug, Check, Copy, Download, Send, Trash2, X } from 'lucide-react';
 import type { BugReport } from '../types/exam';
 import { dismissOverlaySilently, registerOverlayBackHandler } from '../utils/historyNav';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
   SUPPORT_EMAIL,
   buildAllBugReportsMailto,
@@ -30,6 +32,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  useBodyScrollLock(true);
 
   useEffect(() => {
     return registerOverlayBackHandler('bug-reports-drawer', () => {
@@ -66,9 +69,11 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
     window.setTimeout(() => setCopiedId((cur) => (cur === report.reportId ? null : cur)), 1800);
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/50"
+      className="fixed inset-0 z-[80] flex justify-end bg-slate-900/50"
       role="dialog"
       aria-modal="true"
       aria-label="Saved Bug Reports"
@@ -76,7 +81,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+      <div className="flex h-[100dvh] w-full max-w-md flex-col bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-[#0F2942] px-4 py-3.5 text-white shrink-0">
           <div className="flex items-center gap-2">
@@ -138,7 +143,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
         </div>
 
         {/* Reports List */}
-        <div className="exam-scroll-container flex-1 overflow-y-auto p-4">
+        <div className="exam-scroll-container min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           {reports.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-6 text-center">
               <p className="text-sm font-semibold text-slate-800">No bug reports logged yet</p>
@@ -232,6 +237,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

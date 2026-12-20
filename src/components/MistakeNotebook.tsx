@@ -21,6 +21,7 @@ import {
 } from '../utils/mistakeNotebook';
 import { formatDurationShort } from '../utils/scoring';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { MathContent } from './MathContent';
 
 interface MistakeNotebookProps {
@@ -71,6 +72,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   // Custom Mini-Test Generator Modal
   const [miniOpen, setMiniOpen] = useState(false);
+  useBodyScrollLock(miniOpen);
   const [miniSource, setMiniSource] = useState<MiniTestSource>('all');
   const [miniSubject, setMiniSubject] = useState<string>('All');
   const [miniChapter, setMiniChapter] = useState<string>('All');
@@ -760,22 +762,22 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         </div>
       )}
 
-      {/* Custom Mini-Test Generator Modal (Portaled at z-[70]) */}
+      {/* Custom Mini-Test Generator Modal (Portaled at z-[80]) */}
       {miniOpen &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+            className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Create Custom Mini-Test"
             onClick={() => setMiniOpen(false)}
           >
             <div
-              className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl space-y-4 sm:rounded-3xl"
+              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#EEF2F8] px-5 pt-4 pb-3">
                 <div>
                   <h3 className="font-display text-lg font-bold text-[#0F172A]">
                     Create Mini-Test
@@ -794,6 +796,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </button>
               </div>
 
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4 px-5 py-4">
               {/* Source */}
               <div className="space-y-1.5">
                 <p className="text-xs font-semibold text-[#64748B]">Question Source</p>
@@ -864,7 +867,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               {/* Question Count */}
               <div className="space-y-1.5">
                 <p className="text-xs font-semibold text-[#64748B]">Question Count</p>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {([10, 15, 20, 30] as MiniTestCount[]).map((cnt) => (
                     <button
                       key={cnt}
@@ -922,15 +925,19 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   : ''}
               </div>
 
-              <button
-                type="button"
-                disabled={miniPool.length === 0}
-                onClick={handleStartMiniTest}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.5)] transition-colors hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                Start Mini-Test ({Math.min(miniCount, miniPool.length)} Qs)
-              </button>
+              </div>
+
+              <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  disabled={miniPool.length === 0}
+                  onClick={handleStartMiniTest}
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.5)] transition-colors hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  Start Mini-Test ({Math.min(miniCount, miniPool.length)} Qs)
+                </button>
+              </div>
             </div>
           </div>,
           document.body

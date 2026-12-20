@@ -1,6 +1,8 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import type { Question, QuestionRuntimeState, TestPaper } from '../types/exam';
 import { getPaperSubjects } from '../utils/scoring';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface SubmitExamModalProps {
   paper: TestPaper;
@@ -19,6 +21,7 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
 }) => {
   const subjects = getPaperSubjects(paper);
   const useSubjects = subjects.length > 0;
+  useBodyScrollLock(true);
 
   const groups: Array<{ label: string; qs: Question[] }> = useSubjects
     ? subjects.map((subject) => ({
@@ -78,21 +81,26 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
     { total: 0, answered: 0, notAnswered: 0, marked: 0, ansAndMark: 0, notVisited: 0 }
   );
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-900/60 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="submit-exam-modal-title"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
-        <h2 id="submit-exam-modal-title" className="text-lg font-bold text-slate-900">
-          Confirm Test Submission
-        </h2>
-        <p className="mt-1 text-xs text-slate-600">{paper.title}</p>
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-xl">
+        <div className="shrink-0 border-b border-slate-100 px-5 pt-4 pb-3 sm:px-6">
+          <h2 id="submit-exam-modal-title" className="text-lg font-bold text-slate-900">
+            Confirm Test Submission
+          </h2>
+          <p className="mt-1 truncate text-xs text-slate-600">{paper.title}</p>
+        </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[480px] border-collapse text-left text-xs sm:text-sm">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6">
+          <div className="w-full max-w-full overflow-x-auto -mx-1 px-1">
+            <table className="w-full min-w-[480px] border-collapse text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
                 <th className="px-3 py-2.5">{useSubjects ? 'Subject' : 'Section'}</th>
@@ -146,23 +154,26 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
           (includes both Answered and Answered &amp; Marked for Review). Once submitted, answers cannot be modified.
         </p>
 
-        <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
+        </div>
+
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
           <button
             type="button"
             onClick={onReturn}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            className="min-h-[44px] flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:flex-none"
           >
             Return to Test
           </button>
           <button
             type="button"
             onClick={onConfirmSubmit}
-            className="rounded-lg bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803D]"
+            className="min-h-[44px] flex-1 rounded-lg bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803D] sm:flex-none"
           >
             Confirm &amp; Submit
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

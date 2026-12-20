@@ -76,7 +76,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
         </div>
       ) : (
         <div className="space-y-1.5">
-          <div className="overflow-x-auto">
+          <div className="w-full max-w-full overflow-x-auto -mx-1 px-1">
             <svg
               viewBox={`0 0 ${width} ${height}`}
               className="h-52 w-full min-w-[300px]"

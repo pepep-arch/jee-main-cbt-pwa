@@ -74,10 +74,10 @@ export const OpeningSplashDemo: React.FC<OpeningSplashDemoProps> = ({
   const SlideIcon = currentSlide?.icon;
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-5 py-10">
+    <div className="relative flex min-h-[100dvh] flex-col items-center justify-center overflow-y-auto overflow-x-clip px-5 pt-8 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
       <WaveBackdrop />
 
-      <div className="relative z-10 flex w-full max-w-md flex-col items-center">
+      <div className="relative z-10 my-auto flex w-full max-w-md flex-col items-center">
         {/* Concentric Soft-Blue Ripple Rings + Animated JEE Logo */}
         <motion.div
           initial={{ scale: 0.84, opacity: 0 }}

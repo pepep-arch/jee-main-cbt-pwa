@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, CloudUpload, FileJson2, Info, Loader2, X } from 'lucide-react';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 export interface ImportActionResult {
   ok: boolean;
@@ -35,6 +36,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
   const [busyLabel, setBusyLabel] = useState('Importing...');
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  useBodyScrollLock(true);
 
   useEffect(() => {
     return registerOverlayBackHandler('import-files-modal', () => {
@@ -82,7 +84,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Import Files"
@@ -91,7 +93,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-white px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_-12px_40px_-8px_rgba(15,23,42,0.2)] sm:rounded-3xl sm:p-6"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-[0_-12px_40px_-8px_rgba(15,23,42,0.2)] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Hidden file input strictly INSIDE stopPropagation container (fixes Android silent unmount!) */}
@@ -111,24 +113,29 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           }}
         />
 
-        {/* Drag handle pill on mobile */}
-        <div
-          className="mx-auto mb-3 h-1.5 w-11 rounded-full bg-[#CBD5E1] sm:hidden"
-          aria-hidden="true"
-        />
-
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="font-display text-xl font-bold text-[#0F172A]">Import Files</h2>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-            aria-label="Close import modal"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] disabled:opacity-50"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+        {/* Sticky Header */}
+        <div className="shrink-0 border-b border-[#EEF2F8] px-5 pt-3 pb-3">
+          {/* Drag handle pill on mobile */}
+          <div
+            className="mx-auto mb-2.5 h-1.5 w-11 rounded-full bg-[#CBD5E1] sm:hidden"
+            aria-hidden="true"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-bold text-[#0F172A]">Import Files</h2>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              aria-label="Close import modal"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] disabled:opacity-50"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
+
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
 
         {/* 2-Option Segmented Toggle */}
         <div
@@ -145,7 +152,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
               setMode('paper');
               setLocalError(null);
             }}
-            className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap sm:text-sm ${
+            className={`min-h-[42px] rounded-xl px-2 py-2 text-[11px] font-semibold transition-all whitespace-nowrap sm:px-3 sm:text-sm ${
               mode === 'paper'
                 ? 'bg-[#2563EB] text-white shadow-xs'
                 : 'text-[#475569] hover:text-[#0F172A]'
@@ -162,7 +169,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
               setMode('offline');
               setLocalError(null);
             }}
-            className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap sm:text-sm ${
+            className={`min-h-[42px] rounded-xl px-2 py-2 text-[11px] font-semibold transition-all whitespace-nowrap sm:px-3 sm:text-sm ${
               mode === 'offline'
                 ? 'bg-[#2563EB] text-white shadow-xs'
                 : 'text-[#475569] hover:text-[#0F172A]'
@@ -288,6 +295,28 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
             </p>
           </div>
         )}
+        </div>
+
+        {/* Sticky Action Footer */}
+        <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLocalError(null);
+              fileInputRef.current?.click();
+            }}
+            className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.55)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-65"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileJson2 className="h-4 w-4" aria-hidden="true" />
+            )}
+            {busy ? busyLabel : 'Choose .json File'}
+          </button>
+        </div>
       </div>
     </div>,
     document.body

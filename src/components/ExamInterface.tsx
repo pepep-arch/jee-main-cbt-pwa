@@ -1881,7 +1881,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           aria-label="Test subjects"
           className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
         >
-          <div className="flex items-center gap-2 overflow-x-auto">
+          <div className="flex items-center gap-1.5 overflow-x-auto sm:gap-2">
             {subjectProgress.map(({ subject, answeredCount, total }) => {
               const isActive = session.activeSubject === subject;
               return (
@@ -1889,7 +1889,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   key={subject}
                   type="button"
                   onClick={() => switchSubject(subject)}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[11px] font-semibold transition-colors sm:gap-2 sm:px-3.5 sm:text-sm whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-[#1E3A8A] text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -1897,7 +1897,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 >
                   <span>{subject}</span>
                   <span
-                    className={`font-mono text-xs tabular-nums ${
+                    className={`font-mono text-[11px] tabular-nums sm:text-xs ${
                       isActive ? 'text-blue-100' : 'text-slate-500'
                     }`}
                   >
@@ -2015,35 +2015,35 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
 
           {/* Sticky Bottom Action Bar */}
-          <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white px-3 py-2 sm:px-5 sm:py-3">
-            <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+          <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white px-2.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-5 sm:py-3">
+            <div className="mx-auto grid max-w-4xl grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
               <button
                 type="button"
                 onClick={() => commitQuestionAction('clear', false)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
               >
                 Clear Response
               </button>
 
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save_and_mark', true)}
-                  className="rounded-lg bg-[#D97706] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[40px] rounded-lg bg-[#D97706] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
                   Save &amp; Mark
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('mark_for_review', true)}
-                  className="rounded-lg bg-[#2563EB] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[40px] rounded-lg bg-[#2563EB] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
                   Mark &amp; Next
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save', true)}
-                  className="rounded-lg bg-[#16A34A] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#15803D] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[40px] rounded-lg bg-[#16A34A] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#15803D] sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
                   Save &amp; Next
                 </button>
@@ -2064,12 +2064,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       {mobileDrawerOpen && (
         <div
-          className="palette-drawer-backdrop fixed inset-0 z-50 justify-end bg-slate-900/50"
+          className="palette-drawer-backdrop fixed inset-0 z-[80] justify-end bg-slate-900/50"
           role="dialog"
           aria-modal="true"
           aria-label="Question Palette Drawer"
         >
-          <div className="flex h-full w-80 max-w-[88vw] flex-col bg-white shadow-2xl">
+          <div className="flex h-[100dvh] w-80 max-w-[88vw] flex-col bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#1E3A8A] px-4 py-3 text-white">
               <span className="text-sm font-bold">Question Palette</span>
               <button

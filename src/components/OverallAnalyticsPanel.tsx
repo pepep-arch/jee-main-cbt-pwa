@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion, MotionConfig } from 'motion/react';
 import { ArrowRight, BarChart3, TrendingUp } from 'lucide-react';
 import type { ExamAttempt } from '../types/exam';
 import {
@@ -91,7 +92,7 @@ const SubjectMiniTrendChart: React.FC<{
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="w-full max-w-full overflow-x-auto -mx-1 px-1">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-40 w-full min-w-[320px]"
@@ -233,9 +234,12 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
     );
   }
 
+  const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
   return (
+    <MotionConfig reducedMotion="user">
     <div className="space-y-5 ui-fade-in">
-      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 transition-shadow duration-200 hover:shadow-md sm:p-6 space-y-5">
         {/* Header + Scope Switcher */}
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
@@ -284,7 +288,13 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
 
         {/* Summary KPI Strip */}
         {safeScope === 'All' ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <motion.div
+            key="scope-all"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: EASE_OUT }}
+            className="grid grid-cols-2 gap-4 sm:grid-cols-4"
+          >
             <div>
               <p className="text-xs text-slate-500">Avg Score %</p>
               <p className="mt-1 font-mono text-2xl font-bold text-[#1E3A8A] tabular-nums">
@@ -333,10 +343,16 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
                 </p>
               )}
             </div>
-          </div>
+          </motion.div>
         ) : (
           activeSubjectSummary && (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <motion.div
+              key={`scope-${activeSubjectSummary.subject}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: EASE_OUT }}
+              className="grid grid-cols-2 gap-4 sm:grid-cols-4"
+            >
               <div>
                 <p className="text-xs text-slate-500">{activeSubjectSummary.subject} Score</p>
                 <p className="mt-1 font-mono text-2xl font-bold text-[#1E3A8A] tabular-nums">
@@ -386,7 +402,7 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
                   </button>
                 )}
               </div>
-            </div>
+            </motion.div>
           )
         )}
 
@@ -394,29 +410,44 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
         {safeScope === 'All' && hasAnySubjects && (
           <div className="space-y-2.5 border-t border-slate-100 pt-4">
             <h3 className="text-xs font-bold text-slate-700">Subject Comparison</h3>
-            <div className="divide-y divide-slate-100">
-              {analytics.subjectRows.map((subj) => (
-                <div
+            <div className="space-y-1">
+              {analytics.subjectRows.map((subj, idx) => (
+                <motion.div
                   key={subj.subject}
-                  className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-4"
+                  initial={{ opacity: 0, x: -8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{
+                    duration: 0.3,
+                    delay: Math.min(idx * 0.05, 0.3),
+                    ease: EASE_OUT,
+                  }}
+                  className="group flex flex-col gap-2 rounded-xl px-2.5 py-2.5 transition-all duration-150 hover:bg-blue-50/55 hover:shadow-2xs sm:flex-row sm:items-center sm:gap-4"
                 >
                   <button
                     type="button"
                     onClick={() => setSelectedScope(subj.subject)}
-                    className="w-36 shrink-0 text-left text-sm font-semibold text-slate-900 hover:text-[#1E3A8A] transition-colors truncate"
+                    className="w-36 shrink-0 text-left text-sm font-semibold text-slate-900 transition-colors group-hover:text-[#1E3A8A] truncate"
                   >
                     {subj.subject}
                   </button>
-                  <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${bandBarColor(
-                        subj.band
-                      )}`}
-                      style={{ width: `${Math.max(2, Math.min(100, subj.accuracy))}%` }}
+                  <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100 transition-transform duration-150 group-hover:scale-y-125">
+                    <motion.div
+                      className={`h-full rounded-full ${bandBarColor(subj.band)}`}
+                      style={{
+                        width: `${Math.max(2, Math.min(100, subj.accuracy))}%`,
+                        transformOrigin: 'left center',
+                      }}
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{
+                        duration: 0.55,
+                        delay: 0.08 + Math.min(idx * 0.06, 0.35),
+                        ease: EASE_OUT,
+                      }}
                     />
                   </div>
                   <div className="flex shrink-0 items-center gap-3 font-mono text-xs tabular-nums text-slate-600">
-                    <span className={`font-bold ${bandColorClass(subj.band)}`}>
+                    <span className={`font-bold transition-transform duration-150 group-hover:scale-105 ${bandColorClass(subj.band)}`}>
                       {subj.accuracy.toFixed(1)}% acc
                     </span>
                     <span>
@@ -426,7 +457,7 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
                       {formatDurationShort(subj.avgTimePerQuestionSec)}/Q
                     </span>
                   </div>
-                </div>
+                </motion.div>
               ))}
             </div>
           </div>
@@ -496,7 +527,7 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
             </div>
           </div>
 
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-4 w-full max-w-full overflow-x-auto -mx-1 px-1">
             {resolvedDimension === 'chapters' ? (
               <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
                 <thead>
@@ -611,5 +642,6 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
         </section>
       )}
     </div>
+    </MotionConfig>
   );
 };

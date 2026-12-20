@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { BugReport, BugReportCategory, BugReportContext } from '../types/exam';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { SUPPORT_EMAIL, buildBugReportMailto } from '../utils/bugReportEmail';
 
 export const BUG_REPORT_CATEGORIES: ReadonlyArray<{
@@ -83,6 +84,8 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
     }),
     [context]
   );
+
+  useBodyScrollLock(true);
 
   useEffect(() => {
     return registerOverlayBackHandler('bug-report-modal', () => {
@@ -169,7 +172,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
 
   const modal = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-900/55 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="bug-report-modal-title"
@@ -177,7 +180,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#0F2942] px-5 py-3.5 text-white shrink-0">
           <div className="flex items-center gap-2 min-w-0">

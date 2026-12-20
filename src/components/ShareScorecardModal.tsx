@@ -4,6 +4,7 @@ import { Download, Loader2, Share2, X } from 'lucide-react';
 import type { ExamAttempt } from '../types/exam';
 import { formatDurationShort } from '../utils/scoring';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface ShareScorecardModalProps {
   attempt: ExamAttempt;
@@ -261,10 +262,12 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
       ctx.fillStyle = '#EEF2F8';
       ctx.fill();
 
-      const fillPct = Math.max(0.03, Math.min(1, s.accuracy / 100));
-      drawRoundedRect(ctx, cardX + 52, barY + 16, trackW * fillPct, 20, 10);
-      ctx.fillStyle = s.accuracy >= 70 ? '#10B981' : s.accuracy >= 45 ? '#F59E0B' : '#EF4444';
-      ctx.fill();
+      if (s.accuracy > 0) {
+        const fillPct = Math.max(0.03, Math.min(1, s.accuracy / 100));
+        drawRoundedRect(ctx, cardX + 52, barY + 16, trackW * fillPct, 20, 10);
+        ctx.fillStyle = s.accuracy >= 70 ? '#10B981' : s.accuracy >= 45 ? '#F59E0B' : '#EF4444';
+        ctx.fill();
+      }
 
       barY += 74;
     }
@@ -299,6 +302,7 @@ export const ShareScorecardModal: React.FC<ShareScorecardModalProps> = ({ attemp
   const [pngBlob, setPngBlob] = useState<Blob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useBodyScrollLock(true);
 
   useEffect(() => {
     const unregister = registerOverlayBackHandler('share-scorecard-modal', onClose);
@@ -375,17 +379,17 @@ export const ShareScorecardModal: React.FC<ShareScorecardModalProps> = ({ attemp
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0F172A]/55 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/55 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Shareable Scorecard PNG"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl space-y-4"
+        className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#EEF2F8] px-5 pt-5 pb-3">
           <div>
             <h2 className="font-display text-lg font-bold text-[#0F172A]">Share Scorecard</h2>
             <p className="text-xs text-[#64748B]">Branded PNG ready to save or share</p>
@@ -400,30 +404,32 @@ export const ShareScorecardModal: React.FC<ShareScorecardModalProps> = ({ attemp
           </button>
         </div>
 
-        <div className="overflow-hidden rounded-2xl border border-[#E6ECF5] bg-[#F4F7FC]">
-          {error ? (
-            <p className="p-6 text-center text-xs font-medium text-[#DC2626]">{error}</p>
-          ) : previewUrl ? (
-            <img
-              src={previewUrl}
-              alt={`${attempt.paperTitle} scorecard preview`}
-              className="block h-auto w-full"
-            />
-          ) : (
-            <div className="flex h-72 items-center justify-center gap-2 text-xs font-semibold text-[#64748B]">
-              <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" aria-hidden="true" />
-              Generating scorecard...
-            </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-3">
+          <div className="overflow-hidden rounded-2xl border border-[#E6ECF5] bg-[#F4F7FC]">
+            {error ? (
+              <p className="p-6 text-center text-xs font-medium text-[#DC2626]">{error}</p>
+            ) : previewUrl ? (
+              <img
+                src={previewUrl}
+                alt={`${attempt.paperTitle} scorecard preview`}
+                className="block h-auto w-full"
+              />
+            ) : (
+              <div className="flex h-72 items-center justify-center gap-2 text-xs font-semibold text-[#64748B]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" aria-hidden="true" />
+                Generating scorecard...
+              </div>
+            )}
+          </div>
+
+          {notice && (
+            <p className="rounded-xl bg-[#ECFDF5] px-3 py-2 text-center text-xs font-medium text-[#065F46]">
+              {notice}
+            </p>
           )}
         </div>
 
-        {notice && (
-          <p className="rounded-xl bg-[#ECFDF5] px-3 py-2 text-center text-xs font-medium text-[#065F46]">
-            {notice}
-          </p>
-        )}
-
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="shrink-0 grid grid-cols-2 gap-2.5 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           <button
             type="button"
             disabled={!previewUrl}

@@ -170,7 +170,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onStartPractising }) =
   const currentSelected = selectedOptions[activeSample.subject] ?? activeSample.selectedKey;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F4F6F8] text-slate-900">
+    <div className="flex min-h-[100dvh] flex-col bg-[#F4F6F8] text-slate-900">
       {/* Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-6 sm:py-3">

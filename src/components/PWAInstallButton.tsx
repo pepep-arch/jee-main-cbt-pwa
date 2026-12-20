@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  useBodyScrollLock(showIOSGuide);
 
   if (isInstalled) return null;
 
@@ -33,42 +36,49 @@ export const PWAInstallButton: React.FC = () => {
           Install PWA
         </button>
 
-        {showIOSGuide && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ios-install-title"
-          >
-            <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-              <div className="flex items-start justify-between gap-2">
-                <h3 id="ios-install-title" className="text-base font-bold text-slate-900">
-                  Install JEE Main CBT on iOS
-                </h3>
+        {showIOSGuide &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="ios-install-title"
+              onClick={() => setShowIOSGuide(false)}
+            >
+              <div
+                className="w-full max-w-sm rounded-t-3xl border border-slate-200 bg-white p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-xl sm:rounded-xl sm:pb-6"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <h3 id="ios-install-title" className="text-base font-bold text-slate-900">
+                    Install JEE Main CBT on iOS
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(false)}
+                    aria-label="Close iOS install instructions"
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-600">
+                  <li>Tap the <strong>Share</strong> icon in your Safari toolbar.</li>
+                  <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+                  <li>Launch <strong>JEE CBT</strong> from your home screen for 100% offline mock exams.</li>
+                </ol>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  aria-label="Close iOS install instructions"
-                  className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  className="mt-5 min-h-[44px] w-full rounded-lg bg-[#1E3A8A] py-2.5 text-sm font-semibold text-white hover:bg-[#172D6E]"
                 >
-                  <X className="h-4 w-4" />
+                  Done
                 </button>
               </div>
-              <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-600">
-                <li>Tap the <strong>Share</strong> icon in your Safari toolbar.</li>
-                <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-                <li>Launch <strong>JEE CBT</strong> from your home screen for 100% offline mock exams.</li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="mt-5 w-full rounded-lg bg-[#1E3A8A] py-2.5 text-sm font-semibold text-white hover:bg-[#172D6E]"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
       </>
     );
   }

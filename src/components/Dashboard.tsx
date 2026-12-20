@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { motion, MotionConfig } from 'motion/react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -14,8 +15,10 @@ import {
   Clock,
   Cloud,
   FileDown,
+  FileText,
   FileUp,
   Layers,
+  Loader2,
   RotateCcw,
   Settings,
   Smartphone,
@@ -53,6 +56,7 @@ import {
   getTimeGreeting,
 } from '../utils/appPrefs';
 import {
+  buildCombinedSubjectBreakdown,
   buildCombinedTrendPoints,
   computeCombinedDashboardMetrics,
 } from '../utils/offlineAnalysis';
@@ -61,6 +65,8 @@ import {
   computeCrossAttemptAnalytics,
   filterCombinedByTimeWindow,
 } from '../utils/analytics';
+import { exportAnalyticsSummaryPdfReport } from '../utils/pdfReport';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
   computeSubjectOrderInsights,
   computeTimeSinkTraps,
@@ -238,11 +244,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     { kind: 'paper' | 'attempt' | 'offline'; id: string; label: string } | null
   >(null);
   const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
 
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
   const testsMenuRef = useRef<HTMLDivElement>(null);
+
+  useBodyScrollLock(fourthStatPickerOpen || Boolean(confirmDelete));
 
   useEffect(() => {
     if (!confirmDelete) return;
@@ -278,6 +288,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [windowedAttempts]
   );
 
+  const subjectViews = useMemo(
+    () => buildCombinedSubjectBreakdown(windowedAttempts, windowedOffline),
+    [windowedAttempts, windowedOffline]
+  );
+
   const metrics = useMemo(
     () => computeCombinedDashboardMetrics(windowedAttempts, windowedOffline),
     [windowedAttempts, windowedOffline]
@@ -297,6 +312,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
     () => computeSubjectOrderInsights(windowedAttempts),
     [windowedAttempts]
   );
+
+  const handleExportSummaryPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    setPdfNotice(null);
+    try {
+      const outcome = await exportAnalyticsSummaryPdfReport({
+        displayName: userPrefs.displayName,
+        timeWindow,
+        metrics,
+        crossAnalytics,
+        subjectViews,
+        timeSinks: timeSinkSummary,
+        attempts: windowedAttempts,
+        offlineAnalyses: windowedOffline,
+      });
+      setPdfNotice(outcome === 'shared' ? 'PDF ready to share' : 'PDF report downloaded');
+      window.setTimeout(() => setPdfNotice(null), 3000);
+    } catch {
+      setPdfNotice('Could not generate PDF');
+      window.setTimeout(() => setPdfNotice(null), 3000);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const combinedHistory = useMemo(() => {
     const items: Array<
@@ -351,7 +391,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-[#F4F7FC] text-[#0F172A]">
+    <div className="relative flex min-h-[100dvh] flex-col bg-[#F4F7FC] text-[#0F172A]">
       <WaveBackdrop />
 
       {/* Hidden File Inputs */}
@@ -449,7 +489,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </header>
 
       {/* Main Content Area */}
-      <main className="relative z-10 mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 pb-28 pt-5 sm:px-6">
+      <main className="relative z-10 mx-auto w-full min-w-0 max-w-5xl flex-1 space-y-5 px-4 pt-5 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:px-6">
         {/* Feedback Banner */}
         {feedbackMessage && (
           <div
@@ -548,8 +588,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* TAB: ANALYSIS — OVERALL (Default Home View, Ref: Screen 2) */}
         {bottomTab === 'analysis' && analysisView === 'overall' && (
+          <MotionConfig reducedMotion="user">
           <div className="space-y-5 ui-fade-in">
-            {/* Greeting Banner + Time-Window Selector */}
+            {/* Greeting Banner + Time-Window Selector + Export PDF */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
@@ -557,49 +598,77 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </h1>
                 <p className="mt-1 text-sm text-[#64748B]">{dateLabel}</p>
               </div>
-              <div
-                role="tablist"
-                aria-label="Analysis time window"
-                className="inline-flex w-fit items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-1 shadow-2xs"
-              >
-                {(
-                  [
-                    { key: 'all', label: 'All Time' },
-                    { key: 'last_5', label: 'Last 5 Tests' },
-                    { key: 'last_30_days', label: 'Last 30 Days' },
-                  ] as const
-                ).map((opt) => {
-                  const active = timeWindow === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setTimeWindow(opt.key)}
-                      className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors whitespace-nowrap sm:text-xs ${
-                        active
-                          ? 'bg-[#2563EB] text-white shadow-xs'
-                          : 'text-[#475569] hover:text-[#0F172A]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Analysis time window"
+                  className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[#DCE5F2] bg-white p-1 shadow-2xs sm:rounded-full"
+                >
+                  {(
+                    [
+                      { key: 'all', label: 'All Time' },
+                      { key: 'last_5', label: 'Last 5 Tests' },
+                      { key: 'last_30_days', label: 'Last 30 Days' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = timeWindow === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setTimeWindow(opt.key)}
+                        className={`min-h-[34px] rounded-full px-2.5 text-[11px] font-semibold transition-all duration-150 whitespace-nowrap sm:px-3 sm:text-xs ${
+                          active
+                            ? 'bg-[#2563EB] text-white shadow-xs'
+                            : 'text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {metrics.totalAttempts > 0 && (
+                  <button
+                    type="button"
+                    disabled={exportingPdf}
+                    onClick={() => void handleExportSummaryPdf()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 text-xs font-semibold text-[#1E3A8A] shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:border-[#93C5FD] hover:bg-[#DBEAFE] hover:shadow-xs disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {exportingPdf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {exportingPdf ? 'Exporting...' : pdfNotice ?? 'Export PDF'}
+                  </button>
+                )}
               </div>
             </div>
 
             {/* 2x2 KPI Stats Grid */}
             <section aria-label="Performance summary metrics" className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-              <div className="app-card rounded-3xl p-4 sm:p-5">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] sm:p-5"
+              >
                 <p className="text-xs font-medium text-[#64748B] sm:text-sm">Total Attempts</p>
                 <p className="mt-2 font-display text-2xl font-bold text-[#0F172A] tabular-nums sm:text-3xl">
                   {metrics.totalAttempts}
                 </p>
-              </div>
+              </motion.div>
 
-              <div className="app-card rounded-3xl p-4 sm:p-5">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#BFDBFE] hover:shadow-[0_10px_24px_-10px_rgba(37,99,235,0.16)] sm:p-5"
+              >
                 <p className="text-xs font-medium text-[#64748B] sm:text-sm">Avg. Score</p>
                 <p className="mt-2 font-display text-2xl font-bold text-[#2563EB] tabular-nums sm:text-3xl">
                   {metrics.avgScore !== null ? (
@@ -611,16 +680,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     '—'
                   )}
                 </p>
-              </div>
+              </motion.div>
 
-              <div className="app-card rounded-3xl p-4 sm:p-5">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#A7F3D0] hover:shadow-[0_10px_24px_-10px_rgba(16,185,129,0.16)] sm:p-5"
+              >
                 <p className="text-xs font-medium text-[#64748B] sm:text-sm">Avg. Accuracy</p>
                 <p className="mt-2 font-display text-2xl font-bold text-[#10B981] tabular-nums sm:text-3xl">
                   {metrics.totalAttempts > 0 ? `${metrics.avgAccuracy.toFixed(1)}%` : '0.0%'}
                 </p>
-              </div>
+              </motion.div>
 
-              <div className="app-card relative rounded-3xl p-4 sm:p-5">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                className="app-card relative rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] sm:p-5"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-xs font-medium text-[#64748B] sm:text-sm">{fourthStatLabel}</p>
                   <button
@@ -635,7 +714,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <p className="mt-1.5 font-display text-2xl font-bold text-[#0F172A] tabular-nums sm:text-3xl">
                   {fourthStatValue}
                 </p>
-              </div>
+              </motion.div>
             </section>
 
             {/* Overall Performance Dual-Line/Area Card */}
@@ -683,11 +762,118 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </section>
 
+            {/* Subject Score Breakdown Cards (with animated mastery bars & hover lift) */}
+            {subjectViews.length > 0 && (
+              <motion.section
+                key={`subj-breakdown-${timeWindow}`}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                    Subject Score Breakdown
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setAnalysisView('subject')}
+                    className="text-xs font-semibold text-[#2563EB] transition-colors hover:text-[#1E3A8A] hover:underline"
+                  >
+                    Open Topic Drilldown
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {subjectViews.map((sv, idx) => {
+                    const barCls =
+                      sv.accuracy >= 75
+                        ? 'bg-[#10B981]'
+                        : sv.accuracy >= 50
+                          ? 'bg-[#F59E0B]'
+                          : 'bg-[#EF4444]';
+                    const txtCls =
+                      sv.accuracy >= 75
+                        ? 'text-[#059669]'
+                        : sv.accuracy >= 50
+                          ? 'text-[#D97706]'
+                          : 'text-[#DC2626]';
+                    return (
+                      <motion.button
+                        key={sv.subject}
+                        type="button"
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.32,
+                          delay: Math.min(idx * 0.06, 0.24),
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        whileHover={{ y: -3 }}
+                        whileTap={{ scale: 0.99 }}
+                        onClick={() => setAnalysisView('subject')}
+                        className="group app-card rounded-3xl p-4 text-left transition-all duration-200 hover:border-[#BFDBFE] hover:shadow-[0_12px_28px_-10px_rgba(37,99,235,0.2)] sm:p-5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="truncate font-display text-sm font-bold text-[#0F172A] transition-colors group-hover:text-[#1E3A8A] sm:text-base">
+                            {sv.subject}
+                          </span>
+                          <span className={`shrink-0 font-mono text-xs font-bold tabular-nums ${txtCls}`}>
+                            {Math.round(sv.accuracy)}%
+                          </span>
+                        </div>
+                        <div className="mt-2 flex items-baseline justify-between gap-2">
+                          <span className="font-display text-xl font-bold text-[#2563EB] tabular-nums">
+                            {sv.score}
+                            <span className="text-xs font-semibold text-[#64748B]">/{sv.maxMarks}</span>
+                          </span>
+                          {sv.accuracyDelta !== null && Math.abs(sv.accuracyDelta) >= 1 && (
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                                sv.accuracyDelta > 0
+                                  ? 'bg-[#ECFDF5] text-[#059669]'
+                                  : 'bg-[#FEF2F2] text-[#DC2626]'
+                              }`}
+                            >
+                              {sv.accuracyDelta > 0 ? '↑' : '↓'} {Math.abs(Math.round(sv.accuracyDelta))}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#EEF2F8] transition-transform duration-150 group-hover:scale-y-125">
+                          <motion.div
+                            className={`h-full rounded-full ${barCls}`}
+                            style={{
+                              width: `${Math.max(4, Math.min(100, sv.accuracy))}%`,
+                              transformOrigin: 'left center',
+                            }}
+                            initial={{ scaleX: 0 }}
+                            animate={{ scaleX: 1 }}
+                            transition={{
+                              duration: 0.55,
+                              delay: 0.08 + Math.min(idx * 0.07, 0.28),
+                              ease: [0.16, 1, 0.3, 1],
+                            }}
+                          />
+                        </div>
+                        <p className="mt-2 text-[11px] font-medium text-[#64748B] tabular-nums">
+                          {sv.attempted}/{sv.totalQuestions} attempted · {sv.missedCount} missed
+                        </p>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </motion.section>
+            )}
+
             {/* Negative-Marking Leak & Speed-vs-Accuracy Quadrant */}
             {windowedAttempts.length > 0 && (
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {/* Negative-Marking Leak Card */}
-                <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                <motion.section
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+                  className="app-card rounded-3xl p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#FECDD3] hover:shadow-[0_12px_28px_-10px_rgba(225,29,72,0.14)] sm:p-6 space-y-3.5"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FFF1F2] text-[#E11D48]">
@@ -762,10 +948,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       )}
                     </>
                   )}
-                </section>
+                </motion.section>
 
                 {/* Speed vs. Accuracy Quadrant Summary */}
-                <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                <motion.section
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+                  className="app-card rounded-3xl p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#BFDBFE] hover:shadow-[0_12px_28px_-10px_rgba(37,99,235,0.14)] sm:p-6 space-y-3.5"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
@@ -828,7 +1019,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           (q.count / Math.max(1, crossAnalytics.quadrants.totalClassified)) * 100
                         );
                         return (
-                          <div key={q.label} className={`rounded-2xl border p-3.5 ${q.box}`}>
+                          <div
+                            key={q.label}
+                            className={`rounded-2xl border p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xs ${q.box}`}
+                          >
                             <p className={`text-[11px] font-bold ${q.txt}`}>{q.label}</p>
                             <div className="mt-1 flex items-baseline justify-between gap-1">
                               <span className={`font-display text-2xl font-bold tabular-nums ${q.num}`}>
@@ -844,7 +1038,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       })}
                     </div>
                   )}
-                </section>
+                </motion.section>
               </div>
             )}
 
@@ -878,7 +1072,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </p>
                 ) : (
                   <>
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       <div className="rounded-2xl bg-[#F8FAFC] p-3 text-center">
                         <p className="font-display text-xl font-bold text-[#DC2626] tabular-nums">
                           {timeSinkSummary.trapCount}
@@ -1077,7 +1271,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               </p>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
                               <button
                                 type="button"
                                 onClick={() => onReviewAttempt(attempt)}
@@ -1219,6 +1413,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               )}
             </section>
           </div>
+          </MotionConfig>
         )}
 
         {/* TAB: ANALYSIS — SUBJECT-WISE DRILLDOWN (Ref: Screen 4) */}
@@ -1300,7 +1495,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Strictly 3-Tab Docked White Bottom Navigation Bar + Floating Tests Popup Menu */}
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#E6ECF5] bg-white/95 backdrop-blur-md"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#E6ECF5] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
       >
         <div className="relative mx-auto grid h-[68px] max-w-5xl grid-cols-3 items-center px-3 sm:px-6">
           {/* Floating 3-option Pop-up Menu directly above Tests tab (Ref: Screen 3) */}
@@ -1443,7 +1638,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
             role="dialog"
             aria-modal="true"
             aria-label="Customize 4th Stat Card"
@@ -1492,7 +1687,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-delete-title"

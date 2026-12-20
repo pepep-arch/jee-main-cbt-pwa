@@ -10,7 +10,9 @@ import {
   ChevronUp,
   Clock,
   FileDown,
+  FileText,
   FileUp,
+  Loader2,
   Share2,
   ShieldAlert,
   Star,
@@ -36,6 +38,7 @@ import {
 } from '../utils/scoring';
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
 import { buildMistakeMetaId } from '../utils/mistakeNotebook';
+import { exportAttemptPdfReport } from '../utils/pdfReport';
 import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
@@ -101,6 +104,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   } | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
   const [timeSubjectFilter, setTimeSubjectFilter] = useState<'All' | SubjectName>('All');
@@ -343,7 +347,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F8] pb-12">
+    <div className="min-h-[100dvh] bg-[#F4F6F8] pb-[calc(3rem+env(safe-area-inset-bottom))]">
       <input
         ref={analysisInputRef}
         type="file"
@@ -415,6 +419,27 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             >
               <Share2 className="h-3.5 w-3.5" />
               Share PNG
+            </button>
+            <button
+              type="button"
+              disabled={exportingPdf}
+              onClick={async () => {
+                if (exportingPdf) return;
+                setExportingPdf(true);
+                try {
+                  await exportAttemptPdfReport(attempt);
+                } finally {
+                  setExportingPdf(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-[#1E3A8A] transition-all hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap"
+            >
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5" />
+              )}
+              {exportingPdf ? 'Exporting...' : 'Export PDF'}
             </button>
             <button
               type="button"
@@ -558,7 +583,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
               {/* Dynamic Subject Breakdown Table (hidden when flat/uncategorized test has no subjects) */}
               {attempt.subjectStats.length > 0 && (
-                <div className="mt-5 overflow-x-auto">
+                <div className="mt-5 w-full max-w-full overflow-x-auto -mx-1 px-1">
                   <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
@@ -785,7 +810,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-4 max-h-80 overflow-auto">
+                <div className="mt-4 max-h-80 w-full max-w-full overflow-auto -mx-1 px-1">
                   {resolvedBreakdownTab === 'chapters' && (
                     <table className="w-full min-w-[540px] border-collapse text-left text-xs sm:text-sm">
                       <thead>
@@ -1321,7 +1346,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               </div>
 
               {/* Desktop Table */}
-              <div className="mt-4 hidden overflow-x-auto md:block">
+              <div className="mt-4 hidden w-full max-w-full overflow-x-auto -mx-1 px-1 md:block">
                 <table className="w-full min-w-[700px] border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">

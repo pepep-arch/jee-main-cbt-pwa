@@ -5,13 +5,16 @@
  * 1. Add `VITE_ADMIN_EMAIL="you@example.com"` to your environment / AI Studio Secrets / `.env.local`.
  * 2. Keep the matching email inside `isAdmin()` in `firestore.rules` and redeploy rules.
  */
+const FALLBACK_ADMIN_EMAIL = 'suv.22012010@gmail.com';
+
 export const ADMIN_EMAIL: string = (() => {
   try {
     const envVal = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
       ?.VITE_ADMIN_EMAIL;
-    return typeof envVal === 'string' ? envVal.trim().toLowerCase() : '';
+    const cleaned = typeof envVal === 'string' ? envVal.trim().toLowerCase() : '';
+    return cleaned || FALLBACK_ADMIN_EMAIL;
   } catch {
-    return '';
+    return FALLBACK_ADMIN_EMAIL;
   }
 })();
 

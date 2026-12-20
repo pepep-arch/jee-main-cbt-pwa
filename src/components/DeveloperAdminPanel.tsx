@@ -284,7 +284,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               setTab(item.id);
               setStatus(null);
             }}
-            className={`min-h-[38px] rounded-xl px-2 text-xs font-semibold transition-all whitespace-nowrap ${
+            className={`min-h-[38px] truncate rounded-xl px-1.5 text-[11px] font-semibold transition-all whitespace-nowrap sm:px-2 sm:text-xs ${
               tab === item.id
                 ? 'bg-white text-[#2563EB] shadow-2xs'
                 : 'text-[#64748B] hover:text-[#0F172A]'

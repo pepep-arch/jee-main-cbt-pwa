@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion, MotionConfig } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -117,7 +118,10 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
       : active.topics
     : [];
 
+  const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
   return (
+    <MotionConfig reducedMotion="user">
     <div className="space-y-5 ui-fade-in">
       {/* Sub-header matching Screen 4 */}
       <div className="flex items-center gap-3">
@@ -219,10 +223,10 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                   role="tab"
                   aria-selected={isSel}
                   onClick={() => setSelectedSubject(sv.subject)}
-                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap sm:min-h-[42px] sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${
+                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all duration-200 whitespace-nowrap hover:-translate-y-0.5 hover:shadow-xs sm:min-h-[42px] sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${
                     isSel
                       ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm'
-                      : 'border-[#DCE5F2] bg-white text-[#334155] hover:border-[#94A3B8]'
+                      : 'border-[#DCE5F2] bg-white text-[#334155] hover:border-[#94A3B8] hover:bg-[#F8FAFC]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
@@ -233,7 +237,13 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
           </div>
 
           {/* Accuracy Donut Card */}
-          <section className="app-card flex flex-col items-center gap-5 rounded-3xl p-5 sm:flex-row sm:p-6">
+          <motion.section
+            key={`donut-${active.subject}-${timeWindow}`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: EASE_OUT }}
+            className="app-card flex flex-col items-center gap-5 rounded-3xl p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#BFDBFE] hover:shadow-[0_12px_28px_-10px_rgba(37,99,235,0.16)] sm:flex-row sm:p-6"
+          >
             <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
               <svg viewBox="0 0 110 110" className="h-full w-full -rotate-90" aria-hidden="true">
                 <circle
@@ -245,7 +255,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                   strokeWidth="12"
                 />
                 {amberLen > 0 && accVal < 100 && (
-                  <circle
+                  <motion.circle
                     cx="55"
                     cy="55"
                     r={radius}
@@ -255,17 +265,22 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                     strokeDasharray={`${amberLen} ${circumference}`}
                     strokeDashoffset={-greenLen}
                     strokeLinecap="round"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.45, delay: 0.18, ease: EASE_OUT }}
                   />
                 )}
-                <circle
+                <motion.circle
                   cx="55"
                   cy="55"
                   r={radius}
                   fill="none"
                   stroke="#10B981"
                   strokeWidth="12"
-                  strokeDasharray={`${greenLen} ${circumference}`}
                   strokeLinecap="round"
+                  initial={{ strokeDasharray: `0 ${circumference}` }}
+                  animate={{ strokeDasharray: `${greenLen} ${circumference}` }}
+                  transition={{ duration: 0.65, ease: EASE_OUT }}
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
@@ -292,11 +307,17 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                 {active.attempted} / {active.totalQuestions} Questions Attempted
               </p>
             </div>
-          </section>
+          </motion.section>
 
           {/* Subject-Scoped Negative-Marking Leak Card */}
           {active.negativeLeak && (
-            <section className="app-card rounded-3xl p-4 sm:p-5">
+            <motion.section
+              key={`leak-${active.subject}-${timeWindow}`}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, delay: 0.06, ease: EASE_OUT }}
+              className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#FECDD3] hover:shadow-[0_10px_24px_-10px_rgba(225,29,72,0.16)] sm:p-5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FFF1F2] text-[#E11D48]">
@@ -328,11 +349,17 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                   </span>
                 )}
               </div>
-            </section>
+            </motion.section>
           )}
 
           {/* Chapter-wise & Topic-wise Breakdown Mastery Bars */}
-          <section className="app-card rounded-3xl p-5 sm:p-6">
+          <motion.section
+            key={`bars-${active.subject}-${activeDim}-${timeWindow}`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: 0.08, ease: EASE_OUT }}
+            className="app-card rounded-3xl p-5 transition-all duration-200 hover:border-[#CBD5E1] hover:shadow-[0_10px_28px_-12px_rgba(15,23,42,0.12)] sm:p-6"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="inline-flex items-center gap-2 font-display text-base font-bold text-[#0F172A] sm:text-lg">
                 <ListChecks className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
@@ -372,11 +399,21 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                 No chapter or topic metadata recorded for {active.subject} yet.
               </p>
             ) : (
-              <div className="mt-5 space-y-4">
-                {rows.map((row) => (
-                  <div key={`${activeDim}-${row.label}-${row.chapter ?? ''}`} className="space-y-1.5">
+              <div className="mt-4 space-y-2">
+                {rows.map((row, idx) => (
+                  <motion.div
+                    key={`${activeDim}-${row.label}-${row.chapter ?? ''}`}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.28,
+                      delay: Math.min(idx * 0.025, 0.3),
+                      ease: EASE_OUT,
+                    }}
+                    className="group -mx-2.5 space-y-1.5 rounded-xl px-2.5 py-2 transition-all duration-150 hover:bg-[#F4F8FF] hover:shadow-[0_2px_10px_-4px_rgba(37,99,235,0.15)]"
+                  >
                     <div className="flex items-center justify-between gap-3">
-                      <span className="truncate text-sm font-medium text-[#0F172A]">
+                      <span className="truncate text-sm font-medium text-[#0F172A] transition-colors group-hover:text-[#1E3A8A]">
                         {row.label}
                         {activeDim === 'topics' && row.chapter ? (
                           <span className="ml-1.5 text-xs text-[#64748B]">({row.chapter})</span>
@@ -385,7 +422,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                       <div className="flex shrink-0 items-center gap-1.5">
                         {activeDim === 'chapters' && renderTrendDelta(row.accuracyDelta)}
                         <span
-                          className={`font-mono text-sm font-bold tabular-nums ${textColor(
+                          className={`font-mono text-sm font-bold tabular-nums transition-transform duration-150 group-hover:scale-105 ${textColor(
                             row.band
                           )}`}
                         >
@@ -393,17 +430,27 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F8]">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${barColor(row.band)}`}
-                        style={{ width: `${Math.max(4, Math.min(100, row.accuracy))}%` }}
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F8] transition-transform duration-150 group-hover:scale-y-125">
+                      <motion.div
+                        className={`h-full rounded-full ${barColor(row.band)}`}
+                        style={{
+                          width: `${Math.max(4, Math.min(100, row.accuracy))}%`,
+                          transformOrigin: 'left center',
+                        }}
+                        initial={{ scaleX: 0 }}
+                        animate={{ scaleX: 1 }}
+                        transition={{
+                          duration: 0.5,
+                          delay: 0.06 + Math.min(idx * 0.025, 0.32),
+                          ease: EASE_OUT,
+                        }}
                       />
                     </div>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
             )}
-          </section>
+          </motion.section>
 
           {/* Missed Questions & Weak Topics Card */}
           <section className="rounded-3xl border border-[#DCEAFE] bg-[#F2F7FF] p-5 sm:p-6">
@@ -512,5 +559,6 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
         </>
       )}
     </div>
+    </MotionConfig>
   );
 };

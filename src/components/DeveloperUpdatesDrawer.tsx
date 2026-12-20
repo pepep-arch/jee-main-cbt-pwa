@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, CheckCheck } from 'lucide-react';
 import type { DeveloperNotification } from '../types/exam';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { WaveBackdrop } from './AppBrand';
 
 interface DeveloperUpdatesDrawerProps {
@@ -21,6 +23,7 @@ export const DeveloperUpdatesDrawer: React.FC<DeveloperUpdatesDrawerProps> = ({
 }) => {
   const readSet = new Set(readIds);
   const unreadCount = notifications.filter((n) => !readSet.has(n.id)).length;
+  useBodyScrollLock(true);
 
   useEffect(() => {
     return registerOverlayBackHandler('developer-updates', onClose);
@@ -34,16 +37,18 @@ export const DeveloperUpdatesDrawer: React.FC<DeveloperUpdatesDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-[#F4F7FC]"
+      className="fixed inset-0 z-[80] flex flex-col overflow-y-auto overscroll-contain bg-[#F4F7FC]"
       role="dialog"
       aria-modal="true"
       aria-label="Developer Updates"
     >
       <WaveBackdrop />
 
-      <div className="relative z-10 mx-auto w-full max-w-2xl flex-1 px-4 py-5 sm:px-6">
+      <div className="relative z-10 mx-auto w-full max-w-2xl flex-1 px-4 pt-5 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:px-6">
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
@@ -126,6 +131,7 @@ export const DeveloperUpdatesDrawer: React.FC<DeveloperUpdatesDrawerProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

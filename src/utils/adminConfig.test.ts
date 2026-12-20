@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatRelativeTime, isAdminEmail, normalizeEmail } from './adminConfig';
+import { ADMIN_EMAIL, formatRelativeTime, isAdminEmail, normalizeEmail } from './adminConfig';
 
 test('isAdminEmail matches configured admin email case-insensitively and rejects empty/mismatch', () => {
   assert.equal(isAdminEmail('Admin@Example.com', 'admin@example.com'), true);
@@ -9,6 +9,8 @@ test('isAdminEmail matches configured admin email case-insensitively and rejects
   assert.equal(isAdminEmail('admin@example.com', ''), false);
   assert.equal(isAdminEmail(null, 'admin@example.com'), false);
   assert.equal(normalizeEmail(' Test@Mail.COM '), 'test@mail.com');
+  assert.equal(ADMIN_EMAIL.length > 0, true);
+  assert.equal(isAdminEmail(ADMIN_EMAIL), true);
 });
 
 test('formatRelativeTime produces crisp human-readable labels', () => {

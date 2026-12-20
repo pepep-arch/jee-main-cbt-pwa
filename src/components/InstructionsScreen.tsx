@@ -237,7 +237,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     (strictChoice === 'no' || connectivityStatus === 'offline');
 
   return (
-    <div className="min-h-screen bg-[#F4F6F8] pb-12">
+    <div className="min-h-[100dvh] bg-[#F4F6F8] pb-[calc(3rem+env(safe-area-inset-bottom))]">
       {/* Top Institutional Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-[#1E3A8A] text-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
