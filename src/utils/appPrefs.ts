@@ -13,6 +13,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   targetYear: 2027,
   targetScore: 250,
   keyboardShortcutsEnabled: true,
+  defaultTimerMode: 'default',
   hasCompletedOnboarding: false,
   hasUsedSampleTemplates: false,
   readNotificationIds: [],
@@ -149,6 +150,10 @@ export function loadUserPreferences(): UserPreferences {
         typeof parsed.keyboardShortcutsEnabled === 'boolean'
           ? parsed.keyboardShortcutsEnabled
           : true,
+      defaultTimerMode:
+        parsed.defaultTimerMode === 'custom' || parsed.defaultTimerMode === 'untimed'
+          ? parsed.defaultTimerMode
+          : 'default',
       hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
       hasUsedSampleTemplates: Boolean(parsed.hasUsedSampleTemplates),
       readNotificationIds: Array.isArray(parsed.readNotificationIds)

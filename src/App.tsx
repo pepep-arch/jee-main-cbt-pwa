@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { auth } from './firebase';
 import type {
   BugReport,
   BugReportContext,
+  DeveloperNotification,
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
   MistakeMeta,
   OfflineTestAnalysis,
+  PublicPaperCategory,
+  PublicPaperEntry,
+  PyqCatalogEntry,
   StorageMode,
   StorageSummary,
   TestPaper,
@@ -28,6 +34,7 @@ import {
   getAllPapers,
   getInProgressExam,
   getStorageSummary,
+  mergeLocalRecords,
   normalizeImportedAnalysis,
   restoreFullBackup,
   saveAnalysis,
@@ -38,6 +45,29 @@ import {
   saveOfflineAnalysis,
   savePaper,
 } from './utils/db';
+import {
+  deleteDeveloperNotification,
+  deletePublicPaper,
+  deletePublicPyq,
+  fetchDeveloperNotifications,
+  fetchPublicPapers,
+  fetchPublicPyqs,
+  fetchUserProfileFromCloud,
+  friendlyAuthError,
+  loadFullPublicPaper,
+  publishDeveloperNotification,
+  publishPublicPaper,
+  pullCloudBackupRecords,
+  pushLocalBackupToCloud,
+  saveUserProfileToCloud,
+  sendVerificationEmailToUser,
+  setPublicPaperHidden,
+  signInWithEmailPassword,
+  signInWithGoogleForBackup,
+  signOutFromBackup,
+  signUpWithEmailPassword,
+} from './utils/cloudSync';
+import { isAdminEmail } from './utils/adminConfig';
 import {
   type ResultExportOptions,
   buildResultExportPayload,
@@ -64,6 +94,7 @@ import { InstructionsScreen, type LaunchTimerConfig } from './components/Instruc
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { BugReportModal } from './components/BugReportModal';
+import type { ImportActionResult } from './components/ImportFilesModal';
 import { OpeningSplashDemo } from './components/OpeningSplashDemo';
 import { consumeOverlayPopstate } from './utils/historyNav';
 import { pwaUpdateController } from './utils/pwaUpdate';
@@ -92,7 +123,16 @@ export default function App() {
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const [loading, setLoading] = useState(true);
   const [splashDone, setSplashDone] = useState(false);
-  const [replayDemoOpen, setReplayDemoOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [publicPapers, setPublicPapers] = useState<PublicPaperEntry[]>([]);
+  const [loadingPublicPaperId, setLoadingPublicPaperId] = useState<string | null>(null);
+  const [pyqCatalog, setPyqCatalog] = useState<PyqCatalogEntry[]>(() => getLocalPyqCatalog());
+  const [pyqCatalogIsLive, setPyqCatalogIsLive] = useState(false);
+  const [notifications, setNotifications] = useState<DeveloperNotification[]>(
+    DEFAULT_DEVELOPER_NOTIFICATIONS
+  );
+  const [notificationsAreLive, setNotificationsAreLive] = useState(false);
 
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
@@ -119,10 +159,12 @@ export default function App() {
     text: string;
   } | null>(null);
 
-  const pyqCatalog = useMemo(() => getLocalPyqCatalog(), []);
-
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
+  const userPrefsRef = useRef<UserPreferences>(userPrefs);
+  userPrefsRef.current = userPrefs;
+  const pyqCatalogRef = useRef<PyqCatalogEntry[]>(pyqCatalog);
+  pyqCatalogRef.current = pyqCatalog;
 
   const updatePrefs = useCallback((patch: Partial<UserPreferences>) => {
     setUserPrefs((prev) => {
@@ -183,6 +225,10 @@ export default function App() {
         return;
       }
       const currentView = viewRef.current;
+      const histState =
+        typeof window !== 'undefined'
+          ? (window.history.state as { jeeCbtView?: string } | null)
+          : null;
       if (currentView.name === 'instructions' || currentView.name === 'review') {
         const nextView: AppView = { name: 'dashboard' };
         viewRef.current = nextView;
@@ -276,7 +322,7 @@ export default function App() {
           // CRITICAL: Never show opening animation when resuming/returning to an active exam!
           const matchedPaper =
             initial.papers.find((x) => x.testId === initial.active?.testId) ??
-            pyqCatalog.find((entry) => entry.paper.testId === initial.active?.testId)?.paper;
+            pyqCatalogRef.current.find((entry) => entry.paper.testId === initial.active?.testId)?.paper;
           setSplashDone(true);
           if (matchedPaper) {
             pwaUpdateController.setExamState('exam');
@@ -312,9 +358,300 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [refreshAllFromDB, syncHistory, pyqCatalog]);
+  }, [refreshAllFromDB, syncHistory]);
 
-  const handleImportTestJson = async (file: File) => {
+  // Listen for Firebase Auth session changes
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      if (user) {
+        updatePrefs({
+          cloudSignedIn: true,
+          email: user.email ?? userPrefsRef.current.email,
+        });
+      } else {
+        updatePrefs({ cloudSignedIn: false });
+      }
+    });
+    return () => unsubscribe();
+  }, [updatePrefs]);
+
+  // Load live PYQ catalog, Public Developer Papers & Developer Notifications from Firestore (clean offline fallback)
+  const isAdminSignedIn = Boolean(authUser && isAdminEmail(authUser.email));
+  useEffect(() => {
+    let active = true;
+    async function loadLiveCatalog() {
+      const [pyqRes, notifRes, pubRes] = await Promise.allSettled([
+        fetchPublicPyqs(),
+        fetchDeveloperNotifications(),
+        fetchPublicPapers({ includeHidden: isAdminSignedIn }),
+      ]);
+      if (!active) return;
+      if (pyqRes.status === 'fulfilled' && pyqRes.value.length > 0) {
+        setPyqCatalog(pyqRes.value);
+        setPyqCatalogIsLive(true);
+      } else {
+        setPyqCatalog(getLocalPyqCatalog());
+        setPyqCatalogIsLive(false);
+      }
+      if (notifRes.status === 'fulfilled' && notifRes.value.length > 0) {
+        setNotifications(notifRes.value);
+        setNotificationsAreLive(true);
+      } else {
+        setNotifications(DEFAULT_DEVELOPER_NOTIFICATIONS);
+        setNotificationsAreLive(false);
+      }
+      if (pubRes.status === 'fulfilled') {
+        setPublicPapers(pubRes.value);
+        if (pubRes.value.some((p) => !p.isHidden && p.category === 'pyq')) {
+          setPyqCatalogIsLive(true);
+        }
+      }
+    }
+    void loadLiveCatalog();
+    return () => {
+      active = false;
+    };
+  }, [isAdminSignedIn]);
+
+  const syncWithFirebase = useCallback(
+    async (
+      targetUser: FirebaseUser,
+      overrideProfile?: { displayName?: string; username?: string; storageMode?: StorageMode }
+    ) => {
+      setSyncingCloud(true);
+      try {
+        const local = await refreshAllFromDB();
+        const curPrefs = userPrefsRef.current;
+        const resolvedDisplayName =
+          overrideProfile?.displayName ?? curPrefs.displayName ?? targetUser.displayName ?? 'Student';
+        const resolvedUsername = overrideProfile?.username ?? curPrefs.username;
+        const resolvedStorageMode: StorageMode = overrideProfile?.storageMode ?? 'cloud';
+
+        // 1. Push local papers, attempts, mistakeMeta, analyses, offlineAnalyses & profile
+        const pushRes = await pushLocalBackupToCloud({
+          user: targetUser,
+          papers: local.papers,
+          attempts: local.attempts,
+          mistakeMeta: local.mistakeMeta,
+          analyses: local.analyses,
+          offlineAnalyses: local.offlineAnalyses,
+          profile: {
+            displayName: resolvedDisplayName,
+            username: resolvedUsername,
+            storageMode: resolvedStorageMode,
+            preferences: curPrefs,
+          },
+        });
+
+        // 2. Pull cloud records & merge into local IndexedDB
+        const pulled = await pullCloudBackupRecords(targetUser.uid);
+        const merged = await mergeLocalRecords(pulled);
+        const cloudProfile = await fetchUserProfileFromCloud(targetUser.uid);
+
+        if (cloudProfile) {
+          const prefsPatch: Partial<UserPreferences> = {
+            cloudSignedIn: true,
+            storageMode: resolvedStorageMode,
+            displayName: overrideProfile?.displayName ?? cloudProfile.displayName ?? curPrefs.displayName,
+            username: overrideProfile?.username ?? cloudProfile.username ?? curPrefs.username,
+            email: targetUser.email ?? cloudProfile.email ?? curPrefs.email,
+            ...(cloudProfile.preferences ?? {}),
+          };
+          updatePrefs(prefsPatch);
+        } else {
+          updatePrefs({
+            cloudSignedIn: true,
+            storageMode: resolvedStorageMode,
+            displayName: resolvedDisplayName,
+            username: resolvedUsername,
+            email: targetUser.email ?? curPrefs.email,
+          });
+        }
+
+        await refreshAllFromDB();
+        const skippedNote =
+          pushRes.skippedOversized.length > 0
+            ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
+            : '';
+        setFeedback({
+          type: pushRes.skippedOversized.length > 0 ? 'warning' : 'success',
+          text: `Synced with Firebase: ${pushRes.papersSynced} papers, ${pushRes.attemptsSynced} attempts, ${pushRes.offlineAnalysesSynced} offline tests pushed; ${merged.papersAdded + merged.attemptsAdded + merged.offlineAnalysesAdded} new pulled${skippedNote}.`,
+        });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: `Cloud sync failed: ${friendlyAuthError(err)}`,
+        });
+        throw err;
+      } finally {
+        setSyncingCloud(false);
+      }
+    },
+    [refreshAllFromDB, updatePrefs]
+  );
+
+  const handleEmailSignUp = useCallback(
+    async (params: {
+      email: string;
+      password: string;
+      username: string;
+      displayName: string;
+    }) => {
+      const user = await signUpWithEmailPassword({
+        email: params.email,
+        password: params.password,
+        displayName: params.displayName,
+      });
+      await saveUserProfileToCloud({
+        user,
+        displayName: params.displayName,
+        username: params.username,
+        storageMode: 'cloud',
+        preferences: userPrefsRef.current,
+      });
+      updatePrefs({
+        displayName: params.displayName,
+        username: params.username,
+        email: params.email,
+        storageMode: 'cloud',
+        cloudSignedIn: true,
+      });
+      await syncWithFirebase(user, {
+        displayName: params.displayName,
+        username: params.username,
+        storageMode: 'cloud',
+      });
+    },
+    [syncWithFirebase, updatePrefs]
+  );
+
+  const handleEmailSignIn = useCallback(
+    async (params: { email: string; password: string }) => {
+      const user = await signInWithEmailPassword(params);
+      await syncWithFirebase(user, { storageMode: 'cloud' });
+    },
+    [syncWithFirebase]
+  );
+
+  const handleGoogleSignIn = useCallback(async () => {
+    const user = await signInWithGoogleForBackup();
+    await syncWithFirebase(user, { storageMode: 'cloud' });
+  }, [syncWithFirebase]);
+
+  const handleCloudSignOut = useCallback(async () => {
+    await signOutFromBackup();
+    updatePrefs({ cloudSignedIn: false, storageMode: 'local' });
+    setFeedback({
+      type: 'success',
+      text: 'Signed out. Switched back to Local Device offline mode.',
+    });
+  }, [updatePrefs]);
+
+  const handleSyncCloudNow = useCallback(async () => {
+    if (!authUser) {
+      setFeedback({ type: 'warning', text: 'Sign in on the Profile tab to sync with Firebase.' });
+      return;
+    }
+    await syncWithFirebase(authUser, { storageMode: 'cloud' });
+  }, [authUser, syncWithFirebase]);
+
+  const handleResendVerification = useCallback(async () => {
+    if (!authUser) return;
+    try {
+      await sendVerificationEmailToUser(authUser);
+      setFeedback({
+        type: 'success',
+        text: `Verification email sent to ${authUser.email}. Refresh after verifying.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'error', text: friendlyAuthError(err) });
+    }
+  }, [authUser]);
+
+  const handlePublishPublicPaper = useCallback(
+    async (params: {
+      category: PublicPaperCategory;
+      year: number;
+      shiftLabel: string;
+      title: string;
+      badge: string;
+      paper: TestPaper;
+      alsoNotify: boolean;
+      onProgress?: (label: string) => void;
+    }) => {
+      if (!authUser) throw new Error('Sign in as admin first.');
+      const { alsoNotify, ...pubParams } = params;
+      const entry = await publishPublicPaper({ user: authUser, ...pubParams });
+      setPublicPapers((prev) => [entry, ...prev.filter((item) => item.id !== entry.id)]);
+      if (entry.category === 'pyq') setPyqCatalogIsLive(true);
+      if (alsoNotify) {
+        try {
+          const notif = await publishDeveloperNotification({
+            user: authUser,
+            badge: entry.category === 'pyq' ? 'NEW PYQ' : 'UPDATE',
+            title:
+              entry.category === 'pyq'
+                ? `New PYQ: ${entry.title}`
+                : `New Public Paper: ${entry.title}`,
+            body: `${entry.questionCount} Qs · ${entry.durationMinutes > 0 ? `${entry.durationMinutes} min` : 'Untimed'} · ${entry.markingLabel}. Available now in Tests → ${entry.category === 'pyq' ? 'PYQs' : 'Cloud'}.`,
+          });
+          setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)]);
+          setNotificationsAreLive(true);
+        } catch {
+          // Non-fatal; paper itself published cleanly
+        }
+      }
+      setFeedback({
+        type: 'success',
+        text: `Published "${entry.title}" to ${entry.category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud'}${entry.isChunked ? ` (${entry.chunkCount} chunks)` : ''}.`,
+      });
+    },
+    [authUser]
+  );
+
+  const handleTogglePublicPaperHidden = useCallback(async (entry: PublicPaperEntry) => {
+    const nextHidden = !entry.isHidden;
+    await setPublicPaperHidden(entry.id, nextHidden);
+    setPublicPapers((prev) =>
+      prev.map((p) => (p.id === entry.id ? { ...p, isHidden: nextHidden } : p))
+    );
+    setFeedback({
+      type: 'success',
+      text: nextHidden ? `Hidden "${entry.title}" from users.` : `"${entry.title}" is now visible to everyone.`,
+    });
+  }, []);
+
+  const handleDeletePublicPaper = useCallback(async (entry: PublicPaperEntry) => {
+    await deletePublicPaper(entry.id, entry.chunkCount);
+    setPublicPapers((prev) => prev.filter((p) => p.id !== entry.id));
+    setFeedback({ type: 'success', text: `Deleted "${entry.title}" from public catalog.` });
+  }, []);
+
+  const handleDeletePyq = useCallback(async (pyqId: string) => {
+    await deletePublicPyq(pyqId);
+    setPyqCatalog((prev) => prev.filter((item) => item.id !== pyqId));
+    setFeedback({ type: 'success', text: 'Deleted PYQ from live Firestore catalog.' });
+  }, []);
+
+  const handlePublishNotification = useCallback(
+    async (params: { badge: DeveloperNotification['badge']; title: string; body: string }) => {
+      if (!authUser) throw new Error('Sign in as admin first.');
+      const notif = await publishDeveloperNotification({ user: authUser, ...params });
+      setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)]);
+      setNotificationsAreLive(true);
+      setFeedback({ type: 'success', text: `Posted update "${notif.title}".` });
+    },
+    [authUser]
+  );
+
+  const handleDeleteNotification = useCallback(async (notifId: string) => {
+    await deleteDeveloperNotification(notifId);
+    setNotifications((prev) => prev.filter((n) => n.id !== notifId));
+    setFeedback({ type: 'success', text: 'Removed developer notification.' });
+  }, []);
+
+  const handleImportTestJson = async (file: File): Promise<ImportActionResult> => {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -325,15 +662,18 @@ export default function App() {
         type: 'success',
         text: `Imported "${paper.title}" (${paper.questions.length} questions, ${paper.totalMarks} marks).`,
       });
+      return { ok: true };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid JSON file.';
       setFeedback({
         type: 'error',
-        text: `Import failed: ${err instanceof Error ? err.message : 'Invalid JSON file.'}`,
+        text: `Import failed: ${msg}`,
       });
+      return { ok: false, error: msg };
     }
   };
 
-  const handleImportOfflineAnalysis = async (file: File) => {
+  const handleImportOfflineAnalysis = async (file: File): Promise<ImportActionResult> => {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -344,11 +684,14 @@ export default function App() {
         type: 'success',
         text: `Imported offline test "${normalized.title}" (${normalized.totalScore}/${normalized.maxMarks}, ${normalized.accuracy.toFixed(1)}% accuracy).`,
       });
+      return { ok: true };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid JSON file.';
       setFeedback({
         type: 'error',
-        text: `Offline analysis import failed: ${err instanceof Error ? err.message : 'Invalid JSON file.'}`,
+        text: `Offline analysis import failed: ${msg}`,
       });
+      return { ok: false, error: msg };
     }
   };
 
@@ -363,6 +706,32 @@ export default function App() {
     syncHistory('push', 'instructions');
     setView({ name: 'instructions', paper });
   };
+
+  const handleStartPublicPaper = useCallback(
+    async (entry: PublicPaperEntry) => {
+      setFeedback(null);
+      setLoadingPublicPaperId(entry.id);
+      try {
+        const paper = await loadFullPublicPaper(entry);
+        // Cache locally in IndexedDB for instant offline reuse
+        await savePaper(paper);
+        setPublicPapers((prev) =>
+          prev.map((item) => (item.id === entry.id ? { ...item, paper } : item))
+        );
+        await refreshAllFromDB();
+        syncHistory('push', 'instructions');
+        setView({ name: 'instructions', paper });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: `Could not load "${entry.title}": ${err instanceof Error ? err.message : 'Download failed.'}`,
+        });
+      } finally {
+        setLoadingPublicPaperId(null);
+      }
+    },
+    [refreshAllFromDB, syncHistory]
+  );
 
   const handleLaunchExam = async (
     paper: TestPaper,
@@ -429,6 +798,7 @@ export default function App() {
       currentQuestionIndex: 0,
       activeSubject,
       strictMode,
+      includeInAnalysis: timerConfig?.includeInAnalysis ?? true,
       strictExitStartedAt: null,
       focusExitCount: 0,
       focusExitEvents: [],
@@ -489,6 +859,24 @@ export default function App() {
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Attempt and linked analyses deleted.' });
   };
+
+  const handleToggleAttemptIncludeInAnalysis = useCallback(
+    async (attemptId: string) => {
+      const target = attempts.find((a) => a.attemptId === attemptId);
+      if (!target) return;
+      const nextIncluded = target.includeInAnalysis === false;
+      const updated: ExamAttempt = { ...target, includeInAnalysis: nextIncluded };
+      await saveAttempt(updated);
+      await refreshAllFromDB();
+      setFeedback({
+        type: 'success',
+        text: nextIncluded
+          ? `"${target.paperTitle}" is now included in analysis & charts.`
+          : `"${target.paperTitle}" excluded from analysis & charts.`,
+      });
+    },
+    [attempts, refreshAllFromDB]
+  );
 
   const handleExportAttemptResult = (attempt: ExamAttempt, options?: ResultExportOptions) => {
     const ts = new Date(attempt.submittedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -605,6 +993,7 @@ export default function App() {
           drillPaper.durationMinutes && drillPaper.durationMinutes > 0 ? 'custom' : 'untimed',
         durationMinutes: drillPaper.durationMinutes ?? null,
         allowCalculator: Boolean(drillPaper.allowCalculator),
+        includeInAnalysis: false,
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -615,7 +1004,6 @@ export default function App() {
     (chosenMode: StorageMode) => {
       updatePrefs({ hasCompletedOnboarding: true, storageMode: chosenMode });
       setSplashDone(true);
-      setReplayDemoOpen(false);
     },
     [updatePrefs]
   );
@@ -623,21 +1011,20 @@ export default function App() {
   const handleSkipDemo = useCallback(() => {
     updatePrefs({ hasCompletedOnboarding: true });
     setSplashDone(true);
-    setReplayDemoOpen(false);
   }, [updatePrefs]);
 
-  // Wait briefly for IndexedDB check before deciding whether to show splash (so active exam NEVER sees splash!)
+  // Wait for IndexedDB hydration (inProgress check) before rendering OpeningSplashDemo so active exams NEVER flash splash!
   if (loading) {
     return <div className="min-h-screen bg-[#F4F7FC]" />;
   }
 
   // Opening Animation + First-Time Interactive Entry Demo (STRICTLY skipped during active/in-progress exam!)
   const isExamActive = view.name === 'exam' || inProgress !== null;
-  if ((!splashDone && !isExamActive) || (replayDemoOpen && view.name !== 'exam')) {
+  if (!splashDone && !isExamActive) {
     return (
       <OpeningSplashDemo
-        showSplashFirst={!replayDemoOpen}
-        showEntryDemo={replayDemoOpen || !userPrefs.hasCompletedOnboarding}
+        showSplashFirst={true}
+        showEntryDemo={!userPrefs.hasCompletedOnboarding}
         initialStorageMode={userPrefs.storageMode}
         onComplete={handleSplashComplete}
         onSkip={handleSkipDemo}
@@ -658,17 +1045,36 @@ export default function App() {
           inProgress={inProgress}
           storageSummary={storageSummary}
           userPrefs={userPrefs}
-          notifications={DEFAULT_DEVELOPER_NOTIFICATIONS}
+          notifications={notifications}
+          publicPapers={publicPapers}
+          loadingPublicPaperId={loadingPublicPaperId}
           pyqCatalog={pyqCatalog}
           pyqYears={PYQ_YEARS}
+          authUser={authUser}
+          syncingCloud={syncingCloud}
+          pyqCatalogIsLive={pyqCatalogIsLive}
+          notificationsAreLive={notificationsAreLive}
           onUpdatePrefs={updatePrefs}
-          onReplayEntryDemo={() => setReplayDemoOpen(true)}
           onImportTestJson={handleImportTestJson}
           onImportOfflineAnalysis={handleImportOfflineAnalysis}
           onDeleteOfflineAnalysis={handleDeleteOfflineAnalysis}
+          onEmailSignUp={handleEmailSignUp}
+          onEmailSignIn={handleEmailSignIn}
+          onGoogleSignIn={handleGoogleSignIn}
+          onCloudSignOut={handleCloudSignOut}
+          onSyncCloudNow={handleSyncCloudNow}
+          onResendVerification={handleResendVerification}
+          onPublishPublicPaper={handlePublishPublicPaper}
+          onTogglePublicPaperHidden={handleTogglePublicPaperHidden}
+          onDeletePublicPaper={handleDeletePublicPaper}
+          onDeletePyq={handleDeletePyq}
+          onPublishNotification={handlePublishNotification}
+          onDeleteNotification={handleDeleteNotification}
           onStartPaper={handleStartPaperInstructions}
+          onStartPublicPaper={(entry) => void handleStartPublicPaper(entry)}
           onLaunchReattempt={handleLaunchReattempt}
           onSaveMistakeMeta={handleSaveMistakeMeta}
+          onToggleAttemptIncludeInAnalysis={(id) => void handleToggleAttemptIncludeInAnalysis(id)}
           onResumeExam={handleResumeExam}
           onDiscardInProgress={handleDiscardInProgress}
           onDeletePaper={handleDeletePaper}
@@ -700,6 +1106,7 @@ export default function App() {
       {view.name === 'instructions' && (
         <InstructionsScreen
           paper={view.paper}
+          initialTimerMode={userPrefs.defaultTimerMode ?? 'default'}
           onCancel={navigateBackToDashboard}
           onStartExam={(strictMode, timerConfig) =>
             void handleLaunchExam(view.paper, strictMode, timerConfig)

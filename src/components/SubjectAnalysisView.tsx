@@ -5,6 +5,7 @@ import {
   Atom,
   BookOpen,
   ChevronLeft,
+  Clock,
   Divide,
   FlaskConical,
   ListChecks,
@@ -13,12 +14,15 @@ import {
 } from 'lucide-react';
 import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
 import { buildCombinedSubjectBreakdown } from '../utils/offlineAnalysis';
+import { computeTimeSinkTraps } from '../utils/insights';
+import { formatDurationShort } from '../utils/scoring';
 
 interface SubjectAnalysisViewProps {
   attempts: ExamAttempt[];
   offlineAnalyses: OfflineTestAnalysis[];
   onSwitchToOverall: () => void;
   onOpenMistakeNotebook: (subject: string) => void;
+  onReviewAttempt?: (attempt: ExamAttempt) => void;
 }
 
 function getSubjectIcon(subject: string) {
@@ -46,6 +50,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
   offlineAnalyses,
   onSwitchToOverall,
   onOpenMistakeNotebook,
+  onReviewAttempt,
 }) => {
   const subjectViews = useMemo(
     () => buildCombinedSubjectBreakdown(attempts, offlineAnalyses),
@@ -59,6 +64,14 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
 
   const active =
     subjectViews.find((s) => s.subject === selectedSubject) ?? subjectViews[0] ?? null;
+
+  const subjectTraps = useMemo(
+    () =>
+      active
+        ? computeTimeSinkTraps(attempts, { subject: active.subject })
+        : { thresholdSeconds: 150, trapCount: 0, totalSecondsLost: 0, totalMinutesLost: 0, estimatedRecoverableMarks: 0, items: [] },
+    [attempts, active]
+  );
 
   // Donut geometry
   const radius = 44;
@@ -325,6 +338,77 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
               Re-attempt Missed Questions
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
+          </section>
+
+          {/* Compact Subject-Scoped Time-Sink Traps Card */}
+          <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FEF2F2] text-[#DC2626]">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#0F172A]">
+                    Time-Sink Traps ({active.subject})
+                  </h2>
+                  <p className="text-[11px] text-[#64748B]">
+                    &gt; 2m 30s spent, still wrong or unattempted
+                  </p>
+                </div>
+              </div>
+              {subjectTraps.trapCount > 0 && (
+                <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#DC2626] tabular-nums">
+                  {subjectTraps.trapCount} {subjectTraps.trapCount === 1 ? 'trap' : 'traps'} · +{subjectTraps.estimatedRecoverableMarks} marks
+                </span>
+              )}
+            </div>
+
+            {subjectTraps.trapCount === 0 ? (
+              <p className="rounded-2xl bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-medium text-[#065F46]">
+                Zero time-sink traps in {active.subject}. Great pacing!
+              </p>
+            ) : (
+              <>
+                <p className="text-xs text-[#64748B] font-mono tabular-nums">
+                  {subjectTraps.totalMinutesLost} min lost · up to{' '}
+                  <strong className="text-[#0F172A]">{subjectTraps.estimatedRecoverableMarks} recoverable marks</strong>
+                </p>
+                <div className="space-y-2">
+                  {subjectTraps.items.slice(0, 4).map((item) => {
+                    const matchedAttempt = attempts.find((a) => a.attemptId === item.attemptId);
+                    return (
+                      <button
+                        key={`${item.attemptId}-${item.questionId}`}
+                        type="button"
+                        onClick={() => {
+                          if (matchedAttempt && onReviewAttempt) {
+                            onReviewAttempt(matchedAttempt);
+                          } else {
+                            onOpenMistakeNotebook(active.subject);
+                          }
+                        }}
+                        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#EEF2F8] bg-[#F8FAFC] px-3.5 py-2.5 text-left transition-colors hover:border-[#BFDBFE] hover:bg-[#EFF6FF]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-[#0F172A]">
+                            Q.{item.qNo} · {item.chapter || item.topic || item.paperTitle}
+                          </p>
+                          <p className="truncate text-[11px] text-[#64748B]">
+                            {item.paperTitle} ·{' '}
+                            <span className={item.status === 'wrong' ? 'text-[#DC2626] font-semibold' : 'text-[#475569] font-semibold'}>
+                              {item.status === 'wrong' ? 'Wrong' : 'Skipped'}
+                            </span>
+                          </p>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-bold text-[#DC2626] tabular-nums">
+                          {formatDurationShort(item.activeTimeSeconds)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </section>
         </>
       )}

@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
-  Bookmark,
   BookOpen,
   Bug,
   CheckCircle2,
@@ -12,7 +11,9 @@ import {
   Clock,
   FileDown,
   FileUp,
+  Share2,
   ShieldAlert,
+  Star,
 } from 'lucide-react';
 import type {
   ExamAttempt,
@@ -38,6 +39,7 @@ import { buildMistakeMetaId } from '../utils/mistakeNotebook';
 import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
+import { ShareScorecardModal } from './ShareScorecardModal';
 
 function formatSelectionTrail(row: QuestionTelemetry): string {
   const seq = row.answerTelemetry?.selectionSequence;
@@ -98,6 +100,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     questionId: string;
   } | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
   const [timeSubjectFilter, setTimeSubjectFilter] = useState<'All' | SubjectName>('All');
@@ -316,12 +319,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   aria-pressed={isBookmarked}
                   className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                     isBookmarked
-                      ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                      ? 'border-amber-300 bg-amber-50 text-amber-700'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  <Bookmark className={`h-3 w-3 ${isBookmarked ? 'fill-current' : ''}`} />
-                  {isBookmarked ? 'Saved to Mistakes' : 'Save to Mistakes'}
+                  <Star className={`h-3 w-3 ${isBookmarked ? 'fill-amber-400 text-amber-500' : ''}`} />
+                  {isBookmarked ? 'Starred' : 'Star'}
                 </button>
               );
             })()}
@@ -404,6 +407,14 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             >
               <FileUp className="h-3.5 w-3.5" />
               Import Analysis
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-100 whitespace-nowrap"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Share PNG
             </button>
             <button
               type="button"
@@ -1575,6 +1586,13 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
           attempt={attempt}
           onClose={() => setExportModalOpen(false)}
           onConfirmExport={onExportResult}
+        />
+      )}
+
+      {shareModalOpen && (
+        <ShareScorecardModal
+          attempt={attempt}
+          onClose={() => setShareModalOpen(false)}
         />
       )}
     </div>

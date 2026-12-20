@@ -386,6 +386,7 @@ export interface InProgressExam {
   currentQuestionIndex: number;
   activeSubject: SubjectName;
   strictMode: boolean;
+  includeInAnalysis?: boolean;
   strictExitStartedAt: number | null;
   focusExitCount: number;
   focusExitEvents: FocusExitEvent[];
@@ -502,6 +503,7 @@ export interface ExamAttempt {
   totalActiveQuestionTimeSeconds?: number;
   totalAwayTimeSeconds?: number;
   strictMode: boolean;
+  includeInAnalysis?: boolean;
   autoSubmitted: boolean;
   autoSubmitReason: AutoSubmitReason;
   focusExitCount: number;
@@ -601,6 +603,7 @@ export interface UserPreferences {
   targetYear: number;
   targetScore: number;
   keyboardShortcutsEnabled: boolean;
+  defaultTimerMode?: TimerMode;
   hasCompletedOnboarding: boolean;
   hasUsedSampleTemplates: boolean;
   readNotificationIds: string[];
@@ -678,6 +681,29 @@ export interface PyqCatalogEntry {
   durationMinutes: number;
   markingLabel: string;
   paper: TestPaper;
+}
+
+export type PublicPaperCategory = 'pyq' | 'public_mock';
+
+export interface PublicPaperEntry {
+  id: string;
+  category: PublicPaperCategory;
+  year: number;
+  shiftLabel: string;
+  title: string;
+  badge: string;
+  questionCount: number;
+  durationMinutes: number;
+  markingLabel: string;
+  maxMarks: number;
+  subjects: string[];
+  isHidden: boolean;
+  isChunked: boolean;
+  chunkCount: number;
+  sizeBytes: number;
+  publishedAtMs: number;
+  /** Present immediately for inline docs or after assembling chunks / local cache */
+  paper?: TestPaper;
 }
 
 export interface MistakeMeta {

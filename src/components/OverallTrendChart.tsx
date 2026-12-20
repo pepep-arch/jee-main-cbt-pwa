@@ -162,32 +162,69 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                     <circle cx={x} cy={scoreY} r="4.5" fill="#2563EB" />
                     <circle cx={x} cy={accY} r="6.5" fill="#FFFFFF" />
                     <circle cx={x} cy={accY} r="4.25" fill="#10B981" />
-                    {isSingle && (
-                      <>
-                        <text
-                          x={x + 14}
-                          y={accY + 4}
-                          textAnchor="start"
-                          fontSize="12"
-                          fontWeight="600"
-                          fill="#059669"
-                          className="font-sans"
-                        >
-                          {p.accuracy.toFixed(1)}%
-                        </text>
-                        <text
-                          x={x + 14}
-                          y={scoreY + 4}
-                          textAnchor="start"
-                          fontSize="12"
-                          fontWeight="600"
-                          fill="#2563EB"
-                          className="font-sans"
-                        >
-                          {p.score}/{p.maxMarks} ({Math.round(p.scorePercent)}%)
-                        </text>
-                      </>
-                    )}
+                    {isSingle && (() => {
+                      // Avoid label collisions even when Score and Accuracy are both 0% (or near 100%)
+                      const scoreText = `Score: ${p.score}/${p.maxMarks} (${Math.round(p.scorePercent)}%)`;
+                      const accText = `Acc: ${p.accuracy.toFixed(1)}%`;
+                      const close = Math.abs(scoreY - accY) < 22;
+                      let scoreLabelY = scoreY - 12;
+                      let accLabelY = accY + 20;
+                      if (close) {
+                        // Stack cleanly in open space: above dot if near baseline, below dot if near top
+                        const baseAnchor = Math.min(scoreY, accY);
+                        if (baseAnchor > baselineY - 46) {
+                          scoreLabelY = baseAnchor - 30;
+                          accLabelY = baseAnchor - 12;
+                        } else if (baseAnchor < padT + 28) {
+                          const lowAnchor = Math.max(scoreY, accY);
+                          scoreLabelY = lowAnchor + 20;
+                          accLabelY = lowAnchor + 38;
+                        } else {
+                          scoreLabelY = baseAnchor - 14;
+                          accLabelY = Math.max(scoreY, accY) + 20;
+                        }
+                      } else {
+                        if (scoreY < accY) {
+                          scoreLabelY = Math.max(padT + 12, scoreY - 12);
+                          accLabelY = Math.min(baselineY - 8, accY + 20);
+                        } else {
+                          accLabelY = Math.max(padT + 12, accY - 12);
+                          scoreLabelY = Math.min(baselineY - 8, scoreY + 20);
+                        }
+                      }
+                      return (
+                        <g pointerEvents="none">
+                          <text
+                            x={x + 14}
+                            y={scoreLabelY}
+                            textAnchor="start"
+                            fontSize="11.5"
+                            fontWeight="700"
+                            fill="#2563EB"
+                            stroke="#FFFFFF"
+                            strokeWidth="4"
+                            paintOrder="stroke"
+                            className="font-sans"
+                          >
+                            {scoreText}
+                          </text>
+                          <text
+                            x={x + 14}
+                            y={accLabelY}
+                            textAnchor="start"
+                            fontSize="11.5"
+                            fontWeight="700"
+                            fill="#059669"
+                            stroke="#FFFFFF"
+                            strokeWidth="4"
+                            paintOrder="stroke"
+                            className="font-sans"
+                          >
+                            {accText}
+                          </text>
+                        </g>
+                      );
+                    })()}
                     {showLabel && (
                       <text
                         x={x}

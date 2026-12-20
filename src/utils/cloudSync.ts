@@ -1,22 +1,42 @@
-import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
   where,
 } from 'firebase/firestore';
 import type {
+  DeveloperNotification,
   ExamAttempt,
   ImportedAnalysis,
   MistakeMeta,
+  OfflineTestAnalysis,
+  PublicPaperCategory,
+  PublicPaperEntry,
+  PyqCatalogEntry,
+  StorageMode,
   TestPaper,
+  UserPreferences,
 } from '../types/exam';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { formatRelativeTime } from './adminConfig';
+import { sanitizeUsername } from './appPrefs';
+import { validateAndNormalizePaper } from './scoring';
 
 const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
 const LIST_LIMIT = 200;
@@ -26,6 +46,22 @@ export interface CloudBackupSummary {
   attemptCount: number;
   mistakeMetaCount: number;
   analysisCount: number;
+  offlineAnalysisCount?: number;
+  updatedAtMs: number | null;
+}
+
+export interface CloudUserProfile {
+  ownerId: string;
+  displayName?: string;
+  username?: string;
+  email?: string;
+  storageMode?: StorageMode;
+  preferences?: Partial<UserPreferences>;
+  paperCount: number;
+  attemptCount: number;
+  mistakeMetaCount: number;
+  analysisCount: number;
+  offlineAnalysisCount: number;
   updatedAtMs: number | null;
 }
 
@@ -34,6 +70,7 @@ export interface CloudPushResult {
   attemptsSynced: number;
   mistakeMetaSynced: number;
   analysesSynced: number;
+  offlineAnalysesSynced: number;
   skippedOversized: string[];
 }
 
@@ -42,11 +79,17 @@ export interface CloudPullResult {
   attempts: ExamAttempt[];
   mistakeMeta: MistakeMeta[];
   analyses: ImportedAnalysis[];
+  offlineAnalyses: OfflineTestAnalysis[];
 }
 
 function toSafeDocId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
   return (cleaned || 'record').slice(0, 128);
+}
+
+function toSafeUsername(raw: string): string {
+  const sanitized = sanitizeUsername(raw).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 40);
+  return sanitized || 'jee_aspirant';
 }
 
 /**
@@ -68,7 +111,7 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-function estimateByteSize(obj: unknown): number {
+export function estimateByteSize(obj: unknown): number {
   try {
     return new Blob([JSON.stringify(obj)]).size;
   } catch {
@@ -76,34 +119,215 @@ function estimateByteSize(obj: unknown): number {
   }
 }
 
+function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (prefs.fourthStatKind) out.fourthStatKind = prefs.fourthStatKind;
+  if (prefs.targetExam) out.targetExam = prefs.targetExam;
+  if (typeof prefs.targetYear === 'number') out.targetYear = prefs.targetYear;
+  if (typeof prefs.targetScore === 'number') out.targetScore = prefs.targetScore;
+  if (typeof prefs.keyboardShortcutsEnabled === 'boolean') {
+    out.keyboardShortcutsEnabled = prefs.keyboardShortcutsEnabled;
+  }
+  if (
+    prefs.defaultTimerMode === 'default' ||
+    prefs.defaultTimerMode === 'custom' ||
+    prefs.defaultTimerMode === 'untimed'
+  ) {
+    out.defaultTimerMode = prefs.defaultTimerMode;
+  }
+  if (typeof prefs.hasCompletedOnboarding === 'boolean') {
+    out.hasCompletedOnboarding = prefs.hasCompletedOnboarding;
+  }
+  if (typeof prefs.hasUsedSampleTemplates === 'boolean') {
+    out.hasUsedSampleTemplates = prefs.hasUsedSampleTemplates;
+  }
+  if (Array.isArray(prefs.readNotificationIds)) {
+    out.readNotificationIds = prefs.readNotificationIds.slice(-100);
+  }
+  return out;
+}
+
+function timestampToMs(val: unknown): number | null {
+  if (!val || typeof val !== 'object') return null;
+  const maybe = val as { toMillis?: () => number; seconds?: number };
+  if (typeof maybe.toMillis === 'function') return maybe.toMillis();
+  if (typeof maybe.seconds === 'number') return maybe.seconds * 1000;
+  return null;
+}
+
+function formatMarkingLabelFromPaper(paper: TestPaper): string {
+  const mcq = paper.markingScheme?.mcq;
+  if (!mcq) return '+4/-1';
+  const pos = mcq.correct >= 0 ? `+${mcq.correct}` : `${mcq.correct}`;
+  const neg = mcq.wrong === 0 ? '0' : `${mcq.wrong}`;
+  return `${pos}/${neg}`;
+}
+
+export function friendlyAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('auth/email-already-in-use')) {
+    return 'An account with this email already exists. Switch to Log In instead.';
+  }
+  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
+    return 'Invalid email or password. Please check and try again.';
+  }
+  if (msg.includes('auth/weak-password')) {
+    return 'Password should be at least 6 characters long.';
+  }
+  if (msg.includes('auth/invalid-email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return 'Email/Password sign-in is not enabled yet in Firebase Console (Authentication → Sign-in method → Email/Password).';
+  }
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'Google sign-in popup was closed before finishing.';
+  }
+  if (msg.includes('auth/network-request-failed')) {
+    return 'Network error. Check your connection and try again.';
+  }
+  if (msg.includes('auth/too-many-requests')) {
+    return 'Too many attempts. Please wait a moment and try again.';
+  }
+  return msg;
+}
+
+// ─── Firebase Auth ───────────────────────────────────────────────────────────
+
 export async function signInWithGoogleForBackup(): Promise<User> {
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
+}
+
+export async function signUpWithEmailPassword(params: {
+  email: string;
+  password: string;
+  displayName?: string;
+}): Promise<User> {
+  const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+  const cleanName = params.displayName?.trim();
+  if (cleanName) {
+    try {
+      await updateProfile(cred.user, { displayName: cleanName.slice(0, 120) });
+    } catch {
+      // Non-fatal; Firestore profile stores displayName too
+    }
+  }
+  try {
+    await sendEmailVerification(cred.user);
+  } catch {
+    // Non-fatal if verification email cannot be sent immediately
+  }
+  return cred.user;
+}
+
+export async function signInWithEmailPassword(params: {
+  email: string;
+  password: string;
+}): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, params.email.trim(), params.password);
+  return cred.user;
+}
+
+export async function sendVerificationEmailToUser(user: User): Promise<void> {
+  await sendEmailVerification(user);
 }
 
 export async function signOutFromBackup(): Promise<void> {
   await signOut(auth);
 }
 
-export async function fetchCloudBackupSummary(userId: string): Promise<CloudBackupSummary | null> {
+// ─── User Profile & Preferences Sync ─────────────────────────────────────────
+
+export async function fetchUserProfileFromCloud(userId: string): Promise<CloudUserProfile | null> {
   const path = `users/${userId}`;
   try {
     const snap = await getDoc(doc(db, 'users', userId));
     if (!snap.exists()) return null;
     const data = snap.data();
-    const updatedAtVal = data.updatedAt as { toMillis?: () => number } | undefined;
+    const prefsMap =
+      data.preferences && typeof data.preferences === 'object'
+        ? (data.preferences as Partial<UserPreferences>)
+        : undefined;
     return {
+      ownerId: String(data.ownerId ?? userId),
+      displayName: typeof data.displayName === 'string' ? data.displayName : undefined,
+      username: typeof data.username === 'string' ? data.username : undefined,
+      email: typeof data.email === 'string' ? data.email : undefined,
+      storageMode:
+        data.storageMode === 'local' || data.storageMode === 'cloud'
+          ? data.storageMode
+          : undefined,
+      preferences: prefsMap,
       paperCount: typeof data.paperCount === 'number' ? data.paperCount : 0,
       attemptCount: typeof data.attemptCount === 'number' ? data.attemptCount : 0,
       mistakeMetaCount: typeof data.mistakeMetaCount === 'number' ? data.mistakeMetaCount : 0,
       analysisCount: typeof data.analysisCount === 'number' ? data.analysisCount : 0,
-      updatedAtMs:
-        updatedAtVal && typeof updatedAtVal.toMillis === 'function' ? updatedAtVal.toMillis() : null,
+      offlineAnalysisCount:
+        typeof data.offlineAnalysisCount === 'number' ? data.offlineAnalysisCount : 0,
+      updatedAtMs: timestampToMs(data.updatedAt),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
+
+export async function fetchCloudBackupSummary(userId: string): Promise<CloudBackupSummary | null> {
+  const profile = await fetchUserProfileFromCloud(userId);
+  if (!profile) return null;
+  return {
+    paperCount: profile.paperCount,
+    attemptCount: profile.attemptCount,
+    mistakeMetaCount: profile.mistakeMetaCount,
+    analysisCount: profile.analysisCount,
+    offlineAnalysisCount: profile.offlineAnalysisCount,
+    updatedAtMs: profile.updatedAtMs,
+  };
+}
+
+export async function saveUserProfileToCloud(params: {
+  user: User;
+  displayName?: string;
+  username?: string;
+  storageMode?: StorageMode;
+  preferences?: Partial<UserPreferences>;
+}): Promise<void> {
+  const { user, displayName, username, storageMode, preferences } = params;
+  const uid = user.uid;
+  const path = `users/${uid}`;
+  try {
+    const ref = doc(db, 'users', uid);
+    const snap = await getDoc(ref);
+    const safeDisplayName = (displayName ?? user.displayName ?? '').trim().slice(0, 120);
+    const safeEmail = (user.email ?? '').trim().slice(0, 200);
+    const patch: Record<string, unknown> = {
+      ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
+      ...(username ? { username: toSafeUsername(username) } : {}),
+      ...(safeEmail ? { email: safeEmail } : {}),
+      ...(storageMode ? { storageMode } : {}),
+      ...(preferences ? { preferences: compactPreferencesForCloud(preferences) } : {}),
+      updatedAt: serverTimestamp(),
+    };
+    if (snap.exists()) {
+      await setDoc(ref, patch, { merge: true });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        paperCount: 0,
+        attemptCount: 0,
+        mistakeMetaCount: 0,
+        analysisCount: 0,
+        offlineAnalysisCount: 0,
+        ...patch,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ─── Full Bidirectional User Backup Sync ─────────────────────────────────────
 
 export async function pushLocalBackupToCloud(params: {
   user: User;
@@ -111,9 +335,25 @@ export async function pushLocalBackupToCloud(params: {
   attempts: ExamAttempt[];
   mistakeMeta: MistakeMeta[];
   analyses: ImportedAnalysis[];
+  offlineAnalyses?: OfflineTestAnalysis[];
+  profile?: {
+    displayName?: string;
+    username?: string;
+    storageMode?: StorageMode;
+    preferences?: Partial<UserPreferences>;
+  };
   onProgress?: (label: string) => void;
 }): Promise<CloudPushResult> {
-  const { user, papers, attempts, mistakeMeta, analyses, onProgress } = params;
+  const {
+    user,
+    papers,
+    attempts,
+    mistakeMeta,
+    analyses,
+    offlineAnalyses = [],
+    profile,
+    onProgress,
+  } = params;
   const uid = user.uid;
   const skippedOversized: string[] = [];
 
@@ -121,6 +361,7 @@ export async function pushLocalBackupToCloud(params: {
   let attemptsSynced = 0;
   let mistakeMetaSynced = 0;
   let analysesSynced = 0;
+  let offlineAnalysesSynced = 0;
 
   onProgress?.('Syncing papers...');
   for (const paper of papers) {
@@ -291,18 +532,70 @@ export async function pushLocalBackupToCloud(params: {
     }
   }
 
-  onProgress?.('Updating backup profile...');
+  onProgress?.('Syncing offline coaching analyses...');
+  for (const off of offlineAnalyses) {
+    const docId = toSafeDocId(off.id);
+    const cleanPayload = stripUndefinedDeep(off);
+    if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
+      skippedOversized.push(`Offline test: ${off.title}`);
+      continue;
+    }
+    const path = `users/${uid}/offlineAnalyses/${docId}`;
+    try {
+      const ref = doc(db, 'users', uid, 'offlineAnalyses', docId);
+      const existingSnap = await getDoc(ref);
+      if (existingSnap.exists()) {
+        await setDoc(
+          ref,
+          {
+            title: off.title.slice(0, 240),
+            testDate: Math.max(0, off.testDate),
+            totalScore: off.totalScore,
+            maxMarks: Math.max(0, off.maxMarks),
+            payload: cleanPayload,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        await setDoc(ref, {
+          ownerId: uid,
+          recordId: docId,
+          title: off.title.slice(0, 240),
+          testDate: Math.max(0, off.testDate),
+          totalScore: off.totalScore,
+          maxMarks: Math.max(0, off.maxMarks),
+          payload: cleanPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      offlineAnalysesSynced += 1;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  onProgress?.('Updating cloud profile...');
   const profilePath = `users/${uid}`;
   try {
     const profileRef = doc(db, 'users', uid);
     const profileSnap = await getDoc(profileRef);
-    const profileUpdate = {
-      ...(user.displayName ? { displayName: user.displayName.slice(0, 120) } : {}),
-      ...(user.email ? { email: user.email.slice(0, 200) } : {}),
+    const resolvedDisplayName = (profile?.displayName ?? user.displayName ?? '').trim().slice(0, 120);
+    const resolvedEmail = (user.email ?? '').trim().slice(0, 200);
+    const profileUpdate: Record<string, unknown> = {
+      ...(resolvedDisplayName ? { displayName: resolvedDisplayName } : {}),
+      ...(profile?.username ? { username: toSafeUsername(profile.username) } : {}),
+      ...(resolvedEmail ? { email: resolvedEmail } : {}),
+      ...(profile?.storageMode ? { storageMode: profile.storageMode } : {}),
+      ...(profile?.preferences
+        ? { preferences: compactPreferencesForCloud(profile.preferences) }
+        : {}),
       paperCount: papersSynced,
       attemptCount: attemptsSynced,
       mistakeMetaCount: mistakeMetaSynced,
       analysisCount: analysesSynced,
+      offlineAnalysisCount: offlineAnalysesSynced,
       updatedAt: serverTimestamp(),
     };
     if (profileSnap.exists()) {
@@ -323,6 +616,7 @@ export async function pushLocalBackupToCloud(params: {
     attemptsSynced,
     mistakeMetaSynced,
     analysesSynced,
+    offlineAnalysesSynced,
     skippedOversized,
   };
 }
@@ -332,9 +626,10 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
   const attemptsPath = `users/${userId}/attempts`;
   const metaPath = `users/${userId}/mistakeMeta`;
   const analysesPath = `users/${userId}/analyses`;
+  const offlinePath = `users/${userId}/offlineAnalyses`;
 
   try {
-    const [papersSnap, attemptsSnap, metaSnap, analysesSnap] = await Promise.all([
+    const [papersSnap, attemptsSnap, metaSnap, analysesSnap, offlineSnap] = await Promise.all([
       getDocs(query(collection(db, papersPath), where('ownerId', '==', userId), limit(LIST_LIMIT))),
       getDocs(
         query(collection(db, attemptsPath), where('ownerId', '==', userId), limit(LIST_LIMIT))
@@ -342,6 +637,9 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       getDocs(query(collection(db, metaPath), where('ownerId', '==', userId), limit(500))),
       getDocs(
         query(collection(db, analysesPath), where('ownerId', '==', userId), limit(LIST_LIMIT))
+      ),
+      getDocs(
+        query(collection(db, offlinePath), where('ownerId', '==', userId), limit(LIST_LIMIT))
       ),
     ]);
 
@@ -370,8 +668,479 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       .map((d) => d.data().payload as ImportedAnalysis | undefined)
       .filter((an): an is ImportedAnalysis => Boolean(an && typeof an.analysisId === 'string'));
 
-    return { papers, attempts, mistakeMeta, analyses };
+    const offlineAnalyses = offlineSnap.docs
+      .map((d) => d.data().payload as OfflineTestAnalysis | undefined)
+      .filter((o): o is OfflineTestAnalysis => Boolean(o && typeof o.id === 'string'));
+
+    return { papers, attempts, mistakeMeta, analyses, offlineAnalyses };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `users/${userId}`);
+  }
+}
+
+// ─── Live Public PYQs Catalog (Firestore) ────────────────────────────────────
+
+export async function fetchPublicPyqs(): Promise<PyqCatalogEntry[]> {
+  const path = 'public_pyqs';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('year', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const items: PyqCatalogEntry[] = [];
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data();
+      const rawPaper = data.paperJson;
+      if (!rawPaper || typeof rawPaper !== 'object') continue;
+      try {
+        const normalized = validateAndNormalizePaper(rawPaper);
+        const publishedMs = timestampToMs(data.publishedAt) ?? Date.now();
+        items.push({
+          id: String(data.pyqId ?? docSnap.id),
+          year: typeof data.year === 'number' ? data.year : new Date(publishedMs).getFullYear(),
+          shiftLabel: typeof data.shiftLabel === 'string' ? data.shiftLabel : 'Official Shift',
+          title: typeof data.title === 'string' ? data.title : normalized.title,
+          badge: typeof data.badge === 'string' ? data.badge : 'OFFICIAL',
+          questionCount:
+            typeof data.questionCount === 'number' ? data.questionCount : normalized.questions.length,
+          durationMinutes:
+            typeof data.durationMinutes === 'number'
+              ? data.durationMinutes
+              : normalized.durationMinutes ?? 0,
+          markingLabel:
+            typeof data.markingLabel === 'string'
+              ? data.markingLabel
+              : formatMarkingLabelFromPaper(normalized),
+          paper: {
+            ...normalized,
+            importedAt: publishedMs,
+          },
+        });
+      } catch {
+        // Skip malformed catalog entry gracefully
+      }
+    }
+    return items.sort((a, b) => b.year - a.year || a.title.localeCompare(b.title));
+  } catch (error) {
+    console.warn('Could not load live public_pyqs:', error);
+    throw error;
+  }
+}
+
+export async function publishPublicPyq(params: {
+  user: User;
+  year: number;
+  shiftLabel: string;
+  title: string;
+  badge: string;
+  paper: TestPaper;
+}): Promise<PyqCatalogEntry> {
+  const { user, year, shiftLabel, title, badge, paper } = params;
+  const slugBase = `${year}-${shiftLabel}-${title}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  const pyqId = toSafeDocId(`pyq-${slugBase || 'paper'}-${Date.now().toString(36)}`);
+  const cleanPaper = stripUndefinedDeep({
+    ...paper,
+    testId: paper.testId || pyqId,
+    title: title.trim().slice(0, 200),
+    examType: `PYQ ${year}`,
+  });
+
+  if (estimateByteSize(cleanPaper) > MAX_DOC_BYTES) {
+    throw new Error(
+      'This paper JSON exceeds Firestore’s safe 900 KB document limit. Compress or remove large embedded base64 images and retry.'
+    );
+  }
+
+  const questionCount = Math.max(1, cleanPaper.questions.length);
+  const durationMinutes = Math.max(0, Math.min(600, Math.round(cleanPaper.durationMinutes ?? 0)));
+  const markingLabel = formatMarkingLabelFromPaper(cleanPaper).slice(0, 32);
+  const cleanShift = shiftLabel.trim().slice(0, 80);
+  const cleanTitle = title.trim().slice(0, 200);
+  const cleanBadge = (badge.trim() || 'OFFICIAL').toUpperCase().slice(0, 32);
+
+  const path = `public_pyqs/${pyqId}`;
+  try {
+    await setDoc(doc(db, 'public_pyqs', pyqId), {
+      pyqId,
+      year: Math.max(2000, Math.min(2035, Math.round(year))),
+      shiftLabel: cleanShift,
+      title: cleanTitle,
+      badge: cleanBadge,
+      questionCount,
+      durationMinutes,
+      markingLabel,
+      paperJson: cleanPaper,
+      publishedBy: user.uid,
+      publishedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      id: pyqId,
+      year: Math.round(year),
+      shiftLabel: cleanShift,
+      title: cleanTitle,
+      badge: cleanBadge,
+      questionCount,
+      durationMinutes,
+      markingLabel,
+      paper: cleanPaper,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePublicPyq(pyqId: string): Promise<void> {
+  const path = `public_pyqs/${pyqId}`;
+  try {
+    await deleteDoc(doc(db, 'public_pyqs', pyqId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ─── Live Developer Notifications (Firestore) ────────────────────────────────
+
+export async function fetchDeveloperNotifications(): Promise<DeveloperNotification[]> {
+  const path = 'developer_notifications';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((docSnap) => {
+      const data = docSnap.data();
+      const createdMs = timestampToMs(data.createdAt) ?? Date.now();
+      const badge: DeveloperNotification['badge'] =
+        data.badge === 'NEW PYQ' || data.badge === 'FEATURE' || data.badge === 'UPDATE'
+          ? data.badge
+          : 'UPDATE';
+      return {
+        id: String(data.notifId ?? docSnap.id),
+        badge,
+        title: typeof data.title === 'string' ? data.title : 'Update',
+        body: typeof data.body === 'string' ? data.body : '',
+        createdAt: new Date(createdMs).toISOString(),
+        relativeTime: formatRelativeTime(createdMs),
+      };
+    });
+  } catch (error) {
+    console.warn('Could not load live developer_notifications:', error);
+    throw error;
+  }
+}
+
+export async function publishDeveloperNotification(params: {
+  user: User;
+  badge: DeveloperNotification['badge'];
+  title: string;
+  body: string;
+}): Promise<DeveloperNotification> {
+  const { user, badge, title, body } = params;
+  const notifId = toSafeDocId(`notif-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
+  const cleanTitle = title.trim().slice(0, 160);
+  const cleanBody = body.trim().slice(0, 2000);
+  const path = `developer_notifications/${notifId}`;
+  try {
+    await setDoc(doc(db, 'developer_notifications', notifId), {
+      notifId,
+      badge,
+      title: cleanTitle,
+      body: cleanBody,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const now = Date.now();
+    return {
+      id: notifId,
+      badge,
+      title: cleanTitle,
+      body: cleanBody,
+      createdAt: new Date(now).toISOString(),
+      relativeTime: 'Just now',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteDeveloperNotification(notifId: string): Promise<void> {
+  const path = `developer_notifications/${notifId}`;
+  try {
+    await deleteDoc(doc(db, 'developer_notifications', notifId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ─── Public Developer Papers (PYQs & Public Mocks, auto-chunked >700 KB) ─────
+
+export const PUBLIC_PAPER_INLINE_LIMIT_BYTES = 700_000;
+export const PUBLIC_PAPER_CHUNK_CHARS = 550_000;
+
+export function splitJsonIntoChunks(jsonStr: string, chunkChars: number = PUBLIC_PAPER_CHUNK_CHARS): string[] {
+  const size = Math.max(1, chunkChars);
+  const chunks: string[] = [];
+  for (let i = 0; i < jsonStr.length; i += size) {
+    chunks.push(jsonStr.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export async function fetchPublicPapers(options?: {
+  includeHidden?: boolean;
+}): Promise<PublicPaperEntry[]> {
+  const path = 'public_papers';
+  const includeHidden = Boolean(options?.includeHidden);
+  try {
+    const q = query(collection(db, path), orderBy('publishedAt', 'desc'), limit(150));
+    const snap = await getDocs(q);
+    const entries: PublicPaperEntry[] = [];
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data();
+      const isHidden = Boolean(data.isHidden);
+      if (isHidden && !includeHidden) continue;
+
+      const publishedAtMs = timestampToMs(data.publishedAt) ?? Date.now();
+      const category: PublicPaperCategory = data.category === 'pyq' ? 'pyq' : 'public_mock';
+      const isChunked = Boolean(data.isChunked);
+      const chunkCount = typeof data.chunkCount === 'number' ? Math.max(0, data.chunkCount) : 0;
+
+      let inlinePaper: TestPaper | undefined;
+      if (!isChunked && data.paperJson && typeof data.paperJson === 'object') {
+        try {
+          inlinePaper = {
+            ...validateAndNormalizePaper(data.paperJson),
+            importedAt: publishedAtMs,
+          };
+        } catch {
+          // Leave undefined; re-check on launch
+        }
+      }
+
+      entries.push({
+        id: String(data.paperId ?? docSnap.id),
+        category,
+        year: typeof data.year === 'number' ? data.year : new Date(publishedAtMs).getFullYear(),
+        shiftLabel: typeof data.shiftLabel === 'string' ? data.shiftLabel : '',
+        title: typeof data.title === 'string' ? data.title : inlinePaper?.title ?? 'Untitled Paper',
+        badge:
+          typeof data.badge === 'string' && data.badge.trim()
+            ? data.badge.trim()
+            : category === 'pyq'
+              ? 'OFFICIAL'
+              : 'PUBLIC MOCK',
+        questionCount:
+          typeof data.questionCount === 'number'
+            ? data.questionCount
+            : inlinePaper?.questions.length ?? 0,
+        durationMinutes:
+          typeof data.durationMinutes === 'number'
+            ? data.durationMinutes
+            : inlinePaper?.durationMinutes ?? 0,
+        markingLabel:
+          typeof data.markingLabel === 'string'
+            ? data.markingLabel
+            : inlinePaper
+              ? formatMarkingLabelFromPaper(inlinePaper)
+              : '+4/-1',
+        maxMarks:
+          typeof data.maxMarks === 'number' ? data.maxMarks : inlinePaper?.totalMarks ?? 0,
+        subjects: Array.isArray(data.subjects)
+          ? data.subjects.filter((s): s is string => typeof s === 'string')
+          : [],
+        isHidden,
+        isChunked,
+        chunkCount,
+        sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : 0,
+        publishedAtMs,
+        ...(inlinePaper ? { paper: inlinePaper } : {}),
+      });
+    }
+    return entries;
+  } catch (error) {
+    console.warn('Could not load live public_papers:', error);
+    throw error;
+  }
+}
+
+export async function loadFullPublicPaper(entry: PublicPaperEntry): Promise<TestPaper> {
+  if (entry.paper) return entry.paper;
+  if (!entry.isChunked) {
+    const snap = await getDoc(doc(db, 'public_papers', entry.id));
+    if (!snap.exists()) {
+      throw new Error('This published paper is no longer available.');
+    }
+    const raw = snap.data().paperJson;
+    if (!raw || typeof raw !== 'object') {
+      throw new Error('Published paper payload is missing.');
+    }
+    return {
+      ...validateAndNormalizePaper(raw),
+      importedAt: entry.publishedAtMs,
+    };
+  }
+
+  const chunkCol = collection(db, 'public_papers', entry.id, 'chunks');
+  const q = query(chunkCol, orderBy('index', 'asc'));
+  const snap = await getDocs(q);
+  if (snap.empty) {
+    throw new Error('Paper chunks could not be found in Firestore.');
+  }
+  const assembled = snap.docs
+    .map((d) => ({
+      index: typeof d.data().index === 'number' ? d.data().index : 0,
+      data: typeof d.data().data === 'string' ? d.data().data : '',
+    }))
+    .sort((a, b) => a.index - b.index)
+    .map((c) => c.data)
+    .join('');
+  const parsed = JSON.parse(assembled);
+  return {
+    ...validateAndNormalizePaper(parsed),
+    importedAt: entry.publishedAtMs,
+  };
+}
+
+export async function publishPublicPaper(params: {
+  user: User;
+  category: PublicPaperCategory;
+  year: number;
+  shiftLabel: string;
+  title: string;
+  badge: string;
+  paper: TestPaper;
+  onProgress?: (label: string) => void;
+}): Promise<PublicPaperEntry> {
+  const { user, category, year, shiftLabel, title, badge, paper, onProgress } = params;
+  const slugBase = `${category}-${year}-${title}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  const paperId = toSafeDocId(`pub-${slugBase || 'paper'}-${Date.now().toString(36)}`);
+  const cleanTitle = title.trim().slice(0, 200);
+  const cleanShift = shiftLabel.trim().slice(0, 80);
+  const cleanBadge = (badge.trim() || (category === 'pyq' ? 'OFFICIAL' : 'PUBLIC MOCK'))
+    .toUpperCase()
+    .slice(0, 32);
+  const cleanPaper = stripUndefinedDeep({
+    ...paper,
+    testId: paper.testId || paperId,
+    title: cleanTitle,
+    examType: category === 'pyq' ? `PYQ ${year}` : paper.examType || 'Public Mock',
+  });
+
+  const serialized = JSON.stringify(cleanPaper);
+  const sizeBytes = estimateByteSize(cleanPaper);
+  const shouldChunk = sizeBytes > PUBLIC_PAPER_INLINE_LIMIT_BYTES;
+  const chunks = shouldChunk ? splitJsonIntoChunks(serialized, PUBLIC_PAPER_CHUNK_CHARS) : [];
+  const subjects = Array.from(
+    new Set(cleanPaper.questions.map((q) => (q.subject || '').trim()).filter(Boolean))
+  ).slice(0, 12);
+  const questionCount = Math.max(1, cleanPaper.questions.length);
+  const durationMinutes = Math.max(0, Math.min(600, Math.round(cleanPaper.durationMinutes ?? 0)));
+  const markingLabel = formatMarkingLabelFromPaper(cleanPaper).slice(0, 32);
+
+  if (shouldChunk) {
+    for (let i = 0; i < chunks.length; i += 1) {
+      onProgress?.(`Uploading chunk ${i + 1}/${chunks.length}...`);
+      const chunkPath = `public_papers/${paperId}/chunks/${i}`;
+      try {
+        await setDoc(doc(db, 'public_papers', paperId, 'chunks', String(i)), {
+          index: i,
+          data: chunks[i],
+          uploadedBy: user.uid,
+          createdAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, chunkPath);
+      }
+    }
+  }
+
+  onProgress?.('Saving paper metadata...');
+  const metaPath = `public_papers/${paperId}`;
+  try {
+    await setDoc(doc(db, 'public_papers', paperId), {
+      paperId,
+      category,
+      year: Math.max(2000, Math.min(2035, Math.round(year))),
+      shiftLabel: cleanShift,
+      title: cleanTitle,
+      badge: cleanBadge,
+      questionCount,
+      durationMinutes,
+      markingLabel,
+      maxMarks: cleanPaper.maxMarks ?? cleanPaper.totalMarks ?? 0,
+      subjects,
+      isHidden: false,
+      isChunked: shouldChunk,
+      chunkCount: chunks.length,
+      sizeBytes,
+      ...(!shouldChunk ? { paperJson: cleanPaper } : {}),
+      publishedBy: user.uid,
+      publishedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, metaPath);
+  }
+
+  return {
+    id: paperId,
+    category,
+    year: Math.round(year),
+    shiftLabel: cleanShift,
+    title: cleanTitle,
+    badge: cleanBadge,
+    questionCount,
+    durationMinutes,
+    markingLabel,
+    maxMarks: cleanPaper.maxMarks ?? cleanPaper.totalMarks ?? 0,
+    subjects,
+    isHidden: false,
+    isChunked: shouldChunk,
+    chunkCount: chunks.length,
+    sizeBytes,
+    publishedAtMs: Date.now(),
+    paper: cleanPaper,
+  };
+}
+
+export async function setPublicPaperHidden(paperId: string, isHidden: boolean): Promise<void> {
+  const path = `public_papers/${paperId}`;
+  try {
+    await setDoc(
+      doc(db, 'public_papers', paperId),
+      { isHidden, updatedAt: serverTimestamp() },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePublicPaper(paperId: string, chunkCount: number): Promise<void> {
+  if (chunkCount > 0) {
+    for (let i = 0; i < chunkCount; i += 1) {
+      try {
+        await deleteDoc(doc(db, 'public_papers', paperId, 'chunks', String(i)));
+      } catch {
+        // Ignore already-deleted chunk
+      }
+    }
+  }
+  const path = `public_papers/${paperId}`;
+  try {
+    await deleteDoc(doc(db, 'public_papers', paperId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

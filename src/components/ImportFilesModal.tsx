@@ -1,13 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CloudUpload, FileJson2, Info, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlertCircle, CloudUpload, FileJson2, Info, Loader2, X } from 'lucide-react';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+
+export interface ImportActionResult {
+  ok: boolean;
+  error?: string;
+}
 
 interface ImportFilesModalProps {
   initialMode?: 'paper' | 'offline';
   showSampleTemplatesBanner: boolean;
   onClose: () => void;
-  onImportTestPaper: (file: File) => Promise<void>;
-  onImportOfflineAnalysis: (file: File) => Promise<void>;
+  onImportTestPaper: (file: File) => Promise<ImportActionResult | void>;
+  onImportOfflineAnalysis: (file: File) => Promise<ImportActionResult | void>;
   onDownloadSampleTest: () => void;
   onDownloadSampleAnalysis: () => void;
   onConsumeSampleTemplates: () => void;
@@ -26,70 +32,99 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
   const [mode, setMode] = useState<'paper' | 'offline'>(initialMode);
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState('Importing...');
+  const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    return registerOverlayBackHandler('import-files-modal', onClose);
-  }, [onClose]);
+    return registerOverlayBackHandler('import-files-modal', () => {
+      if (!busy) onClose();
+    });
+  }, [onClose, busy]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, busy]);
 
   const handleFileSelected = async (file: File | undefined) => {
     if (!file) return;
+    setLocalError(null);
     setBusy(true);
+    const sizeMb = file.size / (1024 * 1024);
+    setBusyLabel(
+      sizeMb >= 0.4 ? `Importing ${file.name} (${sizeMb.toFixed(1)} MB)...` : 'Importing...'
+    );
     try {
-      if (mode === 'paper') {
-        await onImportTestPaper(file);
-      } else {
-        await onImportOfflineAnalysis(file);
+      const result =
+        mode === 'paper'
+          ? await onImportTestPaper(file)
+          : await onImportOfflineAnalysis(file);
+      if (result && result.ok === false) {
+        setLocalError(result.error || 'Import failed. Check your JSON file and try again.');
+        return;
       }
       onClose();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : 'Could not read or parse the selected JSON file.'
+      );
     } finally {
       setBusy(false);
+      setBusyLabel('Importing...');
     }
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0F172A]/40 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Import Files"
-      onClick={onClose}
+      onClick={() => {
+        if (!busy) onClose();
+      }}
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json,application/json"
-        className="hidden"
-        aria-label={mode === 'paper' ? 'Choose test paper JSON file' : 'Choose offline analysis JSON file'}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          void handleFileSelected(f);
-        }}
-      />
-
       <div
-        className="w-full max-w-lg rounded-t-3xl bg-white px-5 pb-6 pt-3 shadow-[0_-12px_40px_-8px_rgba(15,23,42,0.18)] sm:rounded-3xl sm:p-6"
+        className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-white px-5 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-[0_-12px_40px_-8px_rgba(15,23,42,0.2)] sm:rounded-3xl sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Hidden file input strictly INSIDE stopPropagation container (fixes Android silent unmount!) */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json,text/json"
+          className="hidden"
+          aria-label={
+            mode === 'paper' ? 'Choose test paper JSON file' : 'Choose offline analysis JSON file'
+          }
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            void handleFileSelected(f);
+          }}
+        />
+
         {/* Drag handle pill on mobile */}
-        <div className="mx-auto mb-3 h-1.5 w-11 rounded-full bg-[#CBD5E1] sm:hidden" aria-hidden="true" />
+        <div
+          className="mx-auto mb-3 h-1.5 w-11 rounded-full bg-[#CBD5E1] sm:hidden"
+          aria-hidden="true"
+        />
 
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-display text-xl font-bold text-[#0F172A]">Import Files</h2>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="Close import modal"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A]"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] transition-colors hover:bg-[#E2E8F0] hover:text-[#0F172A] disabled:opacity-50"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -104,8 +139,12 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           <button
             type="button"
             role="tab"
+            disabled={busy}
             aria-selected={mode === 'paper'}
-            onClick={() => setMode('paper')}
+            onClick={() => {
+              setMode('paper');
+              setLocalError(null);
+            }}
             className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap sm:text-sm ${
               mode === 'paper'
                 ? 'bg-[#2563EB] text-white shadow-xs'
@@ -117,8 +156,12 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           <button
             type="button"
             role="tab"
+            disabled={busy}
             aria-selected={mode === 'offline'}
-            onClick={() => setMode('offline')}
+            onClick={() => {
+              setMode('offline');
+              setLocalError(null);
+            }}
             className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap sm:text-sm ${
               mode === 'offline'
                 ? 'bg-[#2563EB] text-white shadow-xs'
@@ -133,12 +176,13 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
         <div
           onDragOver={(e) => {
             e.preventDefault();
-            setIsDragging(true);
+            if (!busy) setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
+            if (busy) return;
             const f = e.dataTransfer.files?.[0];
             void handleFileSelected(f);
           }}
@@ -149,28 +193,52 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           }`}
         >
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
-            <CloudUpload className="h-7 w-7" aria-hidden="true" />
+            {busy ? (
+              <Loader2 className="h-7 w-7 animate-spin" aria-hidden="true" />
+            ) : (
+              <CloudUpload className="h-7 w-7" aria-hidden="true" />
+            )}
           </div>
           <h3 className="mt-3 font-display text-lg font-bold text-[#0F172A]">
-            {mode === 'paper'
-              ? 'Upload Test Paper (.json)'
-              : 'Upload Offline Test Analysis (.json)'}
+            {busy
+              ? 'Reading & validating JSON...'
+              : mode === 'paper'
+                ? 'Upload Test Paper (.json)'
+                : 'Upload Offline Test Analysis (.json)'}
           </h3>
           <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-[#64748B]">
             {mode === 'paper'
-              ? 'Import any JEE Main, NEET, Part Test, or custom CBT paper JSON onto this device.'
+              ? 'Import any JEE Main, NEET, Part Test, or custom CBT paper JSON (supports embedded diagrams & passages).'
               : 'Track coaching or pen-and-paper test scores in your Overall & Topic-wise charts.'}
           </p>
 
           <button
             type="button"
             disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-            className="mt-5 inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.55)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLocalError(null);
+              fileInputRef.current?.click();
+            }}
+            className="mt-5 inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.55)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-65"
           >
-            <FileJson2 className="h-4 w-4" aria-hidden="true" />
-            {busy ? 'Importing...' : 'Choose .json File'}
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileJson2 className="h-4 w-4" aria-hidden="true" />
+            )}
+            {busy ? busyLabel : 'Choose .json File'}
           </button>
+
+          {localError && (
+            <div
+              role="alert"
+              className="mt-4 flex w-full items-start gap-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-left text-xs font-medium text-[#991B1B]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
+              <span className="break-words">{localError}</span>
+            </div>
+          )}
         </div>
 
         {/* One-Time-Only First-Time Guide Sample Templates Banner */}
@@ -221,6 +289,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

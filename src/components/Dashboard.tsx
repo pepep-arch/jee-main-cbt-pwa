@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
   AlertTriangle,
   BarChart2,
@@ -9,9 +11,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ClipboardCheck,
+  Clock,
   Cloud,
   FileDown,
   FileUp,
+  Layers,
   RotateCcw,
   Settings,
   Smartphone,
@@ -28,6 +32,8 @@ import type {
   InProgressExam,
   MistakeMeta,
   OfflineTestAnalysis,
+  PublicPaperCategory,
+  PublicPaperEntry,
   PyqCatalogEntry,
   StorageSummary,
   TestPaper,
@@ -48,12 +54,17 @@ import {
   buildCombinedTrendPoints,
   computeCombinedDashboardMetrics,
 } from '../utils/offlineAnalysis';
+import {
+  computeSubjectOrderInsights,
+  computeTimeSinkTraps,
+  filterAttemptsForAnalysis,
+} from '../utils/insights';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import { BugReportsDrawer } from './BugReportsDrawer';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
 import { ExportResultModal } from './ExportResultModal';
-import { ImportFilesModal } from './ImportFilesModal';
+import { ImportFilesModal, type ImportActionResult } from './ImportFilesModal';
 import { MistakeNotebook } from './MistakeNotebook';
 import { OverallTrendChart } from './OverallTrendChart';
 import { ProfileView } from './ProfileView';
@@ -71,17 +82,54 @@ interface DashboardProps {
   storageSummary: StorageSummary;
   userPrefs: UserPreferences;
   notifications: DeveloperNotification[];
+  publicPapers: PublicPaperEntry[];
+  loadingPublicPaperId?: string | null;
   pyqCatalog: PyqCatalogEntry[];
   pyqYears: readonly number[];
+  authUser: FirebaseUser | null;
+  syncingCloud: boolean;
+  pyqCatalogIsLive: boolean;
+  notificationsAreLive: boolean;
   initialTab?: 'tests' | 'analysis' | 'profile';
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
-  onReplayEntryDemo: () => void;
-  onImportTestJson: (file: File) => Promise<void>;
-  onImportOfflineAnalysis: (file: File) => Promise<void>;
+  onImportTestJson: (file: File) => Promise<ImportActionResult | void>;
+  onImportOfflineAnalysis: (file: File) => Promise<ImportActionResult | void>;
   onDeleteOfflineAnalysis: (id: string) => Promise<void>;
+  onEmailSignUp: (params: {
+    email: string;
+    password: string;
+    username: string;
+    displayName: string;
+  }) => Promise<void>;
+  onEmailSignIn: (params: { email: string; password: string }) => Promise<void>;
+  onGoogleSignIn: () => Promise<void>;
+  onCloudSignOut: () => Promise<void>;
+  onSyncCloudNow: () => Promise<void>;
+  onResendVerification: () => Promise<void>;
+  onPublishPublicPaper: (params: {
+    category: PublicPaperCategory;
+    year: number;
+    shiftLabel: string;
+    title: string;
+    badge: string;
+    paper: TestPaper;
+    alsoNotify: boolean;
+    onProgress?: (label: string) => void;
+  }) => Promise<void>;
+  onTogglePublicPaperHidden: (entry: PublicPaperEntry) => Promise<void>;
+  onDeletePublicPaper: (entry: PublicPaperEntry) => Promise<void>;
+  onDeletePyq: (pyqId: string) => Promise<void>;
+  onPublishNotification: (params: {
+    badge: DeveloperNotification['badge'];
+    title: string;
+    body: string;
+  }) => Promise<void>;
+  onDeleteNotification: (notifId: string) => Promise<void>;
   onStartPaper: (paper: TestPaper) => void;
+  onStartPublicPaper: (entry: PublicPaperEntry) => void;
   onLaunchReattempt: (paper: TestPaper) => void;
   onSaveMistakeMeta: (meta: MistakeMeta) => Promise<void>;
+  onToggleAttemptIncludeInAnalysis: (attemptId: string) => void;
   onResumeExam: () => void;
   onDiscardInProgress: () => void;
   onDeletePaper: (testId: string) => void;
@@ -113,19 +161,39 @@ export const Dashboard: React.FC<DashboardProps> = ({
   bugReports,
   mistakeMeta,
   inProgress,
+  storageSummary,
   userPrefs,
   notifications,
+  publicPapers,
+  loadingPublicPaperId = null,
   pyqCatalog,
   pyqYears,
+  authUser,
+  syncingCloud,
+  pyqCatalogIsLive,
+  notificationsAreLive,
   initialTab = 'analysis',
   onUpdatePrefs,
-  onReplayEntryDemo,
   onImportTestJson,
   onImportOfflineAnalysis,
   onDeleteOfflineAnalysis,
+  onEmailSignUp,
+  onEmailSignIn,
+  onGoogleSignIn,
+  onCloudSignOut,
+  onSyncCloudNow,
+  onResendVerification,
+  onPublishPublicPaper,
+  onTogglePublicPaperHidden,
+  onDeletePublicPaper,
+  onDeletePyq,
+  onPublishNotification,
+  onDeleteNotification,
   onStartPaper,
+  onStartPublicPaper,
   onLaunchReattempt,
   onSaveMistakeMeta,
+  onToggleAttemptIncludeInAnalysis,
   onResumeExam,
   onDiscardInProgress,
   onDeletePaper,
@@ -184,14 +252,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [testsMenuOpen]);
 
+  const analysisAttempts = useMemo(
+    () => filterAttemptsForAnalysis(attempts),
+    [attempts]
+  );
+
   const metrics = useMemo(
-    () => computeCombinedDashboardMetrics(attempts, offlineAnalyses),
-    [attempts, offlineAnalyses]
+    () => computeCombinedDashboardMetrics(analysisAttempts, offlineAnalyses),
+    [analysisAttempts, offlineAnalyses]
   );
 
   const trendPoints = useMemo(
-    () => buildCombinedTrendPoints(attempts, offlineAnalyses, trendFilter),
-    [attempts, offlineAnalyses, trendFilter]
+    () => buildCombinedTrendPoints(analysisAttempts, offlineAnalyses, trendFilter),
+    [analysisAttempts, offlineAnalyses, trendFilter]
+  );
+
+  const timeSinkSummary = useMemo(
+    () => computeTimeSinkTraps(analysisAttempts),
+    [analysisAttempts]
+  );
+
+  const subjectOrderInsights = useMemo(
+    () => computeSubjectOrderInsights(analysisAttempts),
+    [analysisAttempts]
   );
 
   const combinedHistory = useMemo(() => {
@@ -421,9 +504,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
             subView={testsSubView}
             papers={papers}
             pyqCatalog={pyqCatalog}
+            publicPapers={publicPapers}
+            loadingPublicPaperId={loadingPublicPaperId}
             pyqYears={pyqYears}
-            cloudSignedIn={userPrefs.cloudSignedIn}
+            cloudSignedIn={Boolean(authUser)}
+            cloudEmail={authUser?.email ?? null}
+            syncingCloud={syncingCloud}
+            pyqCatalogIsLive={pyqCatalogIsLive}
             onStartPaper={onStartPaper}
+            onStartPublicPaper={onStartPublicPaper}
             onRequestDeletePaper={(p) =>
               setConfirmDelete({ kind: 'paper', id: p.testId, label: p.title })
             }
@@ -432,6 +521,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               setImportModalOpen(true);
             }}
             onOpenProfileCloud={() => setBottomTab('profile')}
+            onSyncCloudNow={() => void onSyncCloudNow()}
           />
         )}
 
@@ -539,6 +629,157 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </section>
 
+            {/* Time-Sink Traps Card (Overall, respects includeInAnalysis) */}
+            {analysisAttempts.length > 0 && (
+              <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#DC2626]">
+                      <Clock className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                        Time-Sink Traps
+                      </h2>
+                      <p className="text-xs text-[#64748B]">
+                        Questions with &gt; 2m 30s spent yet wrong or unattempted
+                      </p>
+                    </div>
+                  </div>
+                  {timeSinkSummary.trapCount > 0 && (
+                    <span className="rounded-full bg-[#FEF2F2] px-3 py-1 font-mono text-xs font-bold text-[#DC2626] tabular-nums">
+                      {timeSinkSummary.trapCount} {timeSinkSummary.trapCount === 1 ? 'trap' : 'traps'}
+                    </span>
+                  )}
+                </div>
+
+                {timeSinkSummary.trapCount === 0 ? (
+                  <p className="rounded-2xl bg-[#ECFDF5] px-4 py-3 text-xs font-medium text-[#065F46]">
+                    No time-sink traps detected across your included attempts. Great time discipline!
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="rounded-2xl bg-[#F8FAFC] p-3 text-center">
+                        <p className="font-display text-xl font-bold text-[#DC2626] tabular-nums">
+                          {timeSinkSummary.trapCount}
+                        </p>
+                        <p className="text-[11px] font-medium text-[#64748B]">Trap Qs</p>
+                      </div>
+                      <div className="rounded-2xl bg-[#F8FAFC] p-3 text-center">
+                        <p className="font-display text-xl font-bold text-[#0F172A] tabular-nums">
+                          {timeSinkSummary.totalMinutesLost}m
+                        </p>
+                        <p className="text-[11px] font-medium text-[#64748B]">Time Lost</p>
+                      </div>
+                      <div className="rounded-2xl bg-[#EFF6FF] p-3 text-center">
+                        <p className="font-display text-xl font-bold text-[#2563EB] tabular-nums">
+                          +{timeSinkSummary.estimatedRecoverableMarks}
+                        </p>
+                        <p className="text-[11px] font-medium text-[#64748B]">Recoverable</p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {timeSinkSummary.items.slice(0, 5).map((item) => {
+                        const matched = analysisAttempts.find((a) => a.attemptId === item.attemptId);
+                        return (
+                          <button
+                            key={`${item.attemptId}-${item.questionId}`}
+                            type="button"
+                            onClick={() => {
+                              if (matched) onReviewAttempt(matched);
+                            }}
+                            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#EEF2F8] bg-[#F8FAFC] px-4 py-2.5 text-left transition-colors hover:border-[#BFDBFE] hover:bg-[#EFF6FF]"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-bold text-[#0F172A]">
+                                Q.{item.qNo} · {item.subject}
+                                {item.chapter ? ` · ${item.chapter}` : ''}
+                              </p>
+                              <p className="truncate text-[11px] text-[#64748B]">
+                                {item.paperTitle} ·{' '}
+                                <span
+                                  className={
+                                    item.status === 'wrong'
+                                      ? 'font-semibold text-[#DC2626]'
+                                      : 'font-semibold text-[#475569]'
+                                  }
+                                >
+                                  {item.status === 'wrong' ? 'Wrong' : 'Skipped'}
+                                </span>{' '}
+                                · {item.marksLost}m impact
+                              </p>
+                            </div>
+                            <span className="shrink-0 font-mono text-xs font-bold text-[#DC2626] tabular-nums">
+                              {formatDurationShort(item.activeTimeSeconds)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* Subject Attempt-Order Insight Card (shown once 2+ included multi-subject attempts exist) */}
+            {subjectOrderInsights.hasEnoughData && (
+              <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                    <Layers className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                      Subject Attempt-Order Insight
+                    </h2>
+                    <p className="text-xs text-[#64748B]">
+                      Average score &amp; accuracy by the order you tackled subjects
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {subjectOrderInsights.rows.map((row, idx) => (
+                    <div
+                      key={row.sequenceKey}
+                      className={`flex flex-col justify-between gap-2 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center ${
+                        idx === 0
+                          ? 'border-[#BFDBFE] bg-[#EFF6FF]'
+                          : 'border-[#EEF2F8] bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-sm font-bold text-[#0F172A]">
+                            {row.label}
+                          </span>
+                          {idx === 0 && subjectOrderInsights.rows.length > 1 && (
+                            <span className="rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white">
+                              Best Avg
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#64748B]">
+                          {row.attemptCount} {row.attemptCount === 1 ? 'attempt' : 'attempts'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-4 font-mono text-xs tabular-nums">
+                        <span className="font-bold text-[#2563EB]">
+                          {row.avgScore}/{row.avgMaxMarks}{' '}
+                          <span className="text-[#64748B] font-normal">({row.avgScorePercent}%)</span>
+                        </span>
+                        <span className="font-bold text-[#10B981]">
+                          {row.avgAccuracy.toFixed(1)}% acc
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Combined Exam History (CBT + Offline) */}
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -581,6 +822,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
                                   CBT
                                 </span>
+                                {attempt.includeInAnalysis === false && (
+                                  <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10px] font-bold text-[#64748B]">
+                                    Excluded
+                                  </span>
+                                )}
                                 <h3 className="text-base font-bold text-[#0F172A]">
                                   {attempt.paperTitle}
                                 </h3>
@@ -619,6 +865,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 className="min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
                               >
                                 Review
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleAttemptIncludeInAnalysis(attempt.attemptId)}
+                                className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                  attempt.includeInAnalysis === false
+                                    ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+                                    : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                                }`}
+                              >
+                                {attempt.includeInAnalysis === false ? 'Include' : 'Exclude'}
                               </button>
                               <button
                                 type="button"
@@ -748,13 +1005,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {/* TAB: ANALYSIS — SUBJECT-WISE DRILLDOWN (Ref: Screen 4) */}
         {bottomTab === 'analysis' && analysisView === 'subject' && (
           <SubjectAnalysisView
-            attempts={attempts}
+            attempts={analysisAttempts}
             offlineAnalyses={offlineAnalyses}
             onSwitchToOverall={() => setAnalysisView('overall')}
             onOpenMistakeNotebook={(subject) => {
               setMistakePrefilter(subject);
               setAnalysisView('mistakes');
             }}
+            onReviewAttempt={onReviewAttempt}
           />
         )}
 
@@ -775,7 +1033,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </h1>
             </div>
             <MistakeNotebook
-              attempts={attempts}
+              attempts={analysisAttempts}
               mistakeMeta={mistakeMeta}
               initialSubject={mistakePrefilter}
               initialChapter="All"
@@ -789,12 +1047,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {bottomTab === 'profile' && (
           <ProfileView
             prefs={userPrefs}
+            storageSummary={storageSummary}
             bugReportsCount={bugReports.length}
+            authUser={authUser}
+            syncingCloud={syncingCloud}
+            publicPapers={publicPapers}
+            pyqCatalog={pyqCatalog}
+            notifications={notifications}
+            pyqCatalogIsLive={pyqCatalogIsLive}
+            notificationsAreLive={notificationsAreLive}
             onUpdatePrefs={onUpdatePrefs}
             onBackupData={onBackupData}
             onTriggerRestore={() => restoreFileInputRef.current?.click()}
             onOpenBugReports={() => setBugDrawerOpen(true)}
-            onReplayEntryDemo={onReplayEntryDemo}
+            onEmailSignUp={onEmailSignUp}
+            onEmailSignIn={onEmailSignIn}
+            onGoogleSignIn={onGoogleSignIn}
+            onCloudSignOut={onCloudSignOut}
+            onSyncCloudNow={onSyncCloudNow}
+            onResendVerification={onResendVerification}
+            onPublishPublicPaper={onPublishPublicPaper}
+            onTogglePublicPaperHidden={onTogglePublicPaperHidden}
+            onDeletePublicPaper={onDeletePublicPaper}
+            onDeletePyq={onDeletePyq}
+            onPublishNotification={onPublishNotification}
+            onDeleteNotification={onDeleteNotification}
           />
         )}
       </main>
@@ -941,95 +1218,101 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </nav>
 
       {/* Quick 4th Stat Card Picker Modal */}
-      {fourthStatPickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/40 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Customize 4th Stat Card"
-          onClick={() => setFourthStatPickerOpen(false)}
-        >
+      {fourthStatPickerOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Customize 4th Stat Card"
+            onClick={() => setFourthStatPickerOpen(false)}
           >
-            <h3 className="font-display text-lg font-bold text-[#0F172A]">
-              Customize 4th Stat Card
-            </h3>
-            <div className="mt-4 space-y-2">
-              {(['best_score', 'study_streak', 'focus_exits', 'target_score'] as FourthStatKind[]).map(
-                (kind) => {
-                  const meta = FOURTH_STAT_META[kind];
-                  const active = userPrefs.fourthStatKind === kind;
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => {
-                        onUpdatePrefs({ fourthStatKind: kind });
-                        setFourthStatPickerOpen(false);
-                      }}
-                      className={`w-full rounded-2xl border p-3.5 text-left transition-colors ${
-                        active
-                          ? 'border-[#2563EB] bg-[#F8FBFF]'
-                          : 'border-[#E6ECF5] hover:bg-[#F8FAFC]'
-                      }`}
-                    >
-                      <p className="text-sm font-bold text-[#0F172A]">{meta.label}</p>
-                      <p className="mt-0.5 text-xs text-[#64748B]">{meta.description}</p>
-                    </button>
-                  );
-                }
-              )}
+            <div
+              className="w-full max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-6 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                Customize 4th Stat Card
+              </h3>
+              <div className="mt-4 space-y-2">
+                {(['best_score', 'study_streak', 'focus_exits', 'target_score'] as FourthStatKind[]).map(
+                  (kind) => {
+                    const meta = FOURTH_STAT_META[kind];
+                    const active = userPrefs.fourthStatKind === kind;
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => {
+                          onUpdatePrefs({ fourthStatKind: kind });
+                          setFourthStatPickerOpen(false);
+                        }}
+                        className={`w-full rounded-2xl border p-3.5 text-left transition-colors ${
+                          active
+                            ? 'border-[#2563EB] bg-[#F8FBFF]'
+                            : 'border-[#E6ECF5] hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <p className="text-sm font-bold text-[#0F172A]">{meta.label}</p>
+                        <p className="mt-0.5 text-xs text-[#64748B]">{meta.description}</p>
+                      </button>
+                    );
+                  }
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Confirm Delete Modal */}
-      {confirmDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-delete-title"
-          onClick={() => setConfirmDelete(null)}
-        >
+      {confirmDelete &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-title"
+            onClick={() => setConfirmDelete(null)}
           >
-            <h3 id="confirm-delete-title" className="font-display text-base font-bold text-[#0F172A]">
-              Confirm Deletion
-            </h3>
-            <p className="mt-2 text-sm text-[#64748B]">
-              Permanently remove <strong className="text-[#0F172A]">{confirmDelete.label}</strong>{' '}
-              from this device?
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(null)}
-                className="min-h-[40px] rounded-xl border border-[#DCE5F2] bg-white px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (confirmDelete.kind === 'paper') onDeletePaper(confirmDelete.id);
-                  else if (confirmDelete.kind === 'attempt') onDeleteAttempt(confirmDelete.id);
-                  else void onDeleteOfflineAnalysis(confirmDelete.id);
-                  setConfirmDelete(null);
-                }}
-                className="min-h-[40px] rounded-xl bg-[#EF4444] px-4 py-2 text-xs font-semibold text-white hover:bg-[#DC2626]"
-              >
-                Delete
-              </button>
+            <div
+              className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-6 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 id="confirm-delete-title" className="font-display text-base font-bold text-[#0F172A]">
+                Confirm Deletion
+              </h3>
+              <p className="mt-2 text-sm text-[#64748B]">
+                Permanently remove <strong className="text-[#0F172A]">{confirmDelete.label}</strong>{' '}
+                from this device?
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(null)}
+                  className="min-h-[40px] rounded-xl border border-[#DCE5F2] bg-white px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmDelete.kind === 'paper') onDeletePaper(confirmDelete.id);
+                    else if (confirmDelete.kind === 'attempt') onDeleteAttempt(confirmDelete.id);
+                    else void onDeleteOfflineAnalysis(confirmDelete.id);
+                    setConfirmDelete(null);
+                  }}
+                  className="min-h-[40px] rounded-xl bg-[#EF4444] px-4 py-2 text-xs font-semibold text-white hover:bg-[#DC2626]"
+                >
+                  Delete
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Unified Import Files Modal (Ref: Screen 7) */}
       {importModalOpen && (

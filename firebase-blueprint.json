@@ -2,7 +2,7 @@
   "entities": {
     "UserBackupProfile": {
       "title": "UserBackupProfile",
-      "description": "Private cloud backup profile owned by a single signed-in user.",
+      "description": "Private cloud profile, preferences, and backup metadata owned by a single signed-in user.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -13,14 +13,29 @@
         },
         "displayName": {
           "type": "string",
-          "description": "Display name from Google profile.",
+          "description": "Display name shown in greetings and Profile.",
           "maxLength": 120
+        },
+        "username": {
+          "type": "string",
+          "description": "User-chosen handle shown in Profile.",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
         },
         "email": {
           "type": "string",
           "format": "email",
-          "description": "Verified account email (strictly owner-private).",
+          "description": "Account email (strictly owner-private).",
           "maxLength": 200
+        },
+        "storageMode": {
+          "type": "string",
+          "enum": ["local", "cloud"],
+          "description": "Active storage preference."
+        },
+        "preferences": {
+          "type": "object",
+          "description": "Synced UI and exam preferences map."
         },
         "paperCount": {
           "type": "number",
@@ -37,6 +52,10 @@
         "analysisCount": {
           "type": "number",
           "description": "Number of synced imported analyses."
+        },
+        "offlineAnalysisCount": {
+          "type": "number",
+          "description": "Number of synced offline coaching test analyses."
         },
         "createdAt": {
           "type": "string",
@@ -64,37 +83,14 @@
       "description": "Cloud backup snapshot of a TestPaper document.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "recordId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "title": {
-          "type": "string",
-          "maxLength": 240
-        },
-        "questionCount": {
-          "type": "number"
-        },
-        "importedAt": {
-          "type": "number"
-        },
-        "payload": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 240 },
+        "questionCount": { "type": "number" },
+        "importedAt": { "type": "number" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "recordId", "title", "questionCount", "importedAt", "payload", "createdAt", "updatedAt"]
     },
@@ -103,40 +99,15 @@
       "description": "Cloud backup snapshot of an ExamAttempt document.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "recordId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "paperTitle": {
-          "type": "string",
-          "maxLength": 240
-        },
-        "submittedAt": {
-          "type": "number"
-        },
-        "totalScore": {
-          "type": "number"
-        },
-        "maxMarks": {
-          "type": "number"
-        },
-        "payload": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paperTitle": { "type": "string", "maxLength": 240 },
+        "submittedAt": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "recordId", "paperTitle", "submittedAt", "totalScore", "maxMarks", "payload", "createdAt", "updatedAt"]
     },
@@ -145,45 +116,16 @@
       "description": "Synced bookmark, mastered state, and personal note for a question.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "metaId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "testId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "questionId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "bookmarked": {
-          "type": "boolean"
-        },
-        "mastered": {
-          "type": "boolean"
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 4000
-        },
-        "updatedAtMs": {
-          "type": "number"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "metaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "bookmarked": { "type": "boolean" },
+        "mastered": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 4000 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "metaId", "testId", "questionId", "bookmarked", "mastered", "note", "updatedAtMs", "createdAt", "updatedAt"]
     },
@@ -192,46 +134,87 @@
       "description": "Cloud backup snapshot of an ImportedAnalysis report.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "recordId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "attemptId": {
-          "type": "string",
-          "maxLength": 160
-        },
-        "title": {
-          "type": "string",
-          "maxLength": 240
-        },
-        "importedAt": {
-          "type": "number"
-        },
-        "payload": {
-          "type": "object"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "attemptId": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 240 },
+        "importedAt": { "type": "number" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "recordId", "attemptId", "title", "importedAt", "payload", "createdAt", "updatedAt"]
+    },
+    "BackupOfflineAnalysis": {
+      "title": "BackupOfflineAnalysis",
+      "description": "Cloud backup snapshot of an OfflineTestAnalysis coaching test record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 240 },
+        "testDate": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "recordId", "title", "testDate", "totalScore", "maxMarks", "payload", "createdAt", "updatedAt"]
+    },
+    "PublicPyq": {
+      "title": "PublicPyq",
+      "description": "Official year-wise PYQ paper published by the developer admin and readable by all users.",
+      "type": "object",
+      "properties": {
+        "pyqId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "number" },
+        "shiftLabel": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 200 },
+        "badge": { "type": "string", "maxLength": 32 },
+        "questionCount": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "markingLabel": { "type": "string", "maxLength": 32 },
+        "paperJson": { "type": "object" },
+        "publishedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "pyqId",
+        "year",
+        "shiftLabel",
+        "title",
+        "badge",
+        "questionCount",
+        "durationMinutes",
+        "markingLabel",
+        "paperJson",
+        "publishedBy",
+        "publishedAt",
+        "updatedAt"
+      ]
+    },
+    "DeveloperNotification": {
+      "title": "DeveloperNotification",
+      "description": "Developer broadcast announcement readable by all users in the Notification Bell drawer.",
+      "type": "object",
+      "properties": {
+        "notifId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "badge": { "type": "string", "enum": ["NEW PYQ", "FEATURE", "UPDATE"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "createdBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notifId", "badge", "title", "body", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserBackupProfile" },
-      "description": "Owner-private cloud backup profile metadata and sync counts."
+      "description": "Owner-private cloud profile, username, storage mode, preferences, and backup counts."
     },
     "/users/{userId}/papers/{paperDocId}": {
       "schema": { "$ref": "#/entities/BackupPaper" },
@@ -248,6 +231,18 @@
     "/users/{userId}/analyses/{analysisDocId}": {
       "schema": { "$ref": "#/entities/BackupAnalysis" },
       "description": "Owner-private imported external analysis reports."
+    },
+    "/users/{userId}/offlineAnalyses/{offlineDocId}": {
+      "schema": { "$ref": "#/entities/BackupOfflineAnalysis" },
+      "description": "Owner-private offline coaching test analyses."
+    },
+    "/public_pyqs/{pyqId}": {
+      "schema": { "$ref": "#/entities/PublicPyq" },
+      "description": "Publicly readable year-wise PYQ catalog published exclusively by the developer admin."
+    },
+    "/developer_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/DeveloperNotification" },
+      "description": "Publicly readable developer announcements published exclusively by the developer admin."
     }
   }
 }

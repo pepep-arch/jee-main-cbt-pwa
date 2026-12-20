@@ -4,11 +4,13 @@ import {
   Clock,
   Cloud,
   HelpCircle,
+  Loader2,
   Percent,
+  RefreshCw,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { PyqCatalogEntry, TestPaper } from '../types/exam';
+import type { PublicPaperEntry, PyqCatalogEntry, TestPaper } from '../types/exam';
 import { getPaperSubjects } from '../utils/scoring';
 
 export type TestsSubView = 'local' | 'cloud' | 'pyqs';
@@ -17,12 +19,19 @@ interface TestsViewProps {
   subView: TestsSubView;
   papers: TestPaper[];
   pyqCatalog: PyqCatalogEntry[];
+  publicPapers?: PublicPaperEntry[];
+  loadingPublicPaperId?: string | null;
   pyqYears: readonly number[];
   cloudSignedIn: boolean;
+  cloudEmail?: string | null;
+  syncingCloud?: boolean;
+  pyqCatalogIsLive?: boolean;
   onStartPaper: (paper: TestPaper) => void;
+  onStartPublicPaper?: (entry: PublicPaperEntry) => void;
   onRequestDeletePaper: (paper: TestPaper) => void;
   onOpenImportPaper: () => void;
   onOpenProfileCloud: () => void;
+  onSyncCloudNow?: () => void;
 }
 
 function formatMarkingLabel(paper: TestPaper): string {
@@ -37,14 +46,36 @@ export const TestsView: React.FC<TestsViewProps> = ({
   subView,
   papers,
   pyqCatalog,
+  publicPapers = [],
+  loadingPublicPaperId = null,
   pyqYears,
   cloudSignedIn,
+  cloudEmail,
+  syncingCloud = false,
+  pyqCatalogIsLive = false,
   onStartPaper,
+  onStartPublicPaper,
   onRequestDeletePaper,
   onOpenImportPaper,
   onOpenProfileCloud,
+  onSyncCloudNow,
 }) => {
-  const [selectedYear, setSelectedYear] = useState<number>(pyqYears[0] ?? 2026);
+  const visiblePublicMocks = useMemo(
+    () => publicPapers.filter((p) => !p.isHidden && p.category === 'public_mock'),
+    [publicPapers]
+  );
+  const visiblePublicPyqs = useMemo(
+    () => publicPapers.filter((p) => !p.isHidden && p.category === 'pyq'),
+    [publicPapers]
+  );
+
+  const availableYears = useMemo(() => {
+    const yearSet = new Set<number>(pyqYears);
+    for (const item of pyqCatalog) yearSet.add(item.year);
+    for (const item of visiblePublicPyqs) yearSet.add(item.year);
+    return Array.from(yearSet).sort((a, b) => b - a);
+  }, [pyqYears, pyqCatalog, visiblePublicPyqs]);
+  const [selectedYear, setSelectedYear] = useState<number>(availableYears[0] ?? 2026);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
 
   const categories = useMemo(() => {
@@ -64,10 +95,49 @@ export const TestsView: React.FC<TestsViewProps> = ({
     return papers.filter((p) => p.examType?.trim() === categoryFilter);
   }, [papers, categoryFilter]);
 
-  const filteredPyqs = useMemo(
-    () => pyqCatalog.filter((item) => item.year === selectedYear),
-    [pyqCatalog, selectedYear]
-  );
+  const filteredPyqs = useMemo(() => {
+    const seenIds = new Set<string>();
+    const merged: Array<{
+      id: string;
+      year: number;
+      title: string;
+      badge: string;
+      questionCount: number;
+      durationMinutes: number;
+      markingLabel: string;
+      publicEntry?: PublicPaperEntry;
+      paper?: TestPaper;
+    }> = [];
+    for (const pub of visiblePublicPyqs) {
+      if (pub.year !== selectedYear) continue;
+      seenIds.add(pub.id);
+      merged.push({
+        id: pub.id,
+        year: pub.year,
+        title: pub.title,
+        badge: pub.badge,
+        questionCount: pub.questionCount,
+        durationMinutes: pub.durationMinutes,
+        markingLabel: pub.markingLabel,
+        publicEntry: pub,
+        paper: pub.paper,
+      });
+    }
+    for (const entry of pyqCatalog) {
+      if (entry.year !== selectedYear || seenIds.has(entry.id)) continue;
+      merged.push({
+        id: entry.id,
+        year: entry.year,
+        title: entry.title,
+        badge: entry.badge,
+        questionCount: entry.questionCount,
+        durationMinutes: entry.durationMinutes,
+        markingLabel: entry.markingLabel,
+        paper: entry.paper,
+      });
+    }
+    return merged;
+  }, [pyqCatalog, visiblePublicPyqs, selectedYear]);
 
   if (subView === 'pyqs') {
     return (
@@ -77,7 +147,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
             Year-wise PYQs
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
-            Official papers uploaded by developer
+            {pyqCatalogIsLive
+              ? 'Official papers synced live from developer'
+              : 'Offline fallback catalog (connect online for latest shifts)'}
           </p>
         </div>
 
@@ -87,7 +159,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
           role="tablist"
           aria-label="Filter PYQs by year"
         >
-          {pyqYears.map((yr) => {
+          {availableYears.map((yr) => {
             const active = yr === selectedYear;
             return (
               <button
@@ -149,11 +221,27 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onStartPaper(entry.paper)}
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+                  disabled={loadingPublicPaperId === entry.id}
+                  onClick={() => {
+                    if (entry.publicEntry && onStartPublicPaper) {
+                      onStartPublicPaper(entry.publicEntry);
+                    } else if (entry.paper) {
+                      onStartPaper(entry.paper);
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
                 >
-                  Start Test
-                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  {loadingPublicPaperId === entry.id ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Loading...
+                    </>
+                  ) : (
+                    <>
+                      Start Test
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </>
+                  )}
                 </button>
               </article>
             ))}
@@ -171,27 +259,134 @@ export const TestsView: React.FC<TestsViewProps> = ({
             Cloud Papers
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
-            Papers synced across your devices
+            Public developer papers &amp; your cross-device synced mocks
           </p>
         </div>
 
-        <div className="app-card rounded-3xl p-8 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
-            <Cloud className="h-7 w-7" aria-hidden="true" />
+        {/* Public Papers (From Developer) — visible to everyone, including Local-mode guests */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-base font-bold text-[#0F172A]">
+              Public Papers (From Developer)
+            </h2>
+            <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
+              {visiblePublicMocks.length} Available
+            </span>
           </div>
-          <h2 className="mt-4 font-display text-lg font-bold text-[#0F172A]">
-            {cloudSignedIn ? 'Ready for Live Cloud Sync' : 'Cloud Sync Not Connected'}
+
+          {visiblePublicMocks.length === 0 ? (
+            <div className="app-card rounded-3xl p-6 text-center">
+              <p className="text-sm font-semibold text-[#0F172A]">No public mock series published yet</p>
+              <p className="mt-1 text-xs text-[#64748B]">
+                Developer-published mock tests will appear here automatically for everyone — no login needed.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visiblePublicMocks.map((entry) => {
+                const isLoading = loadingPublicPaperId === entry.id;
+                return (
+                  <article
+                    key={entry.id}
+                    className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
+                          {entry.badge}
+                        </span>
+                        {entry.isChunked && (
+                          <span className="text-[11px] font-medium text-[#64748B]">
+                            {(entry.sizeBytes / (1024 * 1024)).toFixed(1)} MB · Offline Cached on Start
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                        {entry.title}
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          {entry.questionCount} Qs
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          {entry.durationMinutes > 0 ? `${entry.durationMinutes} min` : 'Untimed'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Percent className="h-3.5 w-3.5" aria-hidden="true" />
+                          {entry.markingLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => onStartPublicPaper?.(entry)}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {isLoading ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          Downloading...
+                        </>
+                      ) : (
+                        <>
+                          Start Test
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        </>
+                      )}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Personal Firebase Cloud Sync Card */}
+        <div className="app-card rounded-3xl p-6 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+            <Cloud className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="mt-3 font-display text-base font-bold text-[#0F172A]">
+            {cloudSignedIn ? 'Personal Cloud Sync Active' : 'Sync Your Own Papers & History'}
           </h2>
-          <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-[#64748B]">
-            Live cross-device paper sync via Supabase will connect in Phase 2. Your local papers remain safe and offline-ready in Tests → Local.
+          <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[#64748B]">
+            {cloudSignedIn
+              ? `Synced as ${cloudEmail ?? 'your account'}. Your papers, attempts, starred notes, and offline analyses stay backed up in Firestore.`
+              : 'Optional: sign in inside Profile with Email & Password or Google to back up your personal papers and attempts across devices.'}
           </p>
-          <button
-            type="button"
-            onClick={onOpenProfileCloud}
-            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-2xl bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E3A8A]"
-          >
-            Open Profile &amp; Storage Mode
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            {cloudSignedIn && onSyncCloudNow && (
+              <button
+                type="button"
+                disabled={syncingCloud}
+                onClick={onSyncCloudNow}
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1E3A8A] disabled:opacity-60"
+              >
+                {syncingCloud ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                )}
+                {syncingCloud ? 'Syncing...' : 'Sync Now'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenProfileCloud}
+              className={`inline-flex min-h-[42px] items-center justify-center rounded-2xl px-4 py-2 text-xs font-semibold transition-colors ${
+                cloudSignedIn
+                  ? 'border border-[#DCE5F2] bg-white text-[#0F172A] hover:bg-[#F8FAFC]'
+                  : 'bg-[#2563EB] text-white hover:bg-[#1E3A8A]'
+              }`}
+            >
+              {cloudSignedIn ? 'Manage Account' : 'Open Profile & Sign In'}
+            </button>
+          </div>
         </div>
       </div>
     );

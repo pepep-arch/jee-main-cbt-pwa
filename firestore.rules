@@ -11,10 +11,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -27,8 +23,21 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // Owner access is strictly bound to the cryptographically verified Firebase Auth UID.
+    // This supports both Google Sign-In and newly registered Email/Password accounts.
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin writes strictly require email_verified == true to prevent email spoofing.
+    // Update the bootstrapped email below to match VITE_ADMIN_EMAIL whenever changing admins.
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'suv.22012010@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
     }
 
     function isValidProfile(data, userId) {
@@ -36,15 +45,21 @@ service cloud.firestore {
           'ownerId', 'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'displayName', 'email', 'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'createdAt', 'updatedAt'
+          'ownerId', 'displayName', 'username', 'email', 'storageMode', 'preferences',
+          'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'offlineAnalysisCount',
+          'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('username' in data) || (data.username is string && data.username.size() >= 1 && data.username.size() <= 40 && data.username.matches('^[a-zA-Z0-9_.\\-]+$')))
         && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('storageMode' in data) || (data.storageMode is string && (data.storageMode == 'local' || data.storageMode == 'cloud')))
+        && (!('preferences' in data) || (data.preferences is map && data.preferences.size() <= 30))
         && data.paperCount is number && data.paperCount >= 0 && data.paperCount <= 10000
         && data.attemptCount is number && data.attemptCount >= 0 && data.attemptCount <= 50000
         && data.mistakeMetaCount is number && data.mistakeMetaCount >= 0 && data.mistakeMetaCount <= 100000
         && data.analysisCount is number && data.analysisCount >= 0 && data.analysisCount <= 50000
+        && (!('offlineAnalysisCount' in data) || (data.offlineAnalysisCount is number && data.offlineAnalysisCount >= 0 && data.offlineAnalysisCount <= 50000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -120,7 +135,123 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Owner-private cloud backup workspace
+    function isValidOfflineAnalysis(data, userId, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'recordId', 'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'recordId', 'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.testDate is number && data.testDate >= 0
+        && data.totalScore is number
+        && data.maxMarks is number && data.maxMarks >= 0
+        && data.payload is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicPyq(data, docId) {
+      return data.keys().hasAll([
+          'pyqId', 'year', 'shiftLabel', 'title', 'badge', 'questionCount', 'durationMinutes',
+          'markingLabel', 'paperJson', 'publishedBy', 'publishedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pyqId', 'year', 'shiftLabel', 'title', 'badge', 'questionCount', 'durationMinutes',
+          'markingLabel', 'paperJson', 'publishedBy', 'publishedAt', 'updatedAt'
+        ])
+        && data.pyqId is string && isValidId(data.pyqId) && data.pyqId == docId
+        && data.year is number && data.year >= 2000 && data.year <= 2035
+        && data.shiftLabel is string && data.shiftLabel.size() >= 1 && data.shiftLabel.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 32
+        && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 2000
+        && data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 600
+        && data.markingLabel is string && data.markingLabel.size() >= 1 && data.markingLabel.size() <= 32
+        && data.paperJson is map
+        && data.publishedBy is string && data.publishedBy == request.auth.uid
+        && data.publishedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeveloperNotification(data, docId) {
+      return data.keys().hasAll([
+          'notifId', 'badge', 'title', 'body', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'notifId', 'badge', 'title', 'body', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.notifId is string && isValidId(data.notifId) && data.notifId == docId
+        && data.badge is string && (data.badge == 'NEW PYQ' || data.badge == 'FEATURE' || data.badge == 'UPDATE')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdBy is string && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Read-only admin lookup docs (managed out-of-band via Firebase Console / Admin SDK)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isSignedIn() && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Publicly readable official PYQ catalog; admin-only writes
+    match /public_pyqs/{pyqId} {
+      allow read: if true;
+      allow create: if isValidId(pyqId)
+        && isAdmin()
+        && isValidPublicPyq(incoming(), pyqId)
+        && incoming().publishedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(pyqId)
+        && isAdmin()
+        && isValidPublicPyq(incoming(), pyqId)
+        && incoming().pyqId == existing().pyqId
+        && incoming().publishedBy == existing().publishedBy
+        && incoming().publishedAt == existing().publishedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'year', 'shiftLabel', 'title', 'badge', 'questionCount', 'durationMinutes', 'markingLabel', 'paperJson', 'updatedAt'
+        ]);
+      allow delete: if isValidId(pyqId) && isAdmin();
+    }
+
+    // Publicly readable developer-published papers (PYQs & Public Mocks, incl. >1 MB chunks); admin-only writes
+    match /public_papers/{paperId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(paperId) && isAdmin();
+
+      match /chunks/{chunkId} {
+        allow read: if true;
+        allow create, update, delete: if isValidId(paperId) && isAdmin();
+      }
+    }
+
+    // Publicly readable developer announcements; admin-only writes
+    match /developer_notifications/{notifId} {
+      allow read: if true;
+      allow create: if isValidId(notifId)
+        && isAdmin()
+        && isValidDeveloperNotification(incoming(), notifId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(notifId)
+        && isAdmin()
+        && isValidDeveloperNotification(incoming(), notifId)
+        && incoming().notifId == existing().notifId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'badge', 'title', 'body', 'updatedAt'
+        ]);
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    // Owner-private cloud profile & backup workspace
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -136,7 +267,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'email', 'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'updatedAt'
+          'displayName', 'username', 'email', 'storageMode', 'preferences',
+          'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'offlineAnalysisCount', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 
@@ -230,6 +362,29 @@ service cloud.firestore {
             'attemptId', 'title', 'importedAt', 'payload', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(analysisDocId) && isOwner(userId);
+      }
+
+      match /offlineAnalyses/{offlineDocId} {
+        allow get: if isValidId(userId) && isValidId(offlineDocId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(offlineDocId)
+          && isOwner(userId)
+          && isValidOfflineAnalysis(incoming(), userId, offlineDocId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(offlineDocId)
+          && isOwner(userId)
+          && isValidOfflineAnalysis(incoming(), userId, offlineDocId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().recordId == existing().recordId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(offlineDocId) && isOwner(userId);
       }
     }
   }

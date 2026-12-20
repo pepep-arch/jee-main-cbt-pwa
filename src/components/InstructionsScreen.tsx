@@ -27,10 +27,13 @@ export interface LaunchTimerConfig {
   timerMode: TimerMode;
   durationMinutes: number | null;
   allowCalculator?: boolean;
+  includeInAnalysis?: boolean;
 }
 
 interface InstructionsScreenProps {
   paper: TestPaper;
+  initialTimerMode?: TimerMode;
+  initialIncludeInAnalysis?: boolean;
   onCancel: () => void;
   onStartExam: (strictMode: boolean, timerConfig: LaunchTimerConfig) => void;
 }
@@ -48,6 +51,8 @@ interface StructureRow {
 
 export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   paper,
+  initialTimerMode = 'default',
+  initialIncludeInAnalysis = true,
   onCancel,
   onStartExam,
 }) => {
@@ -59,7 +64,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   const [starting, setStarting] = useState(false);
 
   const defaultIsUntimed = isUntimedDuration(paper.durationMinutes);
-  const [timerMode, setTimerMode] = useState<TimerMode>('default');
+  const [timerMode, setTimerMode] = useState<TimerMode>(initialTimerMode);
   const [customMinutesInput, setCustomMinutesInput] = useState<string>(() =>
     paper.durationMinutes && paper.durationMinutes > 0
       ? String(Math.round(paper.durationMinutes))
@@ -68,6 +73,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   const [allowCalculator, setAllowCalculator] = useState<boolean>(() =>
     Boolean(paper.allowCalculator)
   );
+  const [includeInAnalysis, setIncludeInAnalysis] = useState<boolean>(initialIncludeInAnalysis);
 
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
   const hasSubjects = paperSubjects.length > 0;
@@ -185,19 +191,21 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
   const buildLaunchConfig = (): LaunchTimerConfig => {
     if (timerMode === 'untimed') {
-      return { timerMode: 'untimed', durationMinutes: null, allowCalculator };
+      return { timerMode: 'untimed', durationMinutes: null, allowCalculator, includeInAnalysis };
     }
     if (timerMode === 'custom') {
       return {
         timerMode: 'custom',
         durationMinutes: Math.max(1, Math.min(600, Math.round(parsedCustomMinutes))),
         allowCalculator,
+        includeInAnalysis,
       };
     }
     return {
       timerMode: defaultIsUntimed ? 'untimed' : 'default',
       durationMinutes: defaultIsUntimed ? null : paper.durationMinutes,
       allowCalculator,
+      includeInAnalysis,
     };
   };
 
@@ -487,6 +495,36 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
                   allowCalculator ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Include in Overall & Topic-wise Analysis Toggle (Default ON) */}
+          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] p-4">
+            <div className="min-w-0">
+              <p id="analysis-toggle-label" className="text-sm font-bold text-[#0F172A]">
+                Include in Overall &amp; Topic-wise Analysis
+              </p>
+              <p className="mt-0.5 text-xs text-[#475569]">
+                Turn off for casual practice or demo runs so this attempt doesn&apos;t affect your stats or charts.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeInAnalysis}
+              aria-labelledby="analysis-toggle-label"
+              onClick={() => setIncludeInAnalysis((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                includeInAnalysis
+                  ? 'border-[#2563EB] bg-[#2563EB]'
+                  : 'border-slate-300 bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                  includeInAnalysis ? 'translate-x-6' : 'translate-x-1'
                 }`}
               />
             </button>

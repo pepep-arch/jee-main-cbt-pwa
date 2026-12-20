@@ -242,26 +242,34 @@ export async function mergeLocalRecords(records: {
   attemptsAdded: number;
   analysesAdded: number;
   mistakeMetaMerged: number;
+  offlineAnalysesAdded: number;
 }> {
   const db = await getDB();
-  const [existingPapers, existingAttempts, existingAnalyses, existingMeta] = await Promise.all([
-    db.getAll('papers'),
-    db.getAll('attempts'),
-    db.getAll('analyses'),
-    db.getAll('mistakeMeta'),
-  ]);
+  const [existingPapers, existingAttempts, existingAnalyses, existingMeta, existingOffline] =
+    await Promise.all([
+      db.getAll('papers'),
+      db.getAll('attempts'),
+      db.getAll('analyses'),
+      db.getAll('mistakeMeta'),
+      db.getAll('offlineAnalyses'),
+    ]);
 
   const paperIds = new Set(existingPapers.map((p) => p.testId));
   const attemptIds = new Set(existingAttempts.map((a) => a.attemptId));
   const analysisIds = new Set(existingAnalyses.map((an) => an.analysisId));
   const metaMap = new Map(existingMeta.map((m) => [m.metaId, m]));
+  const offlineIds = new Set(existingOffline.map((o) => o.id));
 
   let papersAdded = 0;
   let attemptsAdded = 0;
   let analysesAdded = 0;
   let mistakeMetaMerged = 0;
+  let offlineAnalysesAdded = 0;
 
-  const tx = db.transaction(['papers', 'attempts', 'analyses', 'mistakeMeta'], 'readwrite');
+  const tx = db.transaction(
+    ['papers', 'attempts', 'analyses', 'mistakeMeta', 'offlineAnalyses'],
+    'readwrite'
+  );
   for (const p of records.papers ?? []) {
     if (!paperIds.has(p.testId)) {
       await tx.objectStore('papers').put(p);
@@ -287,9 +295,15 @@ export async function mergeLocalRecords(records: {
       mistakeMetaMerged += 1;
     }
   }
+  for (const off of records.offlineAnalyses ?? []) {
+    if (!offlineIds.has(off.id)) {
+      await tx.objectStore('offlineAnalyses').put(off);
+      offlineAnalysesAdded += 1;
+    }
+  }
   await tx.done;
 
-  return { papersAdded, attemptsAdded, analysesAdded, mistakeMetaMerged };
+  return { papersAdded, attemptsAdded, analysesAdded, mistakeMetaMerged, offlineAnalysesAdded };
 }
 
 export async function getStorageSummary(): Promise<StorageSummary> {

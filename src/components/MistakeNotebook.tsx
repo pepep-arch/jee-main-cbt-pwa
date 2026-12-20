@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Bookmark,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   NotebookPen,
   Play,
   Search,
+  SlidersHorizontal,
+  Star,
+  X,
 } from 'lucide-react';
 import type { ExamAttempt, MistakeMeta, TestPaper } from '../types/exam';
 import {
@@ -17,6 +20,7 @@ import {
   type MistakeNotebookItem,
 } from '../utils/mistakeNotebook';
 import { formatDurationShort } from '../utils/scoring';
+import { registerOverlayBackHandler } from '../utils/historyNav';
 import { MathContent } from './MathContent';
 
 interface MistakeNotebookProps {
@@ -28,6 +32,20 @@ interface MistakeNotebookProps {
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
 }
+
+interface ChapterGroup {
+  key: string;
+  subject: string;
+  chapter: string;
+  items: MistakeNotebookItem[];
+  wrongCount: number;
+  skippedCount: number;
+  starredCount: number;
+}
+
+type MiniTestSource = 'all' | 'starred' | 'wrong' | 'unattempted';
+type MiniTestCount = 10 | 15 | 20 | 30;
+type MiniTestTimer = 'untimed' | '2min';
 
 export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   attempts,
@@ -46,9 +64,18 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [search, setSearch] = useState<string>(initialSearch);
   const [hideMastered, setHideMastered] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState('');
   const [reattemptTimed, setReattemptTimed] = useState(false);
+
+  // Custom Mini-Test Generator Modal
+  const [miniOpen, setMiniOpen] = useState(false);
+  const [miniSource, setMiniSource] = useState<MiniTestSource>('all');
+  const [miniSubject, setMiniSubject] = useState<string>('All');
+  const [miniChapter, setMiniChapter] = useState<string>('All');
+  const [miniCount, setMiniCount] = useState<MiniTestCount>(15);
+  const [miniTimer, setMiniTimer] = useState<MiniTestTimer>('untimed');
 
   useEffect(() => {
     setSubjectFilter(initialSubject);
@@ -62,6 +89,19 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     if (initialSearch) setSearch(initialSearch);
   }, [initialSearch]);
 
+  useEffect(() => {
+    if (!miniOpen) return;
+    const unregister = registerOverlayBackHandler('mini-test-modal', () => setMiniOpen(false));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMiniOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [miniOpen]);
+
   const allItems = useMemo(
     () => buildMistakeNotebook(attempts, mistakeMeta),
     [attempts, mistakeMeta]
@@ -69,16 +109,29 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   const summary = useMemo(() => computeMistakeSummary(allItems), [allItems]);
 
-  const subjects = useMemo(() => {
-    const seen = new Set<string>();
-    const list: string[] = [];
-    for (const i of allItems) {
-      if (i.subject && !seen.has(i.subject)) {
-        seen.add(i.subject);
-        list.push(i.subject);
-      }
+  // Subject pills with live counts (respecting status + hideMastered so pills feel responsive)
+  const subjectCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    let total = 0;
+    const baseFiltered = filterMistakeItems(allItems, {
+      status: statusFilter,
+      search,
+      hideMastered,
+    });
+    for (const item of baseFiltered) {
+      total += 1;
+      map.set(item.subject, (map.get(item.subject) ?? 0) + 1);
     }
-    return list;
+    const ordered = Array.from(map.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return { total, entries: ordered };
+  }, [allItems, statusFilter, search, hideMastered]);
+
+  const allSubjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of allItems) {
+      if (i.subject) set.add(i.subject);
+    }
+    return Array.from(set).sort();
   }, [allItems]);
 
   const chapters = useMemo(() => {
@@ -112,16 +165,80 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     [allItems, statusFilter, subjectFilter, chapterFilter, search, hideMastered]
   );
 
-  const wrongPool = useMemo(
-    () => allItems.filter((i) => !i.mastered && i.latestStatus === 'wrong'),
-    [allItems]
-  );
-  const skippedPool = useMemo(
-    () => allItems.filter((i) => !i.mastered && i.latestStatus === 'unattempted'),
-    [allItems]
-  );
+  // Group filtered items into collapsible Chapter Accordions sorted by most mistakes first
+  const chapterGroups = useMemo<ChapterGroup[]>(() => {
+    const map = new Map<string, ChapterGroup>();
+    for (const item of filteredItems) {
+      const chName = item.chapter?.trim() || 'General / Uncategorized';
+      const key = `${item.subject}::${chName}`;
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          key,
+          subject: item.subject,
+          chapter: chName,
+          items: [],
+          wrongCount: 0,
+          skippedCount: 0,
+          starredCount: 0,
+        };
+        map.set(key, group);
+      }
+      group.items.push(item);
+      if (item.latestStatus === 'wrong') group.wrongCount += 1;
+      else if (item.latestStatus === 'unattempted') group.skippedCount += 1;
+      if (item.bookmarked) group.starredCount += 1;
+    }
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        b.items.length - a.items.length ||
+        b.wrongCount - a.wrongCount ||
+        a.chapter.localeCompare(b.chapter)
+    );
+  }, [filteredItems]);
 
-  const handleToggleBookmark = (item: MistakeNotebookItem) => {
+  // Auto-open the first chapter group when filter yields a clean list and none are expanded yet
+  useEffect(() => {
+    if (chapterGroups.length > 0 && expandedChapters.size === 0) {
+      setExpandedChapters(new Set([chapterGroups[0].key]));
+    }
+  }, [chapterGroups, expandedChapters.size]);
+
+  const toggleChapter = (key: string) => {
+    setExpandedChapters((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  // Mini-test pool calculation
+  const miniAvailableChapters = useMemo(() => {
+    const set = new Set<string>();
+    for (const i of allItems) {
+      if (miniSubject !== 'All' && i.subject !== miniSubject) continue;
+      if (i.chapter?.trim()) set.add(i.chapter.trim());
+    }
+    return Array.from(set).sort();
+  }, [allItems, miniSubject]);
+
+  const miniPool = useMemo(() => {
+    return allItems.filter((i) => {
+      if (miniSource === 'starred') {
+        if (!i.bookmarked) return false;
+      } else {
+        if (i.mastered) return false;
+        if (miniSource === 'wrong' && i.latestStatus !== 'wrong') return false;
+        if (miniSource === 'unattempted' && i.latestStatus !== 'unattempted') return false;
+      }
+      if (miniSubject !== 'All' && i.subject !== miniSubject) return false;
+      if (miniChapter !== 'All' && (i.chapter?.trim() || '') !== miniChapter) return false;
+      return true;
+    });
+  }, [allItems, miniSource, miniSubject, miniChapter]);
+
+  const handleToggleStar = (item: MistakeNotebookItem) => {
     void onSaveMeta({
       metaId: item.metaId,
       testId: item.testId,
@@ -159,9 +276,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     setDraftNote('');
   };
 
-  const startDrill = (items: MistakeNotebookItem[], title: string) => {
+  const startDrill = (
+    items: MistakeNotebookItem[],
+    title: string,
+    overrideTimer?: 'untimed' | '2min'
+  ) => {
     if (items.length === 0) return;
-    const durationMinutes = reattemptTimed ? Math.max(5, items.length * 2) : null;
+    const timed = overrideTimer ? overrideTimer === '2min' : reattemptTimed;
+    const durationMinutes = timed ? Math.max(5, items.length * 2) : null;
     const drillPaper = buildReattemptPaper({
       items,
       title,
@@ -171,91 +293,141 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     onLaunchReattempt(drillPaper);
   };
 
+  const handleStartMiniTest = () => {
+    if (miniPool.length === 0) return;
+    const selected = miniPool.slice(0, miniCount);
+    const labelSource =
+      miniSource === 'starred'
+        ? 'Starred'
+        : miniSource === 'wrong'
+          ? 'Wrong'
+          : miniSource === 'unattempted'
+            ? 'Skipped'
+            : 'Mistakes';
+    const scope =
+      miniChapter !== 'All' ? miniChapter : miniSubject !== 'All' ? miniSubject : 'All Subjects';
+    setMiniOpen(false);
+    startDrill(selected, `Mini-Test: ${labelSource} · ${scope} (${selected.length} Qs)`, miniTimer);
+  };
+
   if (attempts.length === 0) {
     return (
-      <section className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-        <NotebookPen className="mx-auto h-7 w-7 text-slate-400" aria-hidden="true" />
-        <h2 className="mt-3 text-base font-bold text-slate-900">Your Mistake Notebook is empty</h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Complete a mock test and every wrong, skipped, or bookmarked question will automatically
-          collect here for focused re-attempts.
+      <section className="app-card rounded-3xl p-8 text-center">
+        <NotebookPen className="mx-auto h-7 w-7 text-[#64748B]" aria-hidden="true" />
+        <h2 className="mt-3 font-display text-base font-bold text-[#0F172A]">
+          Your Mistake Notebook is empty
+        </h2>
+        <p className="mt-1 text-xs text-[#64748B]">
+          Complete a mock test (with &ldquo;Include in Analysis&rdquo; ON) and every wrong, skipped,
+          or starred question will automatically collect here by subject and chapter.
         </p>
       </section>
     );
   }
 
   return (
-    <div className="space-y-5 ui-fade-in">
-      {/* Top Action & Summary Strip */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-          <div className="space-y-1">
-            <h2 className="text-base font-bold text-slate-900">Mistake Notebook</h2>
-            <p className="text-xs text-slate-500 font-mono tabular-nums">
+    <div className="space-y-4 ui-fade-in">
+      {/* Top Action & Summary Card */}
+      <section className="app-card rounded-3xl p-5 space-y-4">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="space-y-0.5">
+            <h2 className="font-display text-base font-bold text-[#0F172A]">Mistake Notebook</h2>
+            <p className="text-xs text-[#64748B] font-mono tabular-nums">
               {summary.wrongCount} wrong · {summary.skippedCount} skipped
               {summary.partialCount > 0 ? ` · ${summary.partialCount} partial` : ''} ·{' '}
-              {summary.bookmarkedCount} bookmarked · {summary.masteredCount} mastered
+              {summary.bookmarkedCount} starred · {summary.masteredCount} mastered
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 pr-1 text-xs font-medium text-slate-600 cursor-pointer select-none">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 pr-1 text-xs font-medium text-[#475569] select-none">
               <input
                 type="checkbox"
                 checked={reattemptTimed}
                 onChange={(e) => setReattemptTimed(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2563EB]"
               />
               Timed (2m/Q)
             </label>
             <button
               type="button"
-              disabled={wrongPool.length === 0}
-              onClick={() => startDrill(wrongPool, `Wrong Questions Drill (${wrongPool.length} Qs)`)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-40 whitespace-nowrap"
+              onClick={() => {
+                setMiniSubject(subjectFilter);
+                setMiniChapter(chapterFilter);
+                setMiniOpen(true);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
             >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              Re-attempt Wrong ({wrongPool.length})
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              Create Mini-Test
             </button>
-            <button
-              type="button"
-              disabled={skippedPool.length === 0}
-              onClick={() =>
-                startDrill(skippedPool, `Skipped Questions Drill (${skippedPool.length} Qs)`)
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
-            >
-              <Play className="h-3.5 w-3.5 fill-current text-[#1E3A8A]" />
-              Re-attempt Skipped ({skippedPool.length})
-            </button>
-            {filteredItems.length > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  startDrill(
-                    filteredItems,
-                    `Filtered Mistake Drill (${filteredItems.length} Qs)`
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                Practice Filtered ({filteredItems.length})
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Filter Bar */}
-        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">
+        {/* Subject Filter Pills with Live Counts */}
+        <div
+          className="flex items-center gap-2 overflow-x-auto pb-0.5"
+          role="tablist"
+          aria-label="Filter mistakes by subject"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subjectFilter === 'All'}
+            onClick={() => setSubjectFilter('All')}
+            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              subjectFilter === 'All'
+                ? 'bg-[#0F172A] text-white'
+                : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+            }`}
+          >
+            All
+            <span
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                subjectFilter === 'All' ? 'bg-white/20 text-white' : 'bg-white text-[#475569]'
+              }`}
+            >
+              {subjectCounts.total}
+            </span>
+          </button>
+          {subjectCounts.entries.map(([subj, count]) => {
+            const active = subjectFilter === subj;
+            return (
+              <button
+                key={subj}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSubjectFilter(subj)}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#0F172A] text-white'
+                    : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                }`}
+              >
+                {subj}
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                    active ? 'bg-white/20 text-white' : 'bg-white text-[#475569]'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Status Chips + Search Row */}
+        <div className="flex flex-col gap-3 border-t border-[#EEF2F8] pt-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-[#EEF2F8] p-1">
             {(
               [
                 { id: 'all', label: 'All' },
                 { id: 'wrong', label: 'Wrong' },
                 { id: 'unattempted', label: 'Skipped' },
                 ...(summary.partialCount > 0 ? [{ id: 'partial' as const, label: 'Partial' }] : []),
-                { id: 'bookmarked', label: 'Bookmarked' },
+                { id: 'bookmarked', label: 'Starred' },
                 { id: 'mastered', label: 'Mastered' },
               ] as const
             ).map((opt) => (
@@ -263,53 +435,24 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => setStatusFilter(opt.id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   statusFilter === opt.id
-                    ? 'bg-white text-[#1E3A8A] shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-[#2563EB] shadow-2xs'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
+                {opt.id === 'bookmarked' && (
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden="true" />
+                )}
                 {opt.label}
               </button>
             ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {subjects.length > 1 && (
-              <select
-                aria-label="Filter mistakes by subject"
-                value={subjectFilter}
-                onChange={(e) => setSubjectFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#1E3A8A] focus:outline-none"
-              >
-                <option value="All">All Subjects</option>
-                {subjects.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {chapters.length > 0 && (
-              <select
-                aria-label="Filter mistakes by chapter"
-                value={chapterFilter}
-                onChange={(e) => setChapterFilter(e.target.value)}
-                className="max-w-[190px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#1E3A8A] focus:outline-none"
-              >
-                <option value="All">All Chapters</option>
-                {chapters.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            )}
-
             <div className="relative flex-1 sm:w-52 sm:flex-initial">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]"
                 aria-hidden="true"
               />
               <input
@@ -318,17 +461,17 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search chapter, note..."
                 aria-label="Search mistakes"
-                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A8A] focus:outline-none"
+                className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
             {statusFilter !== 'mastered' && statusFilter !== 'bookmarked' && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer whitespace-nowrap">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[#475569] whitespace-nowrap">
                 <input
                   type="checkbox"
                   checked={hideMastered}
                   onChange={(e) => setHideMastered(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                  className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2563EB]"
                 />
                 Hide mastered
               </label>
@@ -337,207 +480,461 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         </div>
       </section>
 
-      {/* Mistake List */}
-      {filteredItems.length === 0 ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-          <p className="text-sm font-semibold text-slate-800">No matching questions</p>
-          <p className="mt-1 text-xs text-slate-500">
-            Adjust your status, subject, or search filters to view more saved items.
+      {/* Collapsible Chapter Accordions sorted by most mistakes first */}
+      {chapterGroups.length === 0 ? (
+        <section className="app-card rounded-3xl p-8 text-center">
+          <p className="text-sm font-semibold text-[#0F172A]">No matching questions</p>
+          <p className="mt-1 text-xs text-[#64748B]">
+            Adjust your subject, status, or search filters to view more saved items.
           </p>
         </section>
       ) : (
-        <section className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
-          {filteredItems.map((item) => {
-            const isExpanded = expandedId === item.metaId;
-            const isEditingNote = editingNoteId === item.metaId;
-            const statusText = item.mastered
-              ? 'Mastered'
-              : item.latestStatus === 'wrong'
-                ? 'Wrong'
-                : item.latestStatus === 'partial'
-                  ? 'Partial'
-                  : item.latestStatus === 'correct'
-                    ? 'Resolved'
-                    : 'Skipped';
-            const statusColor = item.mastered
-              ? 'text-[#16A34A]'
-              : item.latestStatus === 'wrong'
-                ? 'text-[#DC2626]'
-                : item.latestStatus === 'partial'
-                  ? 'text-[#D97706]'
-                  : item.latestStatus === 'correct'
-                    ? 'text-[#16A34A]'
-                    : 'text-slate-600';
-
+        <div className="space-y-3">
+          {chapterGroups.map((group) => {
+            const isOpen = expandedChapters.has(group.key);
             return (
-              <article key={item.metaId} className="p-4 sm:p-5 transition-colors hover:bg-slate-50/50">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                      <span className="font-mono font-bold text-slate-900 tabular-nums">
-                        Q.{item.qNo}
+              <section
+                key={group.key}
+                className="app-card overflow-hidden rounded-3xl"
+              >
+                <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleChapter(group.key)}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                  >
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
+                          {group.chapter}
+                        </span>
+                        <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-bold text-[#2563EB]">
+                          {group.subject}
+                        </span>
                       </span>
-                      <span className={`font-semibold ${statusColor}`}>{statusText}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-medium text-slate-700">{item.subject}</span>
-                      {item.chapter && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate">{item.chapter}</span>
-                        </>
-                      )}
-                      {item.topic && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate text-slate-500">{item.topic}</span>
-                        </>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 font-mono tabular-nums">
-                      {item.paperTitle} · Missed {item.timesMissed}× · Avg{' '}
-                      {formatDurationShort(item.avgTimeSeconds)}
-                    </p>
-                    {item.note && !isEditingNote && (
-                      <p className="mt-1.5 rounded-md bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
-                        {item.note}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleBookmark(item)}
-                      aria-label={item.bookmarked ? 'Remove bookmark' : 'Bookmark question'}
-                      aria-pressed={item.bookmarked}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        item.bookmarked
-                          ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Bookmark
-                        className={`h-3.5 w-3.5 ${item.bookmarked ? 'fill-current' : ''}`}
-                      />
-                      {item.bookmarked ? 'Saved' : 'Save'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMastered(item)}
-                      aria-label={item.mastered ? 'Unmark mastered' : 'Mark as mastered'}
-                      aria-pressed={item.mastered}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        item.mastered
-                          ? 'border-emerald-300 bg-emerald-50 text-[#16A34A]'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      {item.mastered ? 'Mastered' : 'Mark Done'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isEditingNote) {
-                          setEditingNoteId(null);
-                        } else {
-                          setEditingNoteId(item.metaId);
-                          setDraftNote(item.note);
-                        }
-                      }}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      {item.note ? 'Edit Note' : 'Add Note'}
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() => setExpandedId(isExpanded ? null : item.metaId)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 whitespace-nowrap"
-                    >
-                      Review
-                      {isExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
+                      <span className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                        <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 font-semibold text-[#DC2626]">
+                          {group.wrongCount} Wrong
+                        </span>
+                        <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 font-semibold text-[#475569]">
+                          {group.skippedCount} Skipped
+                        </span>
+                        {group.starredCount > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFFBEB] px-2 py-0.5 font-semibold text-[#B45309]">
+                            <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" aria-hidden="true" />
+                            {group.starredCount}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569]">
+                      {isOpen ? (
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
                       ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
                       )}
-                    </button>
-                  </div>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      startDrill(
+                        group.items,
+                        `Chapter Drill: ${group.chapter} (${group.items.length} Qs)`
+                      )
+                    }
+                    className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE] whitespace-nowrap"
+                  >
+                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                    Drill Chapter ({group.items.length})
+                  </button>
                 </div>
 
-                {isEditingNote && (
-                  <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row">
-                    <textarea
-                      rows={2}
-                      value={draftNote}
-                      onChange={(e) => setDraftNote(e.target.value)}
-                      placeholder="Write why you missed this (e.g., sign error, forgot formula)..."
-                      aria-label={`Mistake note for Question ${item.qNo}`}
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A8A] focus:outline-none"
-                    />
-                    <div className="flex items-end gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveNote(item)}
-                        className="rounded-lg bg-[#1E3A8A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#172D6E]"
-                      >
-                        Save Note
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingNoteId(null)}
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                {isOpen && (
+                  <div className="divide-y divide-[#EEF2F8] border-t border-[#EEF2F8]">
+                    {group.items.map((item) => {
+                      const isExpanded = expandedId === item.metaId;
+                      const isEditingNote = editingNoteId === item.metaId;
+                      const statusText = item.mastered
+                        ? 'Mastered'
+                        : item.latestStatus === 'wrong'
+                          ? 'Wrong'
+                          : item.latestStatus === 'partial'
+                            ? 'Partial'
+                            : item.latestStatus === 'correct'
+                              ? 'Resolved'
+                              : 'Skipped';
+                      const statusColor = item.mastered
+                        ? 'text-[#059669]'
+                        : item.latestStatus === 'wrong'
+                          ? 'text-[#DC2626]'
+                          : item.latestStatus === 'partial'
+                            ? 'text-[#D97706]'
+                            : item.latestStatus === 'correct'
+                              ? 'text-[#059669]'
+                              : 'text-[#475569]';
+
+                      return (
+                        <article
+                          key={item.metaId}
+                          className="p-4 sm:p-5 transition-colors hover:bg-[#F8FAFF]"
+                        >
+                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B]">
+                                <span className="font-mono font-bold text-[#0F172A] tabular-nums">
+                                  Q.{item.qNo}
+                                </span>
+                                <span className={`font-semibold ${statusColor}`}>{statusText}</span>
+                                {item.topic && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="truncate">{item.topic}</span>
+                                  </>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#64748B] font-mono tabular-nums">
+                                {item.paperTitle} · Missed {item.timesMissed}× · Avg{' '}
+                                {formatDurationShort(item.avgTimeSeconds)}
+                              </p>
+                              {item.note && !isEditingNote && (
+                                <p className="mt-1.5 rounded-xl bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+                                  {item.note}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStar(item)}
+                                aria-label={item.bookmarked ? 'Unstar question' : 'Star question'}
+                                aria-pressed={item.bookmarked}
+                                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                  item.bookmarked
+                                    ? 'border-amber-300 bg-amber-50 text-amber-700'
+                                    : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                                }`}
+                              >
+                                <Star
+                                  className={`h-3.5 w-3.5 ${
+                                    item.bookmarked ? 'fill-amber-400 text-amber-500' : ''
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                {item.bookmarked ? 'Starred' : 'Star'}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMastered(item)}
+                                aria-label={item.mastered ? 'Unmark mastered' : 'Mark as mastered'}
+                                aria-pressed={item.mastered}
+                                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                  item.mastered
+                                    ? 'border-emerald-300 bg-emerald-50 text-[#059669]'
+                                    : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                                }`}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                {item.mastered ? 'Mastered' : 'Mark Done'}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditingNote) {
+                                    setEditingNoteId(null);
+                                  } else {
+                                    setEditingNoteId(item.metaId);
+                                    setDraftNote(item.note);
+                                  }
+                                }}
+                                className="rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+                              >
+                                {item.note ? 'Edit Note' : 'Add Note'}
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                onClick={() => setExpandedId(isExpanded ? null : item.metaId)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF] whitespace-nowrap"
+                              >
+                                Review
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          {isEditingNote && (
+                            <div className="mt-3 flex flex-col gap-2 border-t border-[#EEF2F8] pt-3 sm:flex-row">
+                              <textarea
+                                rows={2}
+                                value={draftNote}
+                                onChange={(e) => setDraftNote(e.target.value)}
+                                placeholder="Write why you missed this (e.g., sign error, forgot formula)..."
+                                aria-label={`Mistake note for Question ${item.qNo}`}
+                                className="flex-1 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                              />
+                              <div className="flex items-end gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveNote(item)}
+                                  className="rounded-xl bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A]"
+                                >
+                                  Save Note
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingNoteId(null)}
+                                  className="rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {isExpanded && (
+                            <div className="mt-4 space-y-3 border-t border-[#EEF2F8] pt-4">
+                              <MathContent
+                                html={item.question.questionHtml}
+                                className="text-sm sm:text-base"
+                              />
+
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-[#475569]">
+                                <span>
+                                  Your last answer:{' '}
+                                  <strong className="text-[#0F172A]">
+                                    {item.latestSelectedAnswer || '—'}
+                                  </strong>
+                                </span>
+                                <span>
+                                  Correct key:{' '}
+                                  <strong className="text-[#059669]">{item.correctAnswer}</strong>
+                                </span>
+                              </div>
+
+                              {item.question.solutionHtml && (
+                                <div className="rounded-2xl bg-[#F8FAFC] p-3.5 text-sm">
+                                  <p className="mb-1 text-xs font-bold text-[#1E3A8A]">Solution</p>
+                                  <MathContent
+                                    html={item.question.solutionHtml}
+                                    className="text-sm"
+                                  />
+                                </div>
+                              )}
+
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    startDrill(
+                                      [item],
+                                      `Re-attempt Q.${item.qNo} (${item.subject})`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+                                >
+                                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                                  Re-attempt this question
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
-
-                {isExpanded && (
-                  <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-                    <MathContent html={item.question.questionHtml} className="text-sm sm:text-base" />
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-slate-600">
-                      <span>
-                        Your last answer:{' '}
-                        <strong className="text-slate-900">
-                          {item.latestSelectedAnswer || '—'}
-                        </strong>
-                      </span>
-                      <span>
-                        Correct key:{' '}
-                        <strong className="text-[#16A34A]">{item.correctAnswer}</strong>
-                      </span>
-                    </div>
-
-                    {item.question.solutionHtml && (
-                      <div className="rounded-lg bg-slate-50 p-3.5 text-sm">
-                        <p className="mb-1 text-xs font-bold text-[#1E3A8A]">Solution</p>
-                        <MathContent html={item.question.solutionHtml} className="text-sm" />
-                      </div>
-                    )}
-
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => startDrill([item], `Re-attempt Q.${item.qNo} (${item.subject})`)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50"
-                      >
-                        <Play className="h-3 w-3 fill-current" />
-                        Re-attempt this question
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </article>
+              </section>
             );
           })}
-        </section>
+        </div>
       )}
+
+      {/* Custom Mini-Test Generator Modal (Portaled at z-[70]) */}
+      {miniOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create Custom Mini-Test"
+            onClick={() => setMiniOpen(false)}
+          >
+            <div
+              className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl space-y-4 sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                    Create Mini-Test
+                  </h3>
+                  <p className="text-xs text-[#64748B]">
+                    Launches as practice (excluded from overall analytics)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMiniOpen(false)}
+                  aria-label="Close mini-test builder"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Source */}
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[#64748B]">Question Source</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'all', label: 'All Mistakes' },
+                      { id: 'starred', label: 'Starred Only' },
+                      { id: 'wrong', label: 'Wrong Only' },
+                      { id: 'unattempted', label: 'Unattempted Only' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={miniSource === opt.id}
+                      onClick={() => setMiniSource(opt.id)}
+                      className={`min-h-[40px] rounded-2xl border px-3 text-xs font-semibold transition-colors ${
+                        miniSource === opt.id
+                          ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                          : 'border-[#E6ECF5] bg-white text-[#475569]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Subject & Chapter */}
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-semibold text-[#64748B]">
+                  Subject
+                  <select
+                    value={miniSubject}
+                    onChange={(e) => {
+                      setMiniSubject(e.target.value);
+                      setMiniChapter('All');
+                    }}
+                    className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A]"
+                  >
+                    <option value="All">All Subjects</option>
+                    {allSubjects.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-semibold text-[#64748B]">
+                  Chapter
+                  <select
+                    value={miniChapter}
+                    onChange={(e) => setMiniChapter(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A]"
+                  >
+                    <option value="All">All Chapters</option>
+                    {miniAvailableChapters.map((ch) => (
+                      <option key={ch} value={ch}>
+                        {ch}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* Question Count */}
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[#64748B]">Question Count</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {([10, 15, 20, 30] as MiniTestCount[]).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      aria-pressed={miniCount === cnt}
+                      onClick={() => setMiniCount(cnt)}
+                      className={`min-h-[40px] rounded-xl border font-mono text-xs font-bold transition-colors ${
+                        miniCount === cnt
+                          ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                          : 'border-[#E6ECF5] bg-white text-[#475569]'
+                      }`}
+                    >
+                      {cnt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Timer */}
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[#64748B]">Timer</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={miniTimer === 'untimed'}
+                    onClick={() => setMiniTimer('untimed')}
+                    className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
+                      miniTimer === 'untimed'
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                        : 'border-[#E6ECF5] bg-white text-[#475569]'
+                    }`}
+                  >
+                    Untimed
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={miniTimer === '2min'}
+                    onClick={() => setMiniTimer('2min')}
+                    className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
+                      miniTimer === '2min'
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                        : 'border-[#E6ECF5] bg-white text-[#475569]'
+                    }`}
+                  >
+                    2 min / Q ({Math.min(miniCount, miniPool.length) * 2}m)
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#475569]">
+                Available matching questions:{' '}
+                <strong className="font-mono text-[#0F172A] tabular-nums">{miniPool.length}</strong>
+                {miniPool.length > 0 && miniPool.length < miniCount
+                  ? ` (will launch with all ${miniPool.length})`
+                  : ''}
+              </div>
+
+              <button
+                type="button"
+                disabled={miniPool.length === 0}
+                onClick={handleStartMiniTest}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.5)] transition-colors hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                Start Mini-Test ({Math.min(miniCount, miniPool.length)} Qs)
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

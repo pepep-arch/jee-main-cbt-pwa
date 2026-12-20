@@ -432,6 +432,7 @@ export function evaluateExamAttempt(params: {
     totalActiveQuestionTimeSeconds,
     totalAwayTimeSeconds,
     strictMode: session.strictMode,
+    includeInAnalysis: session.includeInAnalysis ?? true,
     autoSubmitted,
     autoSubmitReason,
     focusExitCount,
