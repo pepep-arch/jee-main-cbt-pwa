@@ -573,7 +573,121 @@ export interface StorageSummary {
   attemptCount: number;
   analysisCount: number;
   bugReportCount: number;
+  mistakeMetaCount?: number;
+  offlineAnalysisCount?: number;
   hasInProgress: boolean;
+}
+
+export type ExamFontScale = 'sm' | 'md' | 'lg' | 'xl';
+
+export type StorageMode = 'local' | 'cloud';
+
+export type FourthStatKind =
+  | 'best_score'
+  | 'study_streak'
+  | 'focus_exits'
+  | 'target_score';
+
+export type TargetExamType = 'JEE Main' | 'JEE Advanced';
+
+export interface UserPreferences {
+  displayName: string;
+  username: string;
+  email: string;
+  storageMode: StorageMode;
+  cloudSignedIn: boolean;
+  fourthStatKind: FourthStatKind;
+  targetExam: TargetExamType;
+  targetYear: number;
+  targetScore: number;
+  keyboardShortcutsEnabled: boolean;
+  hasCompletedOnboarding: boolean;
+  hasUsedSampleTemplates: boolean;
+  readNotificationIds: string[];
+}
+
+export interface OfflineAnalysisChapter {
+  subject: string;
+  chapter: string;
+  score?: number;
+  maxMarks?: number;
+  correct?: number;
+  wrong?: number;
+  unattempted?: number;
+  accuracy: number;
+}
+
+export interface OfflineAnalysisTopic {
+  subject: string;
+  chapter?: string;
+  topic: string;
+  accuracy: number;
+  missed?: boolean;
+}
+
+export interface OfflineAnalysisSubject {
+  subject: string;
+  score: number;
+  maxMarks: number;
+  correct?: number;
+  wrong?: number;
+  unattempted?: number;
+  accuracy: number;
+  missedCount?: number;
+}
+
+export interface OfflineTestAnalysis {
+  id: string;
+  source: 'offline';
+  title: string;
+  testDate: number;
+  importedAt: number;
+  examType?: string;
+  totalScore: number;
+  maxMarks: number;
+  accuracy: number;
+  totalCorrect?: number;
+  totalWrong?: number;
+  totalUnattempted?: number;
+  notes?: string;
+  subjects: OfflineAnalysisSubject[];
+  chapters: OfflineAnalysisChapter[];
+  topics: OfflineAnalysisTopic[];
+  missedTopics: Array<{ subject: string; topic: string }>;
+  rawData?: Record<string, unknown>;
+}
+
+export type DeveloperNotificationBadge = 'NEW PYQ' | 'FEATURE' | 'UPDATE';
+
+export interface DeveloperNotification {
+  id: string;
+  badge: DeveloperNotificationBadge;
+  title: string;
+  body: string;
+  createdAt: string;
+  relativeTime: string;
+}
+
+export interface PyqCatalogEntry {
+  id: string;
+  year: number;
+  shiftLabel: string;
+  title: string;
+  badge: string;
+  questionCount: number;
+  durationMinutes: number;
+  markingLabel: string;
+  paper: TestPaper;
+}
+
+export interface MistakeMeta {
+  metaId: string;
+  testId: string;
+  questionId: string;
+  bookmarked: boolean;
+  mastered: boolean;
+  note: string;
+  updatedAt: number;
 }
 
 export interface SkippedBackupPaper {
@@ -594,6 +708,8 @@ export interface BackupArchive {
   attempts: ExamAttempt[];
   analyses: ImportedAnalysis[];
   bugReports?: BugReport[];
+  mistakeMeta?: MistakeMeta[];
+  offlineAnalyses?: OfflineTestAnalysis[];
   inProgress: InProgressExam | null;
 }
 

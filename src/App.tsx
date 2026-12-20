@@ -1,23 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BugReport,
   BugReportContext,
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
+  MistakeMeta,
+  OfflineTestAnalysis,
+  StorageMode,
   StorageSummary,
   TestPaper,
+  UserPreferences,
 } from './types/exam';
 import {
   clearAllBugReports,
   clearInProgressExam,
   deleteAttempt,
   deleteBugReport,
+  deleteOfflineAnalysis,
   deletePaper,
   exportFullBackup,
   getAllAnalyses,
   getAllAttempts,
   getAllBugReports,
+  getAllMistakeMeta,
+  getAllOfflineAnalyses,
   getAllPapers,
   getInProgressExam,
   getStorageSummary,
@@ -27,6 +34,8 @@ import {
   saveAttempt,
   saveBugReport,
   saveInProgressExam,
+  saveMistakeMeta,
+  saveOfflineAnalysis,
   savePaper,
 } from './utils/db';
 import {
@@ -39,43 +48,25 @@ import {
   validateAndNormalizePaper,
 } from './utils/scoring';
 import { createInitialTelemetrySession } from './utils/telemetry';
+import { loadUserPreferences, saveUserPreferences } from './utils/appPrefs';
 import {
-  SAMPLE_ANALYSIS_01,
-  SAMPLE_TEST_01_RAW,
-  createSeedData,
-} from './data/sampleTest';
+  SAMPLE_OFFLINE_ANALYSIS_TEMPLATE,
+  normalizeOfflineTestAnalysis,
+} from './utils/offlineAnalysis';
+import {
+  DEFAULT_DEVELOPER_NOTIFICATIONS,
+  PYQ_YEARS,
+  getLocalPyqCatalog,
+} from './data/phase1Catalog';
+import { SAMPLE_TEST_01_RAW, createSeedData } from './data/sampleTest';
 import { Dashboard } from './components/Dashboard';
 import { InstructionsScreen, type LaunchTimerConfig } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
 import { BugReportModal } from './components/BugReportModal';
-import { LandingPage } from './components/LandingPage';
+import { OpeningSplashDemo } from './components/OpeningSplashDemo';
 import { consumeOverlayPopstate } from './utils/historyNav';
 import { pwaUpdateController } from './utils/pwaUpdate';
-
-const ENTERED_APP_STORAGE_KEY = 'jee_cbt_entered_app';
-
-function hasEnteredAppBefore(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return (
-      window.localStorage.getItem(ENTERED_APP_STORAGE_KEY) === '1' ||
-      window.localStorage.getItem('jee_cbt_seeded_v1') === '1' ||
-      window.localStorage.getItem('jee_cbt_returning_user') === 'true'
-    );
-  } catch {
-    return false;
-  }
-}
-
-function markEnteredApp(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(ENTERED_APP_STORAGE_KEY, '1');
-  } catch {
-    // Ignore storage quota / private mode errors
-  }
-}
 
 type AppView =
   | { name: 'dashboard' }
@@ -98,12 +89,17 @@ function downloadJsonFile(filename: string, payload: unknown) {
 }
 
 export default function App() {
-  const [showLanding, setShowLanding] = useState<boolean>(() => !hasEnteredAppBefore());
+  const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const [loading, setLoading] = useState(true);
+  const [splashDone, setSplashDone] = useState(false);
+  const [replayDemoOpen, setReplayDemoOpen] = useState(false);
+
   const [papers, setPapers] = useState<TestPaper[]>([]);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
+  const [offlineAnalyses, setOfflineAnalyses] = useState<OfflineTestAnalysis[]>([]);
   const [analyses, setAnalyses] = useState<ImportedAnalysis[]>([]);
   const [bugReports, setBugReports] = useState<BugReport[]>([]);
+  const [mistakeMeta, setMistakeMeta] = useState<MistakeMeta[]>([]);
   const [inProgress, setInProgress] = useState<InProgressExam | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary>({
     paperCount: 0,
@@ -123,10 +119,18 @@ export default function App() {
     text: string;
   } | null>(null);
 
+  const pyqCatalog = useMemo(() => getLocalPyqCatalog(), []);
+
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
-  const showLandingRef = useRef<boolean>(showLanding);
-  showLandingRef.current = showLanding;
+
+  const updatePrefs = useCallback((patch: Partial<UserPreferences>) => {
+    setUserPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveUserPreferences(next);
+      return next;
+    });
+  }, []);
 
   const syncHistory = useCallback(
     (mode: 'push' | 'replace', nextView: AppView['name'], attemptId?: string) => {
@@ -164,46 +168,20 @@ export default function App() {
     }
   }, []);
 
-  // Stamp root history entry on initial load
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const cur = window.history.state as { jeeCbtView?: string; jeeCbtOverlay?: string } | null;
     if (!cur?.jeeCbtView && !cur?.jeeCbtOverlay) {
-      if (showLandingRef.current) {
-        try {
-          window.history.replaceState({ jeeCbtView: 'landing' }, '');
-        } catch {
-          // Ignore history restrictions
-        }
-      } else {
-        syncHistory('replace', 'dashboard');
-      }
+      syncHistory('replace', 'dashboard');
     }
   }, [syncHistory]);
 
-  // Android / Browser Back-Button navigation handler
   useEffect(() => {
     const handlePopState = () => {
       const overlayOutcome = consumeOverlayPopstate();
       if (overlayOutcome === 'ignored' || overlayOutcome === 'overlay_closed') {
         return;
       }
-
-      const histState = window.history.state as { jeeCbtView?: string } | null;
-      if (showLandingRef.current) {
-        if (histState?.jeeCbtView === 'dashboard') {
-          setShowLanding(false);
-          window.scrollTo(0, 0);
-        }
-        return;
-      }
-
-      if (histState?.jeeCbtView === 'landing' && viewRef.current.name === 'dashboard') {
-        setShowLanding(true);
-        window.scrollTo(0, 0);
-        return;
-      }
-
       const currentView = viewRef.current;
       if (currentView.name === 'instructions' || currentView.name === 'review') {
         const nextView: AppView = { name: 'dashboard' };
@@ -219,9 +197,7 @@ export default function App() {
         }
         return;
       }
-
       if (currentView.name === 'exam') {
-        // Never allow accidental back-button exit during an active exam
         try {
           window.history.pushState({ jeeCbtView: 'exam' }, '');
         } catch {
@@ -230,14 +206,10 @@ export default function App() {
         setExamBackBlockedTick((n) => n + 1);
       }
     };
-
     window.addEventListener('popstate', handlePopState);
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Reset window scroll position when transitioning between top-level views
   const activeReviewId = view.name === 'review' ? view.attemptId : '';
   useEffect(() => {
     if (view.name === 'dashboard' || view.name === 'instructions' || view.name === 'review') {
@@ -245,7 +217,6 @@ export default function App() {
     }
   }, [view.name, activeReviewId]);
 
-  // Keep PWA SW update controller synchronized with exam lifecycle
   useEffect(() => {
     if (loading) {
       pwaUpdateController.setExamState('booting');
@@ -257,24 +228,27 @@ export default function App() {
   }, [loading, view.name]);
 
   const refreshAllFromDB = useCallback(async () => {
-    const [p, a, an, br, active, summary] = await Promise.all([
+    const [p, a, off, an, br, mm, active, summary] = await Promise.all([
       getAllPapers(),
       getAllAttempts(),
+      getAllOfflineAnalyses(),
       getAllAnalyses(),
       getAllBugReports(),
+      getAllMistakeMeta(),
       getInProgressExam(),
       getStorageSummary(),
     ]);
     setPapers(p);
     setAttempts(a);
+    setOfflineAnalyses(off);
     setAnalyses(an);
     setBugReports(br);
+    setMistakeMeta(mm);
     setInProgress(active);
     setStorageSummary(summary);
-    return { papers: p, attempts: a, analyses: an, bugReports: br, active };
+    return { papers: p, attempts: a, offlineAnalyses: off, analyses: an, bugReports: br, mistakeMeta: mm, active };
   }, []);
 
-  // Boot & seed sample paper + demo attempt once if device storage is empty
   useEffect(() => {
     let mounted = true;
     async function init() {
@@ -291,17 +265,20 @@ export default function App() {
           if (mounted && afterSeed.active) {
             const matchedPaper = afterSeed.papers.find((x) => x.testId === afterSeed.active?.testId);
             if (matchedPaper) {
-              setShowLanding(false);
+              setSplashDone(true);
+              pwaUpdateController.setExamState('exam');
               syncHistory('replace', 'dashboard');
               syncHistory('push', 'exam');
               setView({ name: 'exam', paper: matchedPaper, session: afterSeed.active });
             }
           }
         } else if (mounted && initial.active) {
-          // Crash-safe auto-recovery: if user refreshes or reopens PWA mid-exam, restore directly into ExamInterface
-          const matchedPaper = initial.papers.find((x) => x.testId === initial.active?.testId);
+          // CRITICAL: Never show opening animation when resuming/returning to an active exam!
+          const matchedPaper =
+            initial.papers.find((x) => x.testId === initial.active?.testId) ??
+            pyqCatalog.find((entry) => entry.paper.testId === initial.active?.testId)?.paper;
+          setSplashDone(true);
           if (matchedPaper) {
-            setShowLanding(false);
             pwaUpdateController.setExamState('exam');
             syncHistory('replace', 'dashboard');
             syncHistory('push', 'exam');
@@ -316,6 +293,7 @@ export default function App() {
             histState.attemptId &&
             initial.attempts.some((a) => a.attemptId === histState.attemptId)
           ) {
+            setSplashDone(true);
             setView({ name: 'review', attemptId: histState.attemptId });
           }
         }
@@ -334,7 +312,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [refreshAllFromDB, syncHistory]);
+  }, [refreshAllFromDB, syncHistory, pyqCatalog]);
 
   const handleImportTestJson = async (file: File) => {
     try {
@@ -345,7 +323,7 @@ export default function App() {
       await refreshAllFromDB();
       setFeedback({
         type: 'success',
-        text: `Imported "${paper.title}" (${paper.questions.length} questions, ${paper.totalMarks} marks) to local device storage.`,
+        text: `Imported "${paper.title}" (${paper.questions.length} questions, ${paper.totalMarks} marks).`,
       });
     } catch (err) {
       setFeedback({
@@ -353,6 +331,31 @@ export default function App() {
         text: `Import failed: ${err instanceof Error ? err.message : 'Invalid JSON file.'}`,
       });
     }
+  };
+
+  const handleImportOfflineAnalysis = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const normalized = normalizeOfflineTestAnalysis(parsed);
+      await saveOfflineAnalysis(normalized);
+      await refreshAllFromDB();
+      setFeedback({
+        type: 'success',
+        text: `Imported offline test "${normalized.title}" (${normalized.totalScore}/${normalized.maxMarks}, ${normalized.accuracy.toFixed(1)}% accuracy).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: `Offline analysis import failed: ${err instanceof Error ? err.message : 'Invalid JSON file.'}`,
+      });
+    }
+  };
+
+  const handleDeleteOfflineAnalysis = async (id: string) => {
+    await deleteOfflineAnalysis(id);
+    await refreshAllFromDB();
+    setFeedback({ type: 'success', text: 'Offline test analysis removed.' });
   };
 
   const handleStartPaperInstructions = (paper: TestPaper) => {
@@ -434,6 +437,7 @@ export default function App() {
     };
     await saveInProgressExam(newSession);
     await refreshAllFromDB();
+    setSplashDone(true);
     pwaUpdateController.setExamState('exam');
     syncHistory('replace', 'exam');
     setView({ name: 'exam', paper, session: newSession });
@@ -441,7 +445,9 @@ export default function App() {
 
   const handleResumeExam = () => {
     if (!inProgress) return;
-    const paper = papers.find((p) => p.testId === inProgress.testId);
+    const paper =
+      papers.find((p) => p.testId === inProgress.testId) ??
+      pyqCatalog.find((e) => e.paper.testId === inProgress.testId)?.paper;
     if (!paper) {
       setFeedback({
         type: 'error',
@@ -450,6 +456,7 @@ export default function App() {
       void clearInProgressExam().then(() => refreshAllFromDB());
       return;
     }
+    setSplashDone(true);
     pwaUpdateController.setExamState('exam');
     syncHistory('push', 'exam');
     setView({ name: 'exam', paper, session: inProgress });
@@ -491,7 +498,7 @@ export default function App() {
     setFeedback({
       type: 'success',
       text: options?.includeQuestionsAndSolutions
-        ? `Exported ${filename} (with full question text & solutions for AI review).`
+        ? `Exported ${filename} (with full question text & solutions).`
         : `Exported ${filename}.`,
     });
   };
@@ -522,7 +529,7 @@ export default function App() {
       downloadJsonFile(`JEE_Main_CBT_Backup_${ts}.json`, archive);
       setFeedback({
         type: 'success',
-        text: `Exported full device backup (${archive.papers.length} papers, ${archive.attempts.length} attempts, ${archive.analyses.length} analyses, ${archive.bugReports?.length ?? 0} bug reports).`,
+        text: `Exported full backup (${archive.papers.length} papers, ${archive.attempts.length} attempts, ${archive.offlineAnalyses?.length ?? 0} offline tests).`,
       });
     } catch (err) {
       setFeedback({
@@ -538,20 +545,10 @@ export default function App() {
       const parsed = JSON.parse(text);
       const summary = await restoreFullBackup(parsed);
       await refreshAllFromDB();
-      if (summary.skippedPapers.length > 0) {
-        const skippedDetails = summary.skippedPapers
-          .map((sp) => `${sp.title || sp.testId || 'Untitled paper'} (${sp.reason})`)
-          .join('; ');
-        setFeedback({
-          type: 'warning',
-          text: `Restored backup with warnings: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses, ${summary.bugReportCount} bug reports. Skipped ${summary.skippedPapers.length} invalid paper(s) while keeping all attempts: ${skippedDetails}`,
-        });
-      } else {
-        setFeedback({
-          type: 'success',
-          text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.analysisCount} analyses, ${summary.bugReportCount} bug reports.`,
-        });
-      }
+      setFeedback({
+        type: summary.skippedPapers.length > 0 ? 'warning' : 'success',
+        text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.offlineAnalysisCount ?? 0} offline tests.`,
+      });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -577,7 +574,7 @@ export default function App() {
       count: bugReports.length,
       bugReports,
     });
-    setFeedback({ type: 'success', text: `Exported ${bugReports.length} bug reports to ${filename}.` });
+    setFeedback({ type: 'success', text: `Exported ${bugReports.length} bug reports.` });
   };
 
   const handleDeleteBugReport = async (reportId: string) => {
@@ -592,25 +589,59 @@ export default function App() {
     setFeedback({ type: 'success', text: 'Cleared all saved bug reports.' });
   };
 
-  const handleEnterApp = useCallback(() => {
-    markEnteredApp();
-    setShowLanding(false);
-    syncHistory('push', 'dashboard');
-    if (typeof window !== 'undefined') window.scrollTo(0, 0);
-  }, [syncHistory]);
+  const handleSaveMistakeMeta = useCallback(
+    async (meta: MistakeMeta) => {
+      await saveMistakeMeta(meta);
+      await refreshAllFromDB();
+    },
+    [refreshAllFromDB]
+  );
 
-  if (showLanding) {
-    return <LandingPage onStartPractising={handleEnterApp} />;
+  const handleLaunchReattempt = useCallback(
+    (drillPaper: TestPaper) => {
+      setFeedback(null);
+      void handleLaunchExam(drillPaper, false, {
+        timerMode:
+          drillPaper.durationMinutes && drillPaper.durationMinutes > 0 ? 'custom' : 'untimed',
+        durationMinutes: drillPaper.durationMinutes ?? null,
+        allowCalculator: Boolean(drillPaper.allowCalculator),
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const handleSplashComplete = useCallback(
+    (chosenMode: StorageMode) => {
+      updatePrefs({ hasCompletedOnboarding: true, storageMode: chosenMode });
+      setSplashDone(true);
+      setReplayDemoOpen(false);
+    },
+    [updatePrefs]
+  );
+
+  const handleSkipDemo = useCallback(() => {
+    updatePrefs({ hasCompletedOnboarding: true });
+    setSplashDone(true);
+    setReplayDemoOpen(false);
+  }, [updatePrefs]);
+
+  // Wait briefly for IndexedDB check before deciding whether to show splash (so active exam NEVER sees splash!)
+  if (loading) {
+    return <div className="min-h-screen bg-[#F4F7FC]" />;
   }
 
-  if (loading) {
+  // Opening Animation + First-Time Interactive Entry Demo (STRICTLY skipped during active/in-progress exam!)
+  const isExamActive = view.name === 'exam' || inProgress !== null;
+  if ((!splashDone && !isExamActive) || (replayDemoOpen && view.name !== 'exam')) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F4F6F8]">
-        <div className="text-center">
-          <p className="font-display text-lg font-bold text-[#1E3A8A]">JEE Main CBT</p>
-          <p className="mt-1 text-xs text-slate-500">Opening local device storage...</p>
-        </div>
-      </div>
+      <OpeningSplashDemo
+        showSplashFirst={!replayDemoOpen}
+        showEntryDemo={replayDemoOpen || !userPrefs.hasCompletedOnboarding}
+        initialStorageMode={userPrefs.storageMode}
+        onComplete={handleSplashComplete}
+        onSkip={handleSkipDemo}
+      />
     );
   }
 
@@ -620,12 +651,24 @@ export default function App() {
         <Dashboard
           papers={papers}
           attempts={attempts}
+          offlineAnalyses={offlineAnalyses}
           analyses={analyses}
           bugReports={bugReports}
+          mistakeMeta={mistakeMeta}
           inProgress={inProgress}
           storageSummary={storageSummary}
+          userPrefs={userPrefs}
+          notifications={DEFAULT_DEVELOPER_NOTIFICATIONS}
+          pyqCatalog={pyqCatalog}
+          pyqYears={PYQ_YEARS}
+          onUpdatePrefs={updatePrefs}
+          onReplayEntryDemo={() => setReplayDemoOpen(true)}
           onImportTestJson={handleImportTestJson}
+          onImportOfflineAnalysis={handleImportOfflineAnalysis}
+          onDeleteOfflineAnalysis={handleDeleteOfflineAnalysis}
           onStartPaper={handleStartPaperInstructions}
+          onLaunchReattempt={handleLaunchReattempt}
+          onSaveMistakeMeta={handleSaveMistakeMeta}
           onResumeExam={handleResumeExam}
           onDiscardInProgress={handleDiscardInProgress}
           onDeletePaper={handleDeletePaper}
@@ -640,7 +683,7 @@ export default function App() {
             downloadJsonFile('Sample Test_01.json', SAMPLE_TEST_01_RAW)
           }
           onDownloadSampleAnalysis={() =>
-            downloadJsonFile('Sample Analysis_01.json', SAMPLE_ANALYSIS_01)
+            downloadJsonFile('Sample Analysis_01.json', SAMPLE_OFFLINE_ANALYSIS_TEMPLATE)
           }
           onBackupData={handleBackupData}
           onRestoreData={handleRestoreData}
@@ -678,14 +721,14 @@ export default function App() {
         const activeAttempt = attempts.find((a) => a.attemptId === view.attemptId);
         if (!activeAttempt) {
           return (
-            <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F6F8] p-6">
+            <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F7FC] p-6">
               <p className="text-sm font-semibold text-slate-700">Attempt record not found.</p>
               <button
                 type="button"
                 onClick={navigateBackToDashboard}
-                className="mt-3 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white"
+                className="mt-3 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white"
               >
-                Return to Dashboard
+                Return to Analysis
               </button>
             </div>
           );
@@ -695,6 +738,8 @@ export default function App() {
           <AttemptReview
             attempt={activeAttempt}
             analyses={linkedAnalyses}
+            mistakeMeta={mistakeMeta}
+            onSaveMistakeMeta={handleSaveMistakeMeta}
             onBackToDashboard={navigateBackToDashboard}
             onExportResult={handleExportAttemptResult}
             onImportAnalysis={handleImportAnalysis}

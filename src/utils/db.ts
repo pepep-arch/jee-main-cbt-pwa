@@ -5,6 +5,8 @@ import type {
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
+  MistakeMeta,
+  OfflineTestAnalysis,
   RestoreBackupResult,
   SkippedBackupPaper,
   StorageSummary,
@@ -13,7 +15,7 @@ import type {
 import { validateAndNormalizePaper } from './scoring';
 
 const DB_NAME = 'jee-main-cbt-db';
-const DB_VERSION = 2;
+const DB_VERSION = 4;
 const STRICT_EXIT_LS_KEY = 'jee_cbt_strict_exit_started_at';
 const STRICT_SESSION_LS_KEY = 'jee_cbt_strict_session_id';
 
@@ -39,6 +41,14 @@ interface JEECbtDB extends DBSchema {
     key: string;
     value: BugReport;
   };
+  mistakeMeta: {
+    key: string;
+    value: MistakeMeta;
+  };
+  offlineAnalyses: {
+    key: string;
+    value: OfflineTestAnalysis;
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<JEECbtDB>> | null = null;
@@ -62,6 +72,12 @@ function getDB(): Promise<IDBPDatabase<JEECbtDB>> {
         }
         if (!db.objectStoreNames.contains('bugReports')) {
           db.createObjectStore('bugReports', { keyPath: 'reportId' });
+        }
+        if (!db.objectStoreNames.contains('mistakeMeta')) {
+          db.createObjectStore('mistakeMeta', { keyPath: 'metaId' });
+        }
+        if (!db.objectStoreNames.contains('offlineAnalyses')) {
+          db.createObjectStore('offlineAnalyses', { keyPath: 'id' });
         }
       },
     });
@@ -184,13 +200,115 @@ export async function clearAllBugReports(): Promise<void> {
   await db.clear('bugReports');
 }
 
+export async function getAllMistakeMeta(): Promise<MistakeMeta[]> {
+  const db = await getDB();
+  return db.getAll('mistakeMeta');
+}
+
+export async function saveMistakeMeta(meta: MistakeMeta): Promise<void> {
+  const db = await getDB();
+  await db.put('mistakeMeta', meta);
+}
+
+export async function deleteMistakeMeta(metaId: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('mistakeMeta', metaId);
+}
+
+export async function getAllOfflineAnalyses(): Promise<OfflineTestAnalysis[]> {
+  const db = await getDB();
+  const list = await db.getAll('offlineAnalyses');
+  return list.sort((a, b) => b.testDate - a.testDate);
+}
+
+export async function saveOfflineAnalysis(item: OfflineTestAnalysis): Promise<void> {
+  const db = await getDB();
+  await db.put('offlineAnalyses', item);
+}
+
+export async function deleteOfflineAnalysis(id: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('offlineAnalyses', id);
+}
+
+export async function mergeLocalRecords(records: {
+  papers?: TestPaper[];
+  attempts?: ExamAttempt[];
+  analyses?: ImportedAnalysis[];
+  mistakeMeta?: MistakeMeta[];
+  offlineAnalyses?: OfflineTestAnalysis[];
+}): Promise<{
+  papersAdded: number;
+  attemptsAdded: number;
+  analysesAdded: number;
+  mistakeMetaMerged: number;
+}> {
+  const db = await getDB();
+  const [existingPapers, existingAttempts, existingAnalyses, existingMeta] = await Promise.all([
+    db.getAll('papers'),
+    db.getAll('attempts'),
+    db.getAll('analyses'),
+    db.getAll('mistakeMeta'),
+  ]);
+
+  const paperIds = new Set(existingPapers.map((p) => p.testId));
+  const attemptIds = new Set(existingAttempts.map((a) => a.attemptId));
+  const analysisIds = new Set(existingAnalyses.map((an) => an.analysisId));
+  const metaMap = new Map(existingMeta.map((m) => [m.metaId, m]));
+
+  let papersAdded = 0;
+  let attemptsAdded = 0;
+  let analysesAdded = 0;
+  let mistakeMetaMerged = 0;
+
+  const tx = db.transaction(['papers', 'attempts', 'analyses', 'mistakeMeta'], 'readwrite');
+  for (const p of records.papers ?? []) {
+    if (!paperIds.has(p.testId)) {
+      await tx.objectStore('papers').put(p);
+      papersAdded += 1;
+    }
+  }
+  for (const a of records.attempts ?? []) {
+    if (!attemptIds.has(a.attemptId)) {
+      await tx.objectStore('attempts').put(a);
+      attemptsAdded += 1;
+    }
+  }
+  for (const an of records.analyses ?? []) {
+    if (!analysisIds.has(an.analysisId)) {
+      await tx.objectStore('analyses').put(an);
+      analysesAdded += 1;
+    }
+  }
+  for (const m of records.mistakeMeta ?? []) {
+    const prev = metaMap.get(m.metaId);
+    if (!prev || m.updatedAt > prev.updatedAt) {
+      await tx.objectStore('mistakeMeta').put(m);
+      mistakeMetaMerged += 1;
+    }
+  }
+  await tx.done;
+
+  return { papersAdded, attemptsAdded, analysesAdded, mistakeMetaMerged };
+}
+
 export async function getStorageSummary(): Promise<StorageSummary> {
   const db = await getDB();
-  const [paperCount, attemptCount, analysisCount, bugReportCount, active] = await Promise.all([
+  const [
+    paperCount,
+    attemptCount,
+    analysisCount,
+    bugReportCount,
+    mistakeMetaCount,
+    offlineAnalysisCount,
+    active,
+  ] = await Promise.all([
     db.count('papers'),
     db.count('attempts'),
     db.count('analyses'),
     db.count('bugReports'),
+    db.count('mistakeMeta'),
+    db.count('offlineAnalyses'),
     db.get('inProgress', 'active'),
   ]);
   return {
@@ -198,19 +316,24 @@ export async function getStorageSummary(): Promise<StorageSummary> {
     attemptCount,
     analysisCount,
     bugReportCount,
+    mistakeMetaCount,
+    offlineAnalysisCount,
     hasInProgress: Boolean(active),
   };
 }
 
 export async function exportFullBackup(): Promise<BackupArchive> {
   const db = await getDB();
-  const [papers, attempts, analyses, bugReports, inProgress] = await Promise.all([
-    db.getAll('papers'),
-    db.getAll('attempts'),
-    db.getAll('analyses'),
-    db.getAll('bugReports'),
-    db.get('inProgress', 'active'),
-  ]);
+  const [papers, attempts, analyses, bugReports, mistakeMeta, offlineAnalyses, inProgress] =
+    await Promise.all([
+      db.getAll('papers'),
+      db.getAll('attempts'),
+      db.getAll('analyses'),
+      db.getAll('bugReports'),
+      db.getAll('mistakeMeta'),
+      db.getAll('offlineAnalyses'),
+      db.get('inProgress', 'active'),
+    ]);
   return {
     schemaVersion: 1,
     app: 'JEE Main CBT',
@@ -219,6 +342,8 @@ export async function exportFullBackup(): Promise<BackupArchive> {
     attempts,
     analyses,
     bugReports,
+    mistakeMeta,
+    offlineAnalyses,
     inProgress: inProgress ?? null,
   };
 }
@@ -228,6 +353,8 @@ export interface PreparedBackupRestore {
   attempts: ExamAttempt[];
   analyses: ImportedAnalysis[];
   bugReports: BugReport[];
+  mistakeMeta: MistakeMeta[];
+  offlineAnalyses: OfflineTestAnalysis[];
   inProgress: InProgressExam | null;
   skippedPapers: SkippedBackupPaper[];
 }
@@ -322,6 +449,32 @@ export function prepareBackupRestore(raw: unknown): PreparedBackupRestore {
       )
     : [];
 
+  const mistakeMeta = Array.isArray(archive.mistakeMeta)
+    ? archive.mistakeMeta.filter(
+        (m): m is MistakeMeta =>
+          Boolean(
+            m &&
+              typeof m === 'object' &&
+              typeof m.metaId === 'string' &&
+              m.metaId.trim() &&
+              typeof m.questionId === 'string'
+          )
+      )
+    : [];
+
+  const offlineAnalyses = Array.isArray(archive.offlineAnalyses)
+    ? archive.offlineAnalyses.filter(
+        (o): o is OfflineTestAnalysis =>
+          Boolean(
+            o &&
+              typeof o === 'object' &&
+              typeof o.id === 'string' &&
+              o.id.trim() &&
+              typeof o.title === 'string'
+          )
+      )
+    : [];
+
   const inProgress =
     archive.inProgress && archive.inProgress.id === 'active' ? archive.inProgress : null;
 
@@ -330,6 +483,8 @@ export function prepareBackupRestore(raw: unknown): PreparedBackupRestore {
     attempts,
     analyses,
     bugReports,
+    mistakeMeta,
+    offlineAnalyses,
     inProgress,
     skippedPapers,
   };
@@ -341,7 +496,15 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
 
   const db = await getDB();
   const tx = db.transaction(
-    ['papers', 'attempts', 'analyses', 'bugReports', 'inProgress'],
+    [
+      'papers',
+      'attempts',
+      'analyses',
+      'bugReports',
+      'mistakeMeta',
+      'offlineAnalyses',
+      'inProgress',
+    ],
     'readwrite'
   );
   await Promise.all([
@@ -349,6 +512,8 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
     tx.objectStore('attempts').clear(),
     tx.objectStore('analyses').clear(),
     tx.objectStore('bugReports').clear(),
+    tx.objectStore('mistakeMeta').clear(),
+    tx.objectStore('offlineAnalyses').clear(),
     tx.objectStore('inProgress').clear(),
   ]);
 
@@ -363,6 +528,12 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
   }
   for (const report of prepared.bugReports) {
     await tx.objectStore('bugReports').put(report);
+  }
+  for (const meta of prepared.mistakeMeta) {
+    await tx.objectStore('mistakeMeta').put(meta);
+  }
+  for (const off of prepared.offlineAnalyses) {
+    await tx.objectStore('offlineAnalyses').put(off);
   }
   if (prepared.inProgress) {
     await tx.objectStore('inProgress').put(prepared.inProgress);

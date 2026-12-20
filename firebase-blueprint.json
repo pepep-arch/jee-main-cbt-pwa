@@ -1,0 +1,253 @@
+{
+  "entities": {
+    "UserBackupProfile": {
+      "title": "UserBackupProfile",
+      "description": "Private cloud backup profile owned by a single signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this backup workspace.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google profile.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email (strictly owner-private).",
+          "maxLength": 200
+        },
+        "paperCount": {
+          "type": "number",
+          "description": "Number of synced test papers."
+        },
+        "attemptCount": {
+          "type": "number",
+          "description": "Number of synced attempts."
+        },
+        "mistakeMetaCount": {
+          "type": "number",
+          "description": "Number of synced mistake notebook metadata entries."
+        },
+        "analysisCount": {
+          "type": "number",
+          "description": "Number of synced imported analyses."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last backup timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "paperCount",
+        "attemptCount",
+        "mistakeMetaCount",
+        "analysisCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BackupPaper": {
+      "title": "BackupPaper",
+      "description": "Cloud backup snapshot of a TestPaper document.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "importedAt": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "recordId", "title", "questionCount", "importedAt", "payload", "createdAt", "updatedAt"]
+    },
+    "BackupAttempt": {
+      "title": "BackupAttempt",
+      "description": "Cloud backup snapshot of an ExamAttempt document.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperTitle": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "submittedAt": {
+          "type": "number"
+        },
+        "totalScore": {
+          "type": "number"
+        },
+        "maxMarks": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "recordId", "paperTitle", "submittedAt", "totalScore", "maxMarks", "payload", "createdAt", "updatedAt"]
+    },
+    "BackupMistakeMeta": {
+      "title": "BackupMistakeMeta",
+      "description": "Synced bookmark, mastered state, and personal note for a question.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "metaId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "questionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "mastered": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "updatedAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "metaId", "testId", "questionId", "bookmarked", "mastered", "note", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "BackupAnalysis": {
+      "title": "BackupAnalysis",
+      "description": "Cloud backup snapshot of an ImportedAnalysis report.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "attemptId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "importedAt": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "recordId", "attemptId", "title", "importedAt", "payload", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserBackupProfile" },
+      "description": "Owner-private cloud backup profile metadata and sync counts."
+    },
+    "/users/{userId}/papers/{paperDocId}": {
+      "schema": { "$ref": "#/entities/BackupPaper" },
+      "description": "Owner-private backed-up test papers."
+    },
+    "/users/{userId}/attempts/{attemptDocId}": {
+      "schema": { "$ref": "#/entities/BackupAttempt" },
+      "description": "Owner-private backed-up exam attempts and telemetry."
+    },
+    "/users/{userId}/mistakeMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/BackupMistakeMeta" },
+      "description": "Owner-private mistake notebook bookmarks, mastered flags, and notes."
+    },
+    "/users/{userId}/analyses/{analysisDocId}": {
+      "schema": { "$ref": "#/entities/BackupAnalysis" },
+      "description": "Owner-private imported external analysis reports."
+    }
+  }
+}

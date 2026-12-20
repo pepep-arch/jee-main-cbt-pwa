@@ -1,0 +1,236 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && data.paperCount is number && data.paperCount >= 0 && data.paperCount <= 10000
+        && data.attemptCount is number && data.attemptCount >= 0 && data.attemptCount <= 50000
+        && data.mistakeMetaCount is number && data.mistakeMetaCount >= 0 && data.mistakeMetaCount <= 100000
+        && data.analysisCount is number && data.analysisCount >= 0 && data.analysisCount <= 50000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupPaper(data, userId, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'recordId', 'title', 'questionCount', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'recordId', 'title', 'questionCount', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 2000
+        && data.importedAt is number && data.importedAt >= 0
+        && data.payload is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupAttempt(data, userId, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'recordId', 'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'recordId', 'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
+        && data.paperTitle is string && data.paperTitle.size() >= 1 && data.paperTitle.size() <= 240
+        && data.submittedAt is number && data.submittedAt >= 0
+        && data.totalScore is number
+        && data.maxMarks is number && data.maxMarks >= 0
+        && data.payload is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMistakeMeta(data, userId, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.metaId is string && isValidId(data.metaId) && data.metaId == docId
+        && data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 128
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
+        && data.bookmarked is bool
+        && data.mastered is bool
+        && data.note is string && data.note.size() <= 4000
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupAnalysis(data, userId, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'recordId', 'attemptId', 'title', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'recordId', 'attemptId', 'title', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
+        && data.attemptId is string && data.attemptId.size() >= 1 && data.attemptId.size() <= 160
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.importedAt is number && data.importedAt >= 0
+        && data.payload is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-private cloud backup workspace
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /papers/{paperDocId} {
+        allow get: if isValidId(userId) && isValidId(paperDocId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(paperDocId)
+          && isOwner(userId)
+          && isValidBackupPaper(incoming(), userId, paperDocId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(paperDocId)
+          && isOwner(userId)
+          && isValidBackupPaper(incoming(), userId, paperDocId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().recordId == existing().recordId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'questionCount', 'importedAt', 'payload', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(paperDocId) && isOwner(userId);
+      }
+
+      match /attempts/{attemptDocId} {
+        allow get: if isValidId(userId) && isValidId(attemptDocId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(attemptDocId)
+          && isOwner(userId)
+          && isValidBackupAttempt(incoming(), userId, attemptDocId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(attemptDocId)
+          && isOwner(userId)
+          && isValidBackupAttempt(incoming(), userId, attemptDocId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().recordId == existing().recordId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(attemptDocId) && isOwner(userId);
+      }
+
+      match /mistakeMeta/{metaId} {
+        allow get: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(metaId)
+          && isOwner(userId)
+          && isValidMistakeMeta(incoming(), userId, metaId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(metaId)
+          && isOwner(userId)
+          && isValidMistakeMeta(incoming(), userId, metaId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().metaId == existing().metaId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
+      }
+
+      match /analyses/{analysisDocId} {
+        allow get: if isValidId(userId) && isValidId(analysisDocId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(analysisDocId)
+          && isOwner(userId)
+          && isValidBackupAnalysis(incoming(), userId, analysisDocId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(analysisDocId)
+          && isOwner(userId)
+          && isValidBackupAnalysis(incoming(), userId, analysisDocId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().recordId == existing().recordId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'attemptId', 'title', 'importedAt', 'payload', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(analysisDocId) && isOwner(userId);
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Keyboard,
   LayoutGrid,
   Lock,
   ShieldAlert,
@@ -18,6 +19,7 @@ import type {
   AutoSubmitReason,
   EntryMethod,
   ExamAttempt,
+  ExamFontScale,
   ExitAction,
   FocusExitEvent,
   InProgressExam,
@@ -26,6 +28,14 @@ import type {
   SubjectName,
   TestPaper,
 } from '../types/exam';
+import {
+  FONT_SCALE_META,
+  loadExamFontScale,
+  loadKeyboardShortcutsEnabled,
+  resolveExamShortcut,
+  saveExamFontScale,
+  stepExamFontScale,
+} from '../utils/examPrefs';
 import {
   STRICT_EXIT_LIMIT_SECONDS,
   advanceSectionTimersByElapsed,
@@ -123,6 +133,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [mobilePassageOpen, setMobilePassageOpen] = useState(true);
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcMinimized, setCalcMinimized] = useState(false);
+  const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const fontMeta = FONT_SCALE_META[fontScale];
+
+  const handleStepFont = useCallback((delta: -1 | 1) => {
+    setFontScale((prev) => {
+      const next = stepExamFontScale(prev, delta);
+      saveExamFontScale(next);
+      return next;
+    });
+  }, []);
 
   const sessionRef = useRef<InProgressExam>(session);
   sessionRef.current = session;
@@ -1177,6 +1199,96 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     persistNow(buildMergedSessionSnapshot(sessionRef.current));
   }, [buildMergedSessionSnapshot, getElapsedSec, paper.questions, persistNow]);
 
+  useEffect(() => {
+    if (!shortcutsOpen) return;
+    return registerOverlayBackHandler('exam-shortcuts-modal', () => {
+      setShortcutsOpen(false);
+    });
+  }, [shortcutsOpen]);
+
+  const shortcutCtxRef = useRef({
+    currentQuestion,
+    modalOpen: false,
+    calculatorEnabled: false,
+    selectMcqOption,
+    toggleMsqOption,
+    commitQuestionAction,
+    navigateToPrev: () => {},
+    toggleCalculatorOverlay,
+  });
+  shortcutCtxRef.current = {
+    currentQuestion,
+    modalOpen: showSubmitModal || mobileDrawerOpen || shortcutsOpen,
+    calculatorEnabled: Boolean(session.allowCalculator ?? paper.allowCalculator),
+    selectMcqOption,
+    toggleMsqOption,
+    commitQuestionAction,
+    navigateToPrev: () => {
+      const prevIdx = findNextUnlockedIndex(sessionRef.current.currentQuestionIndex, -1);
+      if (prevIdx !== null) {
+        navigateToQuestion(prevIdx, 'PREV_BUTTON', 'PREVIOUS');
+      }
+    },
+    toggleCalculatorOverlay,
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!loadKeyboardShortcutsEnabled()) return;
+      const ctx = shortcutCtxRef.current;
+      const target = e.target as HTMLElement | null;
+      const resolved = resolveExamShortcut({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        targetTag: target?.tagName,
+        isContentEditable: Boolean(target?.isContentEditable),
+        modalOpen: ctx.modalOpen,
+        questionType: ctx.currentQuestion?.type,
+        optionCount: ctx.currentQuestion?.options.length ?? 0,
+        calculatorEnabled: ctx.calculatorEnabled,
+      });
+      if (!resolved) return;
+
+      e.preventDefault();
+      switch (resolved.action) {
+        case 'TOGGLE_HELP':
+          setShortcutsOpen((v) => !v);
+          break;
+        case 'SELECT_OPTION_INDEX': {
+          const opt = ctx.currentQuestion?.options[resolved.index];
+          if (!opt) break;
+          const optId = opt.id || opt.key;
+          if (ctx.currentQuestion.type === 'MCQ') {
+            ctx.selectMcqOption(optId);
+          } else if (ctx.currentQuestion.type === 'MSQ') {
+            ctx.toggleMsqOption(optId);
+          }
+          break;
+        }
+        case 'SAVE_AND_NEXT':
+          ctx.commitQuestionAction('save', true);
+          break;
+        case 'PREVIOUS':
+          ctx.navigateToPrev();
+          break;
+        case 'MARK_AND_NEXT':
+          ctx.commitQuestionAction('mark_for_review', true);
+          break;
+        case 'CLEAR':
+          ctx.commitQuestionAction('clear', false);
+          break;
+        case 'TOGGLE_CALCULATOR':
+          ctx.toggleCalculatorOverlay();
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   const subjectProgress = useMemo(() => {
     return paperSubjects.map((subj) => {
       const qs = paper.questions.filter((q) => q.subject === subj);
@@ -1423,12 +1535,44 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-2 text-xs">
           {currentQuestion.chapter && (
             <span className="hidden text-slate-500 sm:inline">
               {currentQuestion.chapter}
             </span>
           )}
+          <div
+            className="inline-flex items-center rounded-md border border-slate-200 bg-white"
+            role="group"
+            aria-label="Question text size"
+          >
+            <button
+              type="button"
+              onClick={() => handleStepFont(-1)}
+              disabled={fontScale === 'sm'}
+              aria-label="Decrease text size"
+              title="Smaller text"
+              className="px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-35 rounded-l-md"
+            >
+              A−
+            </button>
+            <span
+              className="border-x border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums"
+              aria-live="polite"
+            >
+              {fontMeta.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleStepFont(1)}
+              disabled={fontScale === 'xl'}
+              aria-label="Increase text size"
+              title="Larger text"
+              className="px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-35 rounded-r-md"
+            >
+              A+
+            </button>
+          </div>
           <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono font-semibold text-[#16A34A] tabular-nums">
             +{markingRule.correct} / {markingRule.wrong}
             {markingRule.partial ? ' · Partial' : ''}
@@ -1440,7 +1584,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-5 sm:p-6">
         <MathContent
           html={currentQuestion.questionHtml}
-          className="min-w-0 text-base sm:text-[17px]"
+          className={`min-w-0 ${fontMeta.stemClass}`}
         />
 
         {currentQuestion.type === 'MCQ' && (
@@ -1474,7 +1618,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   >
                     {optId}
                   </span>
-                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm sm:text-base" />
+                  <MathContent html={opt.html} className={`min-w-0 flex-1 ${fontMeta.optionClass}`} />
                 </button>
               );
             })}
@@ -1516,7 +1660,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                     {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
                     <span>{optId}</span>
                   </span>
-                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm sm:text-base" />
+                  <MathContent html={opt.html} className={`min-w-0 flex-1 ${fontMeta.optionClass}`} />
                 </button>
               );
             })}
@@ -1626,6 +1770,16 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 <Calculator className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+              className="hidden sm:inline-flex items-center justify-center rounded-lg bg-white/15 p-1.5 text-white/90 transition-colors hover:bg-white/25 hover:text-white shrink-0"
+            >
+              <Keyboard className="h-4 w-4" aria-hidden="true" />
+            </button>
 
             {onOpenBugReport && (
               <button
@@ -1802,7 +1956,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   </button>
                   {mobilePassageOpen && (
                     <div className="border-t border-slate-200 p-4">
-                      <MathContent html={activePassage.html} className="text-sm leading-relaxed" />
+                      <MathContent html={activePassage.html} className={fontMeta.passageClass} />
                     </div>
                   )}
                 </div>
@@ -1816,7 +1970,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                     </span>
                   </div>
                   <div className="p-5">
-                    <MathContent html={activePassage.html} className="text-sm leading-relaxed" />
+                    <MathContent html={activePassage.html} className={fontMeta.passageClass} />
                   </div>
                 </aside>
 
@@ -1967,6 +2121,58 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             recordCalculatorEvaluationTelemetry(telemetryRef.current, currentQuestion.id);
           }}
         />
+      )}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard Shortcuts"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h2 className="inline-flex items-center gap-2 text-base font-bold text-slate-900">
+                <Keyboard className="h-4 w-4 text-[#1E3A8A]" aria-hidden="true" />
+                Keyboard Shortcuts
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <dl className="mt-4 divide-y divide-slate-100 text-sm">
+              {[
+                { keys: 'A – F or 1 – 6', desc: 'Select or toggle MCQ/MSQ option' },
+                { keys: 'N or →', desc: 'Save & Next question' },
+                { keys: 'P or ←', desc: 'Previous question' },
+                { keys: 'M', desc: 'Mark for Review & Next' },
+                { keys: 'C', desc: 'Clear current response' },
+                ...(Boolean(session.allowCalculator ?? paper.allowCalculator)
+                  ? [{ keys: 'K', desc: 'Toggle on-screen calculator' }]
+                  : []),
+                { keys: '?', desc: 'Open or close this guide' },
+              ].map((item) => (
+                <div key={item.keys} className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-slate-700">{item.desc}</dt>
+                  <dd className="shrink-0 rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800">
+                    {item.keys}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 text-[11px] text-slate-500">
+              Shortcuts pause automatically while typing inside a numerical or short-answer field.
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

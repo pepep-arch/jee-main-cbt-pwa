@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import 'katex/dist/katex.min.css';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 import { pwaUpdateController } from './utils/pwaUpdate';
 
@@ -25,4 +26,8 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   pwaUpdateController.setUpdateServiceWorker(() => updateSW(true));
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>
+);

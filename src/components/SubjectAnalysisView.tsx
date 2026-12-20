@@ -1,0 +1,333 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Atom,
+  BookOpen,
+  ChevronLeft,
+  Divide,
+  FlaskConical,
+  ListChecks,
+  Tag,
+  Target,
+} from 'lucide-react';
+import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
+import { buildCombinedSubjectBreakdown } from '../utils/offlineAnalysis';
+
+interface SubjectAnalysisViewProps {
+  attempts: ExamAttempt[];
+  offlineAnalyses: OfflineTestAnalysis[];
+  onSwitchToOverall: () => void;
+  onOpenMistakeNotebook: (subject: string) => void;
+}
+
+function getSubjectIcon(subject: string) {
+  const lower = subject.toLowerCase();
+  if (lower.includes('phys')) return Atom;
+  if (lower.includes('chem')) return FlaskConical;
+  if (lower.includes('math')) return Divide;
+  return BookOpen;
+}
+
+function barColor(band: 'strong' | 'moderate' | 'weak'): string {
+  if (band === 'strong') return 'bg-[#10B981]';
+  if (band === 'moderate') return 'bg-[#F59E0B]';
+  return 'bg-[#EF4444]';
+}
+
+function textColor(band: 'strong' | 'moderate' | 'weak'): string {
+  if (band === 'strong') return 'text-[#059669]';
+  if (band === 'moderate') return 'text-[#D97706]';
+  return 'text-[#DC2626]';
+}
+
+export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
+  attempts,
+  offlineAnalyses,
+  onSwitchToOverall,
+  onOpenMistakeNotebook,
+}) => {
+  const subjectViews = useMemo(
+    () => buildCombinedSubjectBreakdown(attempts, offlineAnalyses),
+    [attempts, offlineAnalyses]
+  );
+
+  const [selectedSubject, setSelectedSubject] = useState<string>(
+    subjectViews[0]?.subject ?? 'Physics'
+  );
+  const [dimension, setDimension] = useState<'chapters' | 'topics'>('chapters');
+
+  const active =
+    subjectViews.find((s) => s.subject === selectedSubject) ?? subjectViews[0] ?? null;
+
+  // Donut geometry
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const accVal = active ? Math.max(0, Math.min(100, active.accuracy)) : 0;
+  const greenLen = (accVal / 100) * circumference;
+  const amberLen = Math.min(circumference - greenLen, circumference * 0.14);
+
+  const hasChapters = Boolean(active && active.chapters.length > 0);
+  const hasTopics = Boolean(active && active.topics.length > 0);
+  const activeDim =
+    dimension === 'topics' && hasTopics
+      ? 'topics'
+      : hasChapters
+        ? 'chapters'
+        : hasTopics
+          ? 'topics'
+          : 'chapters';
+  const rows = active
+    ? activeDim === 'chapters'
+      ? active.chapters
+      : active.topics
+    : [];
+
+  return (
+    <div className="space-y-5 ui-fade-in">
+      {/* Sub-header matching Screen 4 */}
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onSwitchToOverall}
+          aria-label="Back to Overall Analysis"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#0F172A] border border-[#E6ECF5] shadow-xs transition-colors hover:bg-[#F8FAFC]"
+        >
+          <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+        </button>
+        <h1 className="font-display text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
+          Subject &amp; Topic Analysis
+        </h1>
+      </div>
+
+      {/* Overall | Subject-wise Segmented Pill Toggle */}
+      <div
+        className="grid grid-cols-2 rounded-full border border-[#E6ECF5] bg-white p-1 shadow-2xs"
+        role="tablist"
+        aria-label="Analysis view mode"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={false}
+          onClick={onSwitchToOverall}
+          className="min-h-[40px] rounded-full px-4 text-sm font-semibold text-[#475569] transition-colors hover:text-[#0F172A]"
+        >
+          Overall
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={true}
+          className="min-h-[40px] rounded-full bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]"
+        >
+          Subject-wise
+        </button>
+      </div>
+
+      {!active ? (
+        <div className="app-card rounded-3xl p-8 text-center">
+          <p className="text-sm font-semibold text-[#0F172A]">No subject breakdown yet</p>
+          <p className="mt-1 text-xs text-[#64748B]">
+            Take a CBT mock or import an Offline Analysis JSON to view subject accuracy, chapter mastery, and weak topics.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Subject Filter Pills with Icons */}
+          <div
+            className="flex items-center gap-2.5 overflow-x-auto pb-1"
+            role="tablist"
+            aria-label="Select subject"
+          >
+            {subjectViews.map((sv) => {
+              const Icon = getSubjectIcon(sv.subject);
+              const isSel = sv.subject === active.subject;
+              return (
+                <button
+                  key={sv.subject}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSel}
+                  onClick={() => setSelectedSubject(sv.subject)}
+                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap sm:min-h-[42px] sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${
+                    isSel
+                      ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm'
+                      : 'border-[#DCE5F2] bg-white text-[#334155] hover:border-[#94A3B8]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                  {sv.subject}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Accuracy Donut Card */}
+          <section className="app-card flex flex-col items-center gap-5 rounded-3xl p-5 sm:flex-row sm:p-6">
+            <div className="relative flex h-28 w-28 shrink-0 items-center justify-center">
+              <svg viewBox="0 0 110 110" className="h-full w-full -rotate-90" aria-hidden="true">
+                <circle
+                  cx="55"
+                  cy="55"
+                  r={radius}
+                  fill="none"
+                  stroke="#EEF2F8"
+                  strokeWidth="12"
+                />
+                {amberLen > 0 && accVal < 100 && (
+                  <circle
+                    cx="55"
+                    cy="55"
+                    r={radius}
+                    fill="none"
+                    stroke="#F59E0B"
+                    strokeWidth="12"
+                    strokeDasharray={`${amberLen} ${circumference}`}
+                    strokeDashoffset={-greenLen}
+                    strokeLinecap="round"
+                  />
+                )}
+                <circle
+                  cx="55"
+                  cy="55"
+                  r={radius}
+                  fill="none"
+                  stroke="#10B981"
+                  strokeWidth="12"
+                  strokeDasharray={`${greenLen} ${circumference}`}
+                  strokeLinecap="round"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="font-display text-2xl font-bold leading-none text-[#0F172A] tabular-nums">
+                  {Math.round(active.accuracy)}%
+                </span>
+                <span className="mt-0.5 text-[11px] font-medium text-[#64748B]">Accuracy</span>
+              </div>
+            </div>
+
+            <div className="w-full space-y-2.5 text-center sm:text-left">
+              <p className="inline-flex items-center gap-2 text-base font-bold text-[#0F172A] tabular-nums">
+                <Target className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+                Score: {active.score}/{active.maxMarks}
+              </p>
+              <p className="flex items-center justify-center gap-2 text-base font-bold text-[#0F172A] tabular-nums sm:justify-start">
+                <AlertTriangle className="h-5 w-5 text-[#F59E0B]" aria-hidden="true" />
+                Missed: {active.missedCount} Qs
+              </p>
+              <p className="text-sm font-medium text-[#64748B] tabular-nums">
+                {active.attempted} / {active.totalQuestions} Questions Attempted
+              </p>
+            </div>
+          </section>
+
+          {/* Chapter-wise & Topic-wise Breakdown Mastery Bars */}
+          <section className="app-card rounded-3xl p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="inline-flex items-center gap-2 font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                <ListChecks className="h-5 w-5 text-[#2563EB]" aria-hidden="true" />
+                Chapter-wise &amp; Topic-wise Breakdown
+              </h2>
+
+              {hasChapters && hasTopics && (
+                <div className="flex items-center gap-1 rounded-full bg-[#EEF2F8] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setDimension('chapters')}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                      activeDim === 'chapters'
+                        ? 'bg-white text-[#2563EB] shadow-2xs'
+                        : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    Chapters ({active.chapters.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDimension('topics')}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                      activeDim === 'topics'
+                        ? 'bg-white text-[#2563EB] shadow-2xs'
+                        : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    Topics ({active.topics.length})
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {rows.length === 0 ? (
+              <p className="mt-4 text-xs text-[#64748B]">
+                No chapter or topic metadata recorded for {active.subject} yet.
+              </p>
+            ) : (
+              <div className="mt-5 space-y-4">
+                {rows.map((row) => (
+                  <div key={`${activeDim}-${row.label}-${row.chapter ?? ''}`} className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="truncate text-sm font-medium text-[#0F172A]">
+                        {row.label}
+                        {activeDim === 'topics' && row.chapter ? (
+                          <span className="ml-1.5 text-xs text-[#64748B]">({row.chapter})</span>
+                        ) : null}
+                      </span>
+                      <span
+                        className={`shrink-0 font-mono text-sm font-bold tabular-nums ${textColor(
+                          row.band
+                        )}`}
+                      >
+                        {Math.round(row.accuracy)}%
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F8]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${barColor(row.band)}`}
+                        style={{ width: `${Math.max(4, Math.min(100, row.accuracy))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Missed Questions & Weak Topics Card */}
+          <section className="rounded-3xl border border-[#DCEAFE] bg-[#F2F7FF] p-5 sm:p-6">
+            <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+              Missed Questions &amp; Weak Topics
+            </h2>
+
+            {active.weakTopics.length > 0 ? (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {active.weakTopics.map((topic) => (
+                  <span
+                    key={topic}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-medium text-[#334155] border border-[#E2E8F0]"
+                  >
+                    <Tag className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                    {topic}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-[#64748B]">
+                Review any wrong or skipped {active.subject} questions in your Mistake Notebook.
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOpenMistakeNotebook(active.subject)}
+              className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(37,99,235,0.5)] transition-colors hover:bg-[#1E3A8A]"
+            >
+              Re-attempt Missed Questions
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </section>
+        </>
+      )}
+    </div>
+  );
+};

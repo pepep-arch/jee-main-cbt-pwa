@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  Bookmark,
   BookOpen,
   Bug,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
 import type {
   ExamAttempt,
   ImportedAnalysis,
+  MistakeMeta,
   Question,
   QuestionResultStatus,
   QuestionTelemetry,
@@ -32,8 +34,10 @@ import {
   getPaperSubjects,
 } from '../utils/scoring';
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
+import { buildMistakeMetaId } from '../utils/mistakeNotebook';
 import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
+import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
 
 function formatSelectionTrail(row: QuestionTelemetry): string {
   const seq = row.answerTelemetry?.selectionSequence;
@@ -54,6 +58,8 @@ function formatSelectionTrail(row: QuestionTelemetry): string {
 interface AttemptReviewProps {
   attempt: ExamAttempt;
   analyses: ImportedAnalysis[];
+  mistakeMeta?: MistakeMeta[];
+  onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
   onBackToDashboard: () => void;
   onExportResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
   onImportAnalysis: (attemptId: string, file: File) => Promise<void>;
@@ -70,6 +76,8 @@ interface AttemptReviewProps {
 export const AttemptReview: React.FC<AttemptReviewProps> = ({
   attempt,
   analyses,
+  mistakeMeta = [],
+  onSaveMistakeMeta,
   onBackToDashboard,
   onExportResult,
   onImportAnalysis,
@@ -109,6 +117,14 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     const map = new Map(attempt.paperSnapshot.questions.map((q) => [q.id, q]));
     return map;
   }, [attempt.paperSnapshot.questions]);
+
+  const mistakeMetaMap = useMemo(() => {
+    const map = new Map<string, MistakeMeta>();
+    for (const m of mistakeMeta) {
+      map.set(m.metaId, m);
+    }
+    return map;
+  }, [mistakeMeta]);
 
   const timewiseSummary = useMemo(() => computeTimewiseAnalysis(attempt), [attempt]);
   const behaviorSummary = useMemo(() => resolveAttemptBehaviorSummary(attempt), [attempt]);
@@ -275,9 +291,41 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         )}
 
         <div className="min-w-0 rounded-lg border border-blue-200 bg-white p-3.5 sm:p-4">
-          <p className="mb-1.5 text-xs font-bold text-[#1E3A8A]">
-            Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
-          </p>
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[#1E3A8A]">
+              Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
+            </p>
+            {onSaveMistakeMeta && (() => {
+              const metaId = buildMistakeMetaId(attempt.testId, fullQ.id);
+              const existingMeta = mistakeMetaMap.get(metaId);
+              const isBookmarked = Boolean(existingMeta?.bookmarked);
+              return (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onSaveMistakeMeta({
+                      metaId,
+                      testId: attempt.testId,
+                      questionId: fullQ.id,
+                      bookmarked: !isBookmarked,
+                      mastered: existingMeta?.mastered ?? false,
+                      note: existingMeta?.note ?? '',
+                      updatedAt: Date.now(),
+                    })
+                  }
+                  aria-pressed={isBookmarked}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    isBookmarked
+                      ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Bookmark className={`h-3 w-3 ${isBookmarked ? 'fill-current' : ''}`} />
+                  {isBookmarked ? 'Saved to Mistakes' : 'Save to Mistakes'}
+                </button>
+              );
+            })()}
+          </div>
           <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
         </div>
       </div>
@@ -439,7 +487,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Imported Analysis ({analyses.length})
+            Analysis{analyses.length > 0 ? ` (${analyses.length} Imported)` : ''}
           </button>
         </div>
 
@@ -1359,27 +1407,35 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             </section>
           </div>
         ) : (
-          /* TAB 2: Imported Analysis Viewer */
-          <section className="space-y-4">
-            {analyses.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-                <h2 className="text-base font-bold text-slate-900">
-                  No External Analysis Imported Yet
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Attach an external <code className="font-mono text-xs">Analysis_*.json</code> file
-                  to inspect predicted percentiles, strengths, weaknesses, and chapter action plans offline.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => analysisInputRef.current?.click()}
-                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172D6E]"
-                >
-                  <FileUp className="h-4 w-4" />
-                  Import Analysis JSON
-                </button>
-              </div>
-            ) : (
+          /* TAB 2: Overall + Subject-wise Chapter/Topic Analysis & Imported Reports */
+          <div className="space-y-6">
+            <OverallAnalyticsPanel
+              attempts={[attempt]}
+              title="Overall & Subject-wise Analysis"
+              subtitle="Inspect Overall performance or select any subject to break down chapter-wise and topic-wise accuracy."
+              showTrendSection={false}
+            />
+
+            <section className="space-y-4">
+              {analyses.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    External Analysis Reports (Optional)
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Attach an external <code className="font-mono text-xs">Analysis_*.json</code> file
+                    for percentile estimates or custom action plans.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => analysisInputRef.current?.click()}
+                    className="mt-3 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FileUp className="h-4 w-4" />
+                    Import Analysis JSON
+                  </button>
+                </div>
+              ) : (
               analyses.map((an) => (
                 <article
                   key={an.analysisId}
@@ -1510,6 +1566,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               ))
             )}
           </section>
+          </div>
         )}
       </main>
 

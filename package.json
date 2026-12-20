@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/mathRenderer.test.ts src/utils/scoring.test.ts src/utils/testParser.test.ts src/utils/telemetry.test.ts src/utils/calculatorEngine.test.ts src/utils/historyNav.test.ts src/utils/db.test.ts src/utils/pwaUpdate.test.ts src/utils/bugReportEmail.test.ts"
+    "test": "tsx --test src/utils/mathRenderer.test.ts src/utils/scoring.test.ts src/utils/testParser.test.ts src/utils/telemetry.test.ts src/utils/calculatorEngine.test.ts src/utils/mistakeNotebook.test.ts src/utils/analytics.test.ts src/utils/examPrefs.test.ts src/utils/historyNav.test.ts src/utils/db.test.ts src/utils/pwaUpdate.test.ts src/utils/bugReportEmail.test.ts src/utils/appPrefs.test.ts src/utils/offlineAnalysis.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
@@ -21,6 +21,7 @@
     "dompurify": "^3.5.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "firebase": "^13.5.1",
     "idb": "^8.0.4",
     "katex": "^0.19.1",
     "lucide-react": "^0.546.0",
