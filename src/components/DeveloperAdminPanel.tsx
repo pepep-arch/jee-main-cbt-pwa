@@ -164,11 +164,14 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
 
   // Inline delete confirm state
   const [confirmDelete, setConfirmDelete] = useState<{
-    kind: 'public_paper' | 'pyq' | 'notif' | 'request';
+    kind: 'public_paper' | 'pyq' | 'notif' | 'request' | 'bulk_public_pyqs' | 'bulk_legacy_pyqs';
     id: string;
     label: string;
     entry?: PublicPaperEntry;
+    count?: number;
   } | null>(null);
+
+  const publishedPyqs = publicPapers.filter((p) => p.category === 'pyq');
 
   const openRequestsCount = userRequests.filter((r) => r.status === 'open').length;
   const filteredRequests = userRequests.filter((r) => {
@@ -456,8 +459,51 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     if (!confirmDelete) return;
     setBusy(true);
     setStatus(null);
+    setProgressLabel(null);
     try {
-      if (confirmDelete.kind === 'public_paper' && confirmDelete.entry) {
+      if (confirmDelete.kind === 'bulk_public_pyqs') {
+        const targets = publicPapers.filter((p) => p.category === 'pyq');
+        let deleted = 0;
+        let failed = 0;
+        for (let i = 0; i < targets.length; i++) {
+          const item = targets[i];
+          setProgressLabel(`Deleting ${i + 1} of ${targets.length} PYQs...`);
+          try {
+            await onDeletePublicPaper(item);
+            deleted += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+        setStatus({
+          type: failed > 0 && deleted === 0 ? 'error' : 'success',
+          text:
+            failed > 0
+              ? `Deleted ${deleted} of ${targets.length} PYQs (${failed} failed).`
+              : `Deleted ${deleted} of ${targets.length} PYQs`,
+        });
+      } else if (confirmDelete.kind === 'bulk_legacy_pyqs') {
+        const targets = [...pyqCatalog];
+        let deleted = 0;
+        let failed = 0;
+        for (let i = 0; i < targets.length; i++) {
+          const item = targets[i];
+          setProgressLabel(`Deleting ${i + 1} of ${targets.length} PYQs...`);
+          try {
+            await onDeletePyq(item.id);
+            deleted += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+        setStatus({
+          type: failed > 0 && deleted === 0 ? 'error' : 'success',
+          text:
+            failed > 0
+              ? `Deleted ${deleted} of ${targets.length} PYQs (${failed} failed).`
+              : `Deleted ${deleted} of ${targets.length} PYQs`,
+        });
+      } else if (confirmDelete.kind === 'public_paper' && confirmDelete.entry) {
         await onDeletePublicPaper(confirmDelete.entry);
         setStatus({ type: 'success', text: `Deleted "${confirmDelete.label}".` });
       } else if (confirmDelete.kind === 'pyq') {
@@ -477,6 +523,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         text: err instanceof Error ? err.message : 'Delete failed.',
       });
     } finally {
+      setProgressLabel(null);
       setBusy(false);
     }
   };
@@ -996,9 +1043,61 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         <div className="space-y-4">
           {/* Public Papers (public_papers collection w/ Hide/Show + Delete) */}
           <div className="space-y-2">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-[#64748B]">
-              Published Papers ({publicPapers.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#64748B]">
+                Published Papers ({publicPapers.length})
+              </h3>
+              {publishedPyqs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busy || !emailVerified}
+                  onClick={() =>
+                    setConfirmDelete({
+                      kind: 'bulk_public_pyqs',
+                      id: 'bulk_public_pyqs',
+                      label: `all ${publishedPyqs.length} PYQs`,
+                      count: publishedPyqs.length,
+                    })
+                  }
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-xl border border-[#FEE2E2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] transition-colors hover:bg-[#FEF2F2] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  Delete All PYQs
+                </button>
+              )}
+            </div>
+            {confirmDelete?.kind === 'bulk_public_pyqs' && (
+              <div className="space-y-2.5 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3.5">
+                <p className="text-xs font-semibold text-[#991B1B]">
+                  Permanently delete all {confirmDelete.count ?? publishedPyqs.length} PYQs for all
+                  users?
+                </p>
+                {progressLabel && busy && (
+                  <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#B91C1C]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    {progressLabel}
+                  </p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmDelete(null)}
+                    className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleConfirmDelete()}
+                    className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                  >
+                    {busy ? 'Deleting...' : 'Delete All'}
+                  </button>
+                </div>
+              </div>
+            )}
             {publicPapers.length === 0 ? (
               <p className="rounded-2xl bg-[#F8FAFC] p-3 text-xs text-[#64748B]">
                 No papers published to public_papers yet.
@@ -1067,9 +1166,59 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
 
           {pyqCatalogIsLive && pyqCatalog.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-[#64748B]">
-                Legacy PYQs ({pyqCatalog.length})
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-[#64748B]">
+                  Legacy PYQs ({pyqCatalog.length})
+                </h3>
+                <button
+                  type="button"
+                  disabled={busy || !emailVerified}
+                  onClick={() =>
+                    setConfirmDelete({
+                      kind: 'bulk_legacy_pyqs',
+                      id: 'bulk_legacy_pyqs',
+                      label: `all ${pyqCatalog.length} PYQs`,
+                      count: pyqCatalog.length,
+                    })
+                  }
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-xl border border-[#FEE2E2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] transition-colors hover:bg-[#FEF2F2] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  Delete All PYQs
+                </button>
+              </div>
+              {confirmDelete?.kind === 'bulk_legacy_pyqs' && (
+                <div className="space-y-2.5 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3.5">
+                  <p className="text-xs font-semibold text-[#991B1B]">
+                    Permanently delete all {confirmDelete.count ?? pyqCatalog.length} PYQs for all
+                    users?
+                  </p>
+                  {progressLabel && busy && (
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#B91C1C]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      {progressLabel}
+                    </p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmDelete(null)}
+                      className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleConfirmDelete()}
+                      className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                    >
+                      {busy ? 'Deleting...' : 'Delete All'}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
                 {pyqCatalog.map((item) => (
                   <div
@@ -1331,8 +1480,10 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         </div>
       )}
 
-      {/* Inline Delete Confirmation */}
-      {confirmDelete && (
+      {/* Inline Delete Confirmation (single-item deletes) */}
+      {confirmDelete &&
+        confirmDelete.kind !== 'bulk_public_pyqs' &&
+        confirmDelete.kind !== 'bulk_legacy_pyqs' && (
         <div className="space-y-2.5 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3.5">
           <p className="text-xs font-semibold text-[#991B1B]">
             Permanently delete <strong>{confirmDelete.label}</strong> for all users?

@@ -148,6 +148,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
   }, [pyqCatalog, visiblePublicPyqs, selectedYear]);
 
   if (subView === 'pyqs') {
+    const hasAnyPyqs = pyqCatalog.length > 0 || visiblePublicPyqs.length > 0;
     return (
       <div className="space-y-5 ui-fade-in">
         <div>
@@ -157,7 +158,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
           <p className="mt-1 text-sm text-[#64748B]">
             {pyqCatalogIsLive
               ? 'Official papers synced live from developer'
-              : 'Offline fallback catalog (connect online for latest shifts)'}
+              : hasAnyPyqs
+                ? 'Synced papers available offline'
+                : 'No live papers synced yet'}
           </p>
         </div>
 
@@ -190,9 +193,13 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
         {filteredPyqs.length === 0 ? (
           <div className="app-card rounded-3xl p-8 text-center">
-            <p className="text-sm font-semibold text-[#0F172A]">No papers for {selectedYear} yet</p>
+            <p className="text-sm font-semibold text-[#0F172A]">
+              {hasAnyPyqs ? `No papers for ${selectedYear} yet` : 'No PYQ papers published yet'}
+            </p>
             <p className="mt-1 text-xs text-[#64748B]">
-              Check back after developer updates or choose another year above.
+              {hasAnyPyqs
+                ? 'Check back after developer updates or choose another year above.'
+                : 'Official shift papers published by the developer will appear here.'}
             </p>
           </div>
         ) : (
