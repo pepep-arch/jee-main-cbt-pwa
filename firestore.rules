@@ -215,29 +215,6 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidUserRequest(data, docId) {
-      return data.keys().hasAll([
-          'requestId', 'kind', 'title', 'details', 'status', 'requesterUid', 'requesterName', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'requestId', 'kind', 'title', 'details', 'examMeta', 'status',
-          'requesterUid', 'requesterName', 'requesterEmail', 'adminNote',
-          'createdAt', 'updatedAt'
-        ])
-        && data.requestId is string && isValidId(data.requestId) && data.requestId == docId
-        && data.kind is string && (data.kind == 'qp' || data.kind == 'feature')
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && data.details is string && data.details.size() >= 1 && data.details.size() <= 2000
-        && (!('examMeta' in data) || (data.examMeta is string && data.examMeta.size() <= 120))
-        && data.status is string && (data.status == 'open' || data.status == 'planned' || data.status == 'done' || data.status == 'declined')
-        && data.requesterUid is string && isValidId(data.requesterUid)
-        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
-        && (!('requesterEmail' in data) || (data.requesterEmail is string && data.requesterEmail.size() <= 200))
-        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 500))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
     // Read-only admin lookup docs (managed out-of-band via Firebase Console / Admin SDK)
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && isSignedIn() && request.auth.uid == adminUid;
@@ -295,34 +272,6 @@ service cloud.firestore {
           'badge', 'title', 'body', 'updatedAt'
         ]);
       allow delete: if isValidId(notifId) && isAdmin();
-    }
-
-    // Student-submitted QP & feature requests; strictly readable only by owner or verified developer admin
-    match /user_requests/{requestId} {
-      allow get: if isValidId(requestId)
-        && (isAdmin() || (isSignedIn() && existing().requesterUid == request.auth.uid));
-      allow list: if isAdmin()
-        || (isSignedIn() && resource.data.requesterUid == request.auth.uid);
-      allow create: if isValidId(requestId)
-        && isSignedIn()
-        && isValidUserRequest(incoming(), requestId)
-        && incoming().requesterUid == request.auth.uid
-        && incoming().status == 'open'
-        && !('adminNote' in incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(requestId)
-        && isAdmin()
-        && isValidUserRequest(incoming(), requestId)
-        && incoming().requestId == existing().requestId
-        && incoming().requesterUid == existing().requesterUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'adminNote', 'updatedAt'
-        ]);
-      allow delete: if isValidId(requestId)
-        && (isAdmin() || (isSignedIn() && existing().requesterUid == request.auth.uid));
     }
 
     // Student-submitted QP & feature requests; strictly readable only by owner or verified developer admin
