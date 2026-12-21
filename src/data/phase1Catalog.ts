@@ -32,3 +32,38 @@ export const PYQ_YEARS = [2026, 2025, 2024, 2023, 2022] as const;
 export function getLocalPyqCatalog(): PyqCatalogEntry[] {
   return [];
 }
+
+/**
+ * Loads the lightweight PYQ manifest from /pyqs/index.json (no full question payloads).
+ */
+export async function fetchStaticPyqIndex(): Promise<PyqCatalogEntry[]> {
+  const res = await fetch('/pyqs/index.json', { cache: 'no-cache' });
+  if (!res.ok) {
+    throw new Error(`Failed to load PYQ catalog index (${res.status}).`);
+  }
+  const data = await res.json();
+  if (!Array.isArray(data)) return [];
+  const entries: PyqCatalogEntry[] = [];
+  for (const raw of data) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const filePath = typeof item.filePath === 'string' ? item.filePath.trim() : '';
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!id || !filePath || !title) continue;
+    entries.push({
+      id,
+      year: typeof item.year === 'number' ? item.year : 2026,
+      session: typeof item.session === 'string' ? item.session : undefined,
+      shiftLabel: typeof item.shiftLabel === 'string' ? item.shiftLabel : '',
+      title,
+      badge: typeof item.badge === 'string' && item.badge.trim() ? item.badge.trim() : 'OFFICIAL',
+      questionCount: typeof item.questionCount === 'number' ? item.questionCount : 75,
+      durationMinutes: typeof item.durationMinutes === 'number' ? item.durationMinutes : 180,
+      markingLabel: typeof item.markingLabel === 'string' ? item.markingLabel : '+4 / -1',
+      filePath,
+    });
+  }
+  return entries;
+}
+

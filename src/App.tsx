@@ -37,6 +37,7 @@ import {
   getAllOfflineAnalyses,
   getAllPapers,
   getInProgressExam,
+  getPaperById,
   getStorageSummary,
   mergeLocalRecords,
   normalizeImportedAnalysis,
@@ -94,6 +95,7 @@ import {
 import {
   DEFAULT_DEVELOPER_NOTIFICATIONS,
   PYQ_YEARS,
+  fetchStaticPyqIndex,
   getLocalPyqCatalog,
 } from './data/phase1Catalog';
 import { SAMPLE_TEST_01_RAW, createSeedData } from './data/sampleTest';
@@ -135,6 +137,7 @@ export default function App() {
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [publicPapers, setPublicPapers] = useState<PublicPaperEntry[]>([]);
   const [loadingPublicPaperId, setLoadingPublicPaperId] = useState<string | null>(null);
+  const [staticPyqCatalog, setStaticPyqCatalog] = useState<PyqCatalogEntry[]>([]);
   const [pyqCatalog, setPyqCatalog] = useState<PyqCatalogEntry[]>(() => getLocalPyqCatalog());
   const [pyqCatalogIsLive, setPyqCatalogIsLive] = useState(false);
   const [notifications, setNotifications] = useState<DeveloperNotification[]>(
@@ -351,7 +354,7 @@ export default function App() {
           // CRITICAL: Never show opening animation when resuming/returning to an active exam!
           const matchedPaper =
             initial.papers.find((x) => x.testId === initial.active?.testId) ??
-            pyqCatalogRef.current.find((entry) => entry.paper.testId === initial.active?.testId)?.paper;
+            pyqCatalogRef.current.find((entry) => entry.paper?.testId === initial.active?.testId)?.paper;
           setSplashDone(true);
           if (matchedPaper) {
             pwaUpdateController.setExamState('exam');
@@ -404,6 +407,21 @@ export default function App() {
     });
     return () => unsubscribe();
   }, [updatePrefs]);
+
+  // Load bundled static PYQ index immediately (independent of Firestore)
+  useEffect(() => {
+    let active = true;
+    fetchStaticPyqIndex()
+      .then((entries) => {
+        if (active) setStaticPyqCatalog(entries);
+      })
+      .catch((err) => {
+        console.warn('Could not load /pyqs/index.json:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Load live PYQ catalog, Public Developer Papers & Developer Notifications from Firestore (clean offline fallback)
   const isAdminSignedIn = Boolean(authUser && isAdminEmail(authUser.email));
@@ -899,6 +917,51 @@ export default function App() {
     [refreshAllFromDB, syncHistory]
   );
 
+  const handleStartPyqEntry = useCallback(
+    async (entry: PyqCatalogEntry) => {
+      setFeedback(null);
+      if (entry.paper) {
+        syncHistory('push', 'instructions');
+        setView({ name: 'instructions', paper: entry.paper });
+        return;
+      }
+      setLoadingPublicPaperId(entry.id);
+      try {
+        // Check IndexedDB cache first for instant offline reuse
+        let paper = await getPaperById(entry.id);
+        if (!paper) {
+          if (!entry.filePath) {
+            throw new Error('Paper file path is missing.');
+          }
+          const res = await fetch(entry.filePath);
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} while loading paper.`);
+          }
+          const raw = await res.json();
+          paper = {
+            ...validateAndNormalizePaper(raw),
+            importedAt: Date.now(),
+          };
+          await savePaper(paper);
+        }
+        setStaticPyqCatalog((prev) =>
+          prev.map((item) => (item.id === entry.id ? { ...item, paper } : item))
+        );
+        await refreshAllFromDB();
+        syncHistory('push', 'instructions');
+        setView({ name: 'instructions', paper });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: `Could not load "${entry.title}": ${err instanceof Error ? err.message : 'Load failed.'}`,
+        });
+      } finally {
+        setLoadingPublicPaperId(null);
+      }
+    },
+    [refreshAllFromDB, syncHistory]
+  );
+
   const handleLaunchExam = async (
     paper: TestPaper,
     strictMode: boolean,
@@ -994,7 +1057,7 @@ export default function App() {
     if (!inProgress) return;
     const paper =
       papers.find((p) => p.testId === inProgress.testId) ??
-      pyqCatalog.find((e) => e.paper.testId === inProgress.testId)?.paper;
+      pyqCatalog.find((e) => e.paper?.testId === inProgress.testId)?.paper;
     if (!paper) {
       setFeedback({
         type: 'error',
@@ -1252,6 +1315,7 @@ export default function App() {
           notifications={notifications}
           publicPapers={publicPapers}
           loadingPublicPaperId={loadingPublicPaperId}
+          staticPyqCatalog={staticPyqCatalog}
           pyqCatalog={pyqCatalog}
           pyqYears={PYQ_YEARS}
           authUser={authUser}
@@ -1282,6 +1346,7 @@ export default function App() {
           onDeleteUserRequest={handleDeleteUserRequest}
           onStartPaper={handleStartPaperInstructions}
           onStartPublicPaper={(entry) => void handleStartPublicPaper(entry)}
+          onStartPyqEntry={(entry) => void handleStartPyqEntry(entry)}
           onLaunchReattempt={handleLaunchReattempt}
           onSaveMistakeMeta={handleSaveMistakeMeta}
           onToggleAttemptIncludeInAnalysis={(id) => void handleToggleAttemptIncludeInAnalysis(id)}

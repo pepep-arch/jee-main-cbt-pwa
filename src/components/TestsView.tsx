@@ -20,6 +20,7 @@ export type TestsSubView = 'local' | 'cloud' | 'pyqs';
 interface TestsViewProps {
   subView: TestsSubView;
   papers: TestPaper[];
+  staticPyqCatalog?: PyqCatalogEntry[];
   pyqCatalog: PyqCatalogEntry[];
   publicPapers?: PublicPaperEntry[];
   loadingPublicPaperId?: string | null;
@@ -30,6 +31,7 @@ interface TestsViewProps {
   pyqCatalogIsLive?: boolean;
   onStartPaper: (paper: TestPaper) => void;
   onStartPublicPaper?: (entry: PublicPaperEntry) => void;
+  onStartPyqEntry?: (entry: PyqCatalogEntry) => void;
   onRequestDeletePaper: (paper: TestPaper) => void;
   onOpenImportPaper: () => void;
   onOpenCustomQuiz?: () => void;
@@ -37,6 +39,50 @@ interface TestsViewProps {
   onOpenBookmarked?: () => void;
   onOpenProfileCloud: () => void;
   onSyncCloudNow?: () => void;
+}
+
+const SESSION_JAN = 'January (Session 1)';
+const SESSION_APR = 'April (Session 2)';
+const SESSION_OTHER = 'Other Shifts';
+
+type SessionFilter = 'all' | 'jan' | 'apr';
+
+function inferSessionLabel(entry: {
+  session?: string;
+  shiftLabel?: string;
+  title?: string;
+  id?: string;
+}): string {
+  const s = (entry.session ?? '').toLowerCase();
+  if (s.includes('jan') || s.includes('session 1')) return SESSION_JAN;
+  if (s.includes('apr') || s.includes('session 2')) return SESSION_APR;
+
+  const combined = `${entry.shiftLabel ?? ''} ${entry.title ?? ''} ${entry.id ?? ''}`.toLowerCase();
+  if (/\bjan(uary)?\b/.test(combined) || /jan\d{2}/.test(combined) || combined.includes('session 1')) {
+    return SESSION_JAN;
+  }
+  if (/\bapr(il)?\b/.test(combined) || /apr\d{2}/.test(combined) || combined.includes('session 2')) {
+    return SESSION_APR;
+  }
+  return SESSION_OTHER;
+}
+
+function getChronologicalSortKey(entry: {
+  year: number;
+  session: string;
+  shiftLabel?: string;
+  title: string;
+}): [number, number, number, number, string] {
+  const sessionRank =
+    entry.session === SESSION_JAN ? 1 : entry.session === SESSION_APR ? 2 : 3;
+  const text = `${entry.shiftLabel ?? ''} ${entry.title}`;
+  const dayMatch =
+    text.match(/\b(\d{1,2})\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i) ??
+    text.match(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s*(\d{1,2})\b/i);
+  const day = dayMatch ? Number(dayMatch[1]) : 99;
+  const shiftMatch = text.match(/shift\s*(\d+)/i);
+  const shift = shiftMatch ? Number(shiftMatch[1]) : 99;
+  return [entry.year, sessionRank, day, shift, entry.title];
 }
 
 function formatMarkingLabel(paper: TestPaper): string {
@@ -50,6 +96,7 @@ function formatMarkingLabel(paper: TestPaper): string {
 export const TestsView: React.FC<TestsViewProps> = ({
   subView,
   papers,
+  staticPyqCatalog = [],
   pyqCatalog,
   publicPapers = [],
   loadingPublicPaperId = null,
@@ -60,6 +107,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
   pyqCatalogIsLive = false,
   onStartPaper,
   onStartPublicPaper,
+  onStartPyqEntry,
   onRequestDeletePaper,
   onOpenImportPaper,
   onOpenCustomQuiz,
@@ -79,11 +127,13 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>(pyqYears);
+    for (const item of staticPyqCatalog) yearSet.add(item.year);
     for (const item of pyqCatalog) yearSet.add(item.year);
     for (const item of visiblePublicPyqs) yearSet.add(item.year);
     return Array.from(yearSet).sort((a, b) => b - a);
-  }, [pyqYears, pyqCatalog, visiblePublicPyqs]);
+  }, [pyqYears, staticPyqCatalog, pyqCatalog, visiblePublicPyqs]);
   const [selectedYear, setSelectedYear] = useState<number>(availableYears[0] ?? 2026);
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
 
   const categories = useMemo(() => {
@@ -103,25 +153,44 @@ export const TestsView: React.FC<TestsViewProps> = ({
     return papers.filter((p) => p.examType?.trim() === categoryFilter);
   }, [papers, categoryFilter]);
 
-  const filteredPyqs = useMemo(() => {
+  const yearPyqs = useMemo(() => {
     const seenIds = new Set<string>();
+    const registerKeys = (id: string, testId?: string) => {
+      if (id) seenIds.add(id.toLowerCase());
+      if (testId) seenIds.add(testId.toLowerCase());
+    };
+    const isSeen = (id: string, testId?: string) =>
+      (id && seenIds.has(id.toLowerCase())) || (testId && seenIds.has(testId.toLowerCase()));
+
     const merged: Array<{
       id: string;
       year: number;
+      session: string;
+      shiftLabel: string;
       title: string;
       badge: string;
       questionCount: number;
       durationMinutes: number;
       markingLabel: string;
       publicEntry?: PublicPaperEntry;
+      catalogEntry?: PyqCatalogEntry;
       paper?: TestPaper;
     }> = [];
+
+    // 1. Live Firestore public_papers (highest priority)
     for (const pub of visiblePublicPyqs) {
       if (pub.year !== selectedYear) continue;
-      seenIds.add(pub.id);
+      if (isSeen(pub.id, pub.paper?.testId)) continue;
+      registerKeys(pub.id, pub.paper?.testId);
       merged.push({
         id: pub.id,
         year: pub.year,
+        session: inferSessionLabel({
+          shiftLabel: pub.shiftLabel,
+          title: pub.title,
+          id: pub.id,
+        }),
+        shiftLabel: pub.shiftLabel,
         title: pub.title,
         badge: pub.badge,
         questionCount: pub.questionCount,
@@ -131,24 +200,90 @@ export const TestsView: React.FC<TestsViewProps> = ({
         paper: pub.paper,
       });
     }
+
+    // 2. Legacy Firestore public_pyqs
     for (const entry of pyqCatalog) {
-      if (entry.year !== selectedYear || seenIds.has(entry.id)) continue;
+      if (entry.year !== selectedYear) continue;
+      if (isSeen(entry.id, entry.paper?.testId)) continue;
+      registerKeys(entry.id, entry.paper?.testId);
       merged.push({
         id: entry.id,
         year: entry.year,
+        session: inferSessionLabel(entry),
+        shiftLabel: entry.shiftLabel,
         title: entry.title,
         badge: entry.badge,
         questionCount: entry.questionCount,
         durationMinutes: entry.durationMinutes,
         markingLabel: entry.markingLabel,
+        catalogEntry: entry,
         paper: entry.paper,
       });
     }
+
+    // 3. Static bundled /pyqs/index.json (deduped by id / testId)
+    for (const entry of staticPyqCatalog) {
+      if (entry.year !== selectedYear) continue;
+      if (isSeen(entry.id, entry.paper?.testId)) continue;
+      registerKeys(entry.id, entry.paper?.testId);
+      merged.push({
+        id: entry.id,
+        year: entry.year,
+        session: inferSessionLabel(entry),
+        shiftLabel: entry.shiftLabel,
+        title: entry.title,
+        badge: entry.badge,
+        questionCount: entry.questionCount,
+        durationMinutes: entry.durationMinutes,
+        markingLabel: entry.markingLabel,
+        catalogEntry: entry,
+        paper: entry.paper,
+      });
+    }
+
+    merged.sort((a, b) => {
+      const ka = getChronologicalSortKey(a);
+      const kb = getChronologicalSortKey(b);
+      for (let i = 0; i < 4; i += 1) {
+        if (ka[i] !== kb[i]) return (ka[i] as number) - (kb[i] as number);
+      }
+      return ka[4].localeCompare(kb[4]);
+    });
+
     return merged;
-  }, [pyqCatalog, visiblePublicPyqs, selectedYear]);
+  }, [staticPyqCatalog, pyqCatalog, visiblePublicPyqs, selectedYear]);
+
+  const sessionCounts = useMemo(() => {
+    let jan = 0;
+    let apr = 0;
+    for (const item of yearPyqs) {
+      if (item.session === SESSION_JAN) jan += 1;
+      else if (item.session === SESSION_APR) apr += 1;
+    }
+    return { all: yearPyqs.length, jan, apr };
+  }, [yearPyqs]);
+
+  const groupedPyqs = useMemo(() => {
+    const filtered = yearPyqs.filter((item) => {
+      if (sessionFilter === 'jan') return item.session === SESSION_JAN;
+      if (sessionFilter === 'apr') return item.session === SESSION_APR;
+      return true;
+    });
+
+    const groups: Array<{ session: string; items: typeof filtered }> = [];
+    for (const label of [SESSION_JAN, SESSION_APR, SESSION_OTHER]) {
+      const items = filtered.filter((item) => item.session === label);
+      if (items.length > 0) {
+        groups.push({ session: label, items });
+      }
+    }
+    return groups;
+  }, [yearPyqs, sessionFilter]);
 
   if (subView === 'pyqs') {
-    const hasAnyPyqs = pyqCatalog.length > 0 || visiblePublicPyqs.length > 0;
+    const hasAnyPyqs =
+      staticPyqCatalog.length > 0 || pyqCatalog.length > 0 || visiblePublicPyqs.length > 0;
+    const totalVisible = groupedPyqs.reduce((sum, g) => sum + g.items.length, 0);
     return (
       <div className="space-y-5 ui-fade-in">
         <div>
@@ -157,108 +292,182 @@ export const TestsView: React.FC<TestsViewProps> = ({
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
             {pyqCatalogIsLive
-              ? 'Official papers synced live from developer'
+              ? 'Official shift papers synced live + cached offline'
               : hasAnyPyqs
-                ? 'Synced papers available offline'
+                ? 'Official shift papers ready to open & cache offline'
                 : 'No live papers synced yet'}
           </p>
         </div>
 
         {/* Horizontal Year Filter Pills */}
-        <div
-          className="-mx-1 flex items-center gap-2.5 overflow-x-auto px-1 pt-1 pb-3"
-          role="tablist"
-          aria-label="Filter PYQs by year"
-        >
-          {availableYears.map((yr) => {
-            const active = yr === selectedYear;
-            return (
-              <button
-                key={yr}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSelectedYear(yr)}
-                className={`min-h-[42px] shrink-0 rounded-full px-5 py-2 text-sm font-semibold transition-all tabular-nums ${
-                  active
-                    ? 'bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.5)]'
-                    : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
-                }`}
-              >
-                {yr}
-              </button>
-            );
-          })}
+        <div className="space-y-2">
+          <div
+            className="-mx-1 flex items-center gap-2.5 overflow-x-auto px-1 pt-1 pb-1"
+            role="tablist"
+            aria-label="Filter PYQs by year"
+          >
+            {availableYears.map((yr) => {
+              const active = yr === selectedYear;
+              return (
+                <button
+                  key={yr}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setSelectedYear(yr);
+                    setSessionFilter('all');
+                  }}
+                  className={`min-h-[42px] shrink-0 rounded-full px-5 py-2 text-sm font-semibold transition-all tabular-nums ${
+                    active
+                      ? 'bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.5)]'
+                      : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                  }`}
+                >
+                  {yr}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Session Filter Pills: All, Jan (Session 1), Apr (Session 2) */}
+          {yearPyqs.length > 0 && (
+            <div
+              className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1"
+              role="group"
+              aria-label="Filter PYQs by session"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All', badgeText: `${sessionCounts.all}` },
+                  { id: 'jan', label: 'Session 1', badgeText: `Jan · ${sessionCounts.jan}` },
+                  { id: 'apr', label: 'Session 2', badgeText: `Apr · ${sessionCounts.apr}` },
+                ] as const
+              ).map((pill) => {
+                const active = sessionFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSessionFilter(pill.id)}
+                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold transition-all whitespace-nowrap tabular-nums ${
+                      active
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                        : 'border-[#E6ECF5] bg-white text-[#475569] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        active
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-[#EEF2F8] text-[#475569]'
+                      }`}
+                    >
+                      {pill.badgeText}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {filteredPyqs.length === 0 ? (
+        {totalVisible === 0 ? (
           <div className="app-card rounded-3xl p-8 text-center">
             <p className="text-sm font-semibold text-[#0F172A]">
-              {hasAnyPyqs ? `No papers for ${selectedYear} yet` : 'No PYQ papers published yet'}
+              {hasAnyPyqs
+                ? `No papers for ${selectedYear}${sessionFilter === 'jan' ? ' (January Session)' : sessionFilter === 'apr' ? ' (April Session)' : ''} yet`
+                : 'No PYQ papers published yet'}
             </p>
             <p className="mt-1 text-xs text-[#64748B]">
               {hasAnyPyqs
-                ? 'Check back after developer updates or choose another year above.'
+                ? 'Check back after developer updates or choose another filter above.'
                 : 'Official shift papers published by the developer will appear here.'}
             </p>
           </div>
         ) : (
-          <div className="space-y-3.5">
-            {filteredPyqs.map((entry) => (
-              <article
-                key={entry.id}
-                className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
-              >
-                <div className="min-w-0 space-y-2">
-                  <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
-                    {entry.badge}
-                  </span>
-                  <h2 className="font-display text-lg font-bold text-[#0F172A]">
-                    {entry.title}
+          <div className="space-y-6">
+            {groupedPyqs.map((group) => (
+              <section key={group.session} className="space-y-3">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <h2 className="font-display text-base font-bold tracking-tight text-[#0F172A] sm:text-lg">
+                    {group.session}
                   </h2>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      {entry.questionCount} Qs
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                      {entry.durationMinutes} min
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Percent className="h-3.5 w-3.5" aria-hidden="true" />
-                      {entry.markingLabel}
-                    </span>
-                  </div>
+                  <span className="rounded-full bg-[#EEF2F8] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#475569] tabular-nums">
+                    {group.items.length} {group.items.length === 1 ? 'paper' : 'papers'}
+                  </span>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={loadingPublicPaperId === entry.id}
-                  onClick={() => {
-                    if (entry.publicEntry && onStartPublicPaper) {
-                      onStartPublicPaper(entry.publicEntry);
-                    } else if (entry.paper) {
-                      onStartPaper(entry.paper);
-                    }
-                  }}
-                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
-                >
-                  {loadingPublicPaperId === entry.id ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      Loading...
-                    </>
-                  ) : (
-                    <>
-                      Start Test
-                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                    </>
-                  )}
-                </button>
-              </article>
+                <div className="space-y-3.5">
+                  {group.items.map((entry) => (
+                    <article
+                      key={entry.id}
+                      className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
+                            {entry.badge}
+                          </span>
+                          {entry.shiftLabel && (
+                            <span className="text-xs font-medium text-[#64748B] tabular-nums">
+                              {entry.shiftLabel}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                          {entry.title}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
+                          <span className="inline-flex items-center gap-1">
+                            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            {entry.questionCount} Qs
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                            {entry.durationMinutes} min
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Percent className="h-3.5 w-3.5" aria-hidden="true" />
+                            {entry.markingLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={loadingPublicPaperId === entry.id}
+                        onClick={() => {
+                          if (entry.publicEntry && onStartPublicPaper) {
+                            onStartPublicPaper(entry.publicEntry);
+                          } else if (entry.catalogEntry && onStartPyqEntry) {
+                            onStartPyqEntry(entry.catalogEntry);
+                          } else if (entry.paper) {
+                            onStartPaper(entry.paper);
+                          }
+                        }}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {loadingPublicPaperId === entry.id ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            Loading...
+                          </>
+                        ) : (
+                          <>
+                            Start Test
+                            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                          </>
+                        )}
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              </section>
             ))}
           </div>
         )}

@@ -1,0 +1,2283 @@
+{
+  "testId": "jee-main-2026-apr02-shift1",
+  "title": "JEE Main 2026 — 02 Apr Shift 1",
+  "subtitle": "Official 2026 PYQ · Apr Session (9:00 AM – 12:00 PM) · Native HTML + KaTeX",
+  "examType": "PYQ 2026",
+  "tags": [
+    "JEE Main",
+    "2026",
+    "Apr Session",
+    "Shift 1",
+    "02 Apr"
+  ],
+  "durationMinutes": 180,
+  "allowCalculator": false,
+  "subjects": [
+    "Physics",
+    "Chemistry",
+    "Mathematics"
+  ],
+  "sections": [
+    {
+      "name": "Sec A",
+      "subject": "Physics",
+      "markingScheme": {
+        "correct": 4,
+        "wrong": -1
+      }
+    },
+    {
+      "name": "Sec B",
+      "subject": "Physics",
+      "markingScheme": {
+        "correct": 4,
+        "wrong": -1
+      }
+    },
+    {
+      "name": "Sec A",
+      "subject": "Chemistry",
+      "markingScheme": {
+        "correct": 4,
+        "wrong": -1
+      }
+    },
+    {
+      "name": "Sec B",
+      "subject": "Chemistry",
+      "markingScheme": {
+        "correct": 4,
+        "wrong": -1
+      }
+    },
+    {
+      "name": "Sec A",
+      "subject": "Mathematics",
+      "markingScheme": {
+        "correct": 4,
+        "wrong": -1
+      }
+    },
+    {
+      "name": "Sec B",
+      "subject": "Mathematics",
+      "markingScheme": {
+        "correct": 4,
+        "wrong": -1
+      }
+    }
+  ],
+  "markingScheme": {
+    "mcq": {
+      "correct": 4,
+      "wrong": -1
+    },
+    "numerical": {
+      "correct": 4,
+      "wrong": -1
+    }
+  },
+  "questions": [
+    {
+      "id": "2026_Apr02_Shift1-MAT-1",
+      "qNo": 1,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Complex Numbers and Quadratic Equations",
+      "topic": "Quadratic roots from summed polynomial series",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $\\alpha, \\alpha + 2$, $\\alpha \\in \\mathbf{Z}$, be the roots of the quadratic equation</p>$$x(x + 2) + (x + 1)(x + 3) + (x + 2)(x + 4) + \\dots + (x + n - 1)(x + n + 1) = 4n \\quad \\text{for some } n \\in \\mathbf{N}.$$<p>Then $n + \\alpha$ is equal to :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$0$"
+        },
+        {
+          "id": "2",
+          "html": "$1$"
+        },
+        {
+          "id": "3",
+          "html": "$2$"
+        },
+        {
+          "id": "4",
+          "html": "$3$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-2",
+      "qNo": 2,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Complex Numbers and Quadratic Equations",
+      "topic": "Equating real and imaginary parts",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $x$ and $y$ be real numbers such that $50\\left(\\dfrac{2x}{1 + 3i} - \\dfrac{y}{1 - 2i}\\right) = 31 + 17i$, $i = \\sqrt{-1}$. Then the value of $10(x - 3y)$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$20$"
+        },
+        {
+          "id": "2",
+          "html": "$31$"
+        },
+        {
+          "id": "3",
+          "html": "$35$"
+        },
+        {
+          "id": "4",
+          "html": "$75$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-3",
+      "qNo": 3,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Matrices and Determinants",
+      "topic": "Inconsistent system of linear equations",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $\\alpha, \\beta \\in \\mathbf{R}$ be such that the system of linear equations</p>$$x + 2y + z = 5$$$$2x + y + \\alpha z = 5$$$$8x + 4y + \\beta z = 18$$<p>has no solution. Then $\\dfrac{\\beta}{\\alpha}$ is equal to :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$-4$"
+        },
+        {
+          "id": "2",
+          "html": "$4$"
+        },
+        {
+          "id": "3",
+          "html": "$8$"
+        },
+        {
+          "id": "4",
+          "html": "$-8$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-4",
+      "qNo": 4,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Matrices and Determinants",
+      "topic": "Matrix polynomial equations and adjoint determinant",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $A = \\begin{bmatrix} 1 & 2 \\\\ 1 & \\alpha \\end{bmatrix}$ and $B = \\begin{bmatrix} 3 & 3 \\\\ \\beta & 2 \\end{bmatrix}$. If $A^2 - 4A + I = O$ and $B^2 - 5B - 6I = O$, then among the two statements :</p><p><strong>(S1):</strong> $[(B - A)(B + A)]^{\\text{T}} = \\begin{bmatrix} 13 & 15 \\\\ 7 & 10 \\end{bmatrix}$ and</p><p><strong>(S2):</strong> $\\det(\\operatorname{adj}(A + B)) = -5$,</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "only (S1) is correct"
+        },
+        {
+          "id": "2",
+          "html": "only (S2) is correct"
+        },
+        {
+          "id": "3",
+          "html": "both (S1) and (S2) are correct"
+        },
+        {
+          "id": "4",
+          "html": "both (S1) and (S2) are wrong"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-5",
+      "qNo": 5,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Sequence and Series",
+      "topic": "Common terms of two A.P.s divisible by 3",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $A$ be the set of first $101$ terms of an A.P., whose first term is $1$ and the common difference is $5$ and let $B$ be the set of first $71$ terms of an A.P., whose first term is $9$ and the common difference is $7$. Then the number of elements in $A \\cap B$, which are divisible by $3$, is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$4$"
+        },
+        {
+          "id": "2",
+          "html": "$5$"
+        },
+        {
+          "id": "3",
+          "html": "$6$"
+        },
+        {
+          "id": "4",
+          "html": "$7$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-6",
+      "qNo": 6,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Permutations and Combinations",
+      "topic": "Surjective counting of 7-digit numbers",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The number of seven-digit numbers, that can be formed by using the digits $1, 2, 3, 5$ and $7$ such that each digit is used at least once, is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$15400$"
+        },
+        {
+          "id": "2",
+          "html": "$17800$"
+        },
+        {
+          "id": "3",
+          "html": "$16800$"
+        },
+        {
+          "id": "4",
+          "html": "$29400$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-7",
+      "qNo": 7,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Permutations and Combinations",
+      "topic": "Combinatorial equation with binomial coefficients",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The number of elements in the set $S = \\left\\{(r, k) : k \\in \\mathbf{Z} \\text{ and } {}^{36}C_{r+1} = \\dfrac{6\\left({}^{35}C_r\\right)}{\\left(k^2 - 3\\right)}\\right\\}$, is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$2$"
+        },
+        {
+          "id": "2",
+          "html": "$4$"
+        },
+        {
+          "id": "3",
+          "html": "$8$"
+        },
+        {
+          "id": "4",
+          "html": "$16$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-8",
+      "qNo": 8,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Statistics",
+      "topic": "Unknown parameter from mean of data",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If the mean of the data</p><table style=\"border-collapse:collapse;margin:10px auto;text-align:center;\"><tbody><tr><th style=\"border:1px solid #888;padding:6px 10px;text-align:left;\">Class</th><td style=\"border:1px solid #888;padding:6px 10px;\">5–10</td><td style=\"border:1px solid #888;padding:6px 10px;\">10–15</td><td style=\"border:1px solid #888;padding:6px 10px;\">15–20</td><td style=\"border:1px solid #888;padding:6px 10px;\">20–25</td><td style=\"border:1px solid #888;padding:6px 10px;\">25–30</td><td style=\"border:1px solid #888;padding:6px 10px;\">30–35</td></tr><tr><th style=\"border:1px solid #888;padding:6px 10px;text-align:left;\">Frequency</th><td style=\"border:1px solid #888;padding:6px 10px;\">$2$</td><td style=\"border:1px solid #888;padding:6px 10px;\">$k$</td><td style=\"border:1px solid #888;padding:6px 10px;\">$28$</td><td style=\"border:1px solid #888;padding:6px 10px;\">$54$</td><td style=\"border:1px solid #888;padding:6px 10px;\">$k + 1$</td><td style=\"border:1px solid #888;padding:6px 10px;\">$5$</td></tr></tbody></table><p>is $21$, then $k$ is one of the roots of the equation :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$2x^2 - 23x - 10 = 0$"
+        },
+        {
+          "id": "2",
+          "html": "$4x^2 - 35x + 24 = 0$"
+        },
+        {
+          "id": "3",
+          "html": "$2x^2 - 19x - 10 = 0$"
+        },
+        {
+          "id": "4",
+          "html": "$2x^2 - 35x + 98 = 0$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-9",
+      "qNo": 9,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Straight Lines",
+      "topic": "Incentre of triangle from side midpoints",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let the mid points of the sides of a triangle $ABC$ be $\\left(\\dfrac{5}{2}, 7\\right), \\left(\\dfrac{5}{2}, 3\\right)$ and $(4, 5)$. If its incentre is $(h, k)$, then $3h + k$ is equal to :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$11$"
+        },
+        {
+          "id": "2",
+          "html": "$12$"
+        },
+        {
+          "id": "3",
+          "html": "$13$"
+        },
+        {
+          "id": "4",
+          "html": "$14$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-10",
+      "qNo": 10,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Conic Sections",
+      "topic": "Ellipse latus rectum from point and eccentricity",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let an ellipse $\\dfrac{x^2}{a^2} + \\dfrac{y^2}{b^2} = 1$, $a < b$, pass through the point $(4, 3)$ and have eccentricity $\\dfrac{\\sqrt{5}}{3}$. Then the length of its latus rectum is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{4\\sqrt{5}}{3}$"
+        },
+        {
+          "id": "2",
+          "html": "$2\\sqrt{5}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\dfrac{7\\sqrt{5}}{3}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{8\\sqrt{5}}{3}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-11",
+      "qNo": 11,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Trigonometry",
+      "topic": "Product of sine values at standard angles",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If $\\sin\\left(\\dfrac{\\pi}{18}\\right)\\sin\\left(\\dfrac{5\\pi}{18}\\right)\\sin\\left(\\dfrac{7\\pi}{18}\\right) = K$, then the value of $\\sin\\left(\\dfrac{10K\\pi}{3}\\right)$ is</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{\\sqrt{3} + 1}{2\\sqrt{2}}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\dfrac{\\sqrt{3} - 1}{\\sqrt{2}}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\dfrac{\\sqrt{3}}{2}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{1}{2}$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-12",
+      "qNo": 12,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Trigonometry",
+      "topic": "Number of solutions of trigonometric equation",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $S = \\{x \\in [-\\pi, \\pi] : \\sin x(\\sin x + \\cos x) = a,\\; a \\in \\mathbf{Z}\\}$. Then $n(S)$ is equal to :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$3$"
+        },
+        {
+          "id": "2",
+          "html": "$6$"
+        },
+        {
+          "id": "3",
+          "html": "$7$"
+        },
+        {
+          "id": "4",
+          "html": "$9$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-13",
+      "qNo": 13,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Three Dimensional Geometry",
+      "topic": "Intersection of two 3D lines on xy-plane",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If the point of intersection of the lines $\\dfrac{x + 1}{3} = \\dfrac{y + a}{5} = \\dfrac{z + b + 1}{7}$ and $\\dfrac{x - 2}{1} = \\dfrac{y - b}{4} = \\dfrac{z - 2a}{7}$ lies on $xy$-plane, then the value of $a + b$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$2$"
+        },
+        {
+          "id": "2",
+          "html": "$5$"
+        },
+        {
+          "id": "3",
+          "html": "$7$"
+        },
+        {
+          "id": "4",
+          "html": "$9$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-14",
+      "qNo": 14,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Vector Algebra",
+      "topic": "Maximum value of vector norm combination",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If $\\vec{a}$ and $\\vec{b}$ are two vectors such that $|\\vec{a}| = 2$ and $|\\vec{b}| = 3$, then the maximum value of $3|3\\vec{a} + 2\\vec{b}| + 4|3\\vec{a} - 2\\vec{b}|$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$30$"
+        },
+        {
+          "id": "2",
+          "html": "$36$"
+        },
+        {
+          "id": "3",
+          "html": "$60$"
+        },
+        {
+          "id": "4",
+          "html": "$72$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-15",
+      "qNo": 15,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Three Dimensional Geometry",
+      "topic": "Foot of perpendicular from origin to 3D line",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let a line $L$ passing through the point $(1, 1, 1)$ be perpendicular to both the vectors $2\\hat{i} + 2\\hat{j} + \\hat{k}$ and $\\hat{i} + 2\\hat{j} + 2\\hat{k}$. If $P(a, b, c)$ is the foot of perpendicular from the origin on the line $L$, then the value of $34(a + b + c)$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$50$"
+        },
+        {
+          "id": "2",
+          "html": "$80$"
+        },
+        {
+          "id": "3",
+          "html": "$100$"
+        },
+        {
+          "id": "4",
+          "html": "$120$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-16",
+      "qNo": 16,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Limits and Derivatives",
+      "topic": "Evaluating limit with unknown parameters",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If $\\displaystyle\\lim_{x \\to 2} \\frac{\\sin\\left(x^3 - 5x^2 + ax + b\\right)}{\\left(\\sqrt{x - 1} - 1\\right)\\log_e(x - 1)} = m$, then $a + b + m$ is equal to :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$5$"
+        },
+        {
+          "id": "2",
+          "html": "$6$"
+        },
+        {
+          "id": "3",
+          "html": "$8$"
+        },
+        {
+          "id": "4",
+          "html": "$10$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-17",
+      "qNo": 17,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Differential Equations",
+      "topic": "First-order differential equation initial value problem",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If the curve $y = f(x)$ passes through the point $(1, e)$ and satisfies the differential equation $dy = y(2 + \\log_e x)\\,dx$, $x > 0$, then $f(e)$ is equal to:</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$e^e$"
+        },
+        {
+          "id": "2",
+          "html": "$e^{e^2}$"
+        },
+        {
+          "id": "3",
+          "html": "$e^{2e}$"
+        },
+        {
+          "id": "4",
+          "html": "$e^{2^e}$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-18",
+      "qNo": 18,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Application of Derivatives",
+      "topic": "Counting critical points of sin(x)/x",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The number of critical points of the function $f(x) = \\begin{cases} \\left|\\dfrac{\\sin x}{x}\\right|, & x \\neq 0 \\\\ 1, & x = 0 \\end{cases}$ in the interval $(-2\\pi, 2\\pi)$ is equal to :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$1$"
+        },
+        {
+          "id": "2",
+          "html": "$3$"
+        },
+        {
+          "id": "3",
+          "html": "$5$"
+        },
+        {
+          "id": "4",
+          "html": "$7$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-19",
+      "qNo": 19,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Integrals",
+      "topic": "Definite integral with greatest integer factorial",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $[\\cdot]$ denote the greatest integer function. Then the value of $\\displaystyle\\int_{0}^{3}\\left(\\frac{e^x + e^{-x}}{[x]!}\\right) dx$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$e^2 + e^3 - \\dfrac{1}{e^2} - \\dfrac{1}{e^3}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\dfrac{1}{2}\\left(e^2 + e^3 - \\dfrac{1}{e^2} - \\dfrac{1}{e^3}\\right)$"
+        },
+        {
+          "id": "3",
+          "html": "$e^2 + e^3 - \\dfrac{1}{2e^2} - \\dfrac{1}{2e^3}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{1}{2}\\left(e^2 + e^3\\right) - \\dfrac{1}{e^2} - \\dfrac{1}{e^3}$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-20",
+      "qNo": 20,
+      "subject": "Mathematics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Differential Equations",
+      "topic": "Separable and linear differential equation",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $y = y(x)$ be the solution curve of the differential equation $(1 + \\sin x)\\dfrac{dy}{dx} + (y + 1)\\cos x = 0$, $y(0) = 0$. If the curve $y = y(x)$ passes through the point $\\left(\\alpha, \\dfrac{-1}{2}\\right)$, then a value of $\\alpha$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{\\pi}{6}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\dfrac{\\pi}{4}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\dfrac{\\pi}{3}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{\\pi}{2}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-21",
+      "qNo": 21,
+      "subject": "Mathematics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Sets, Relations and Functions",
+      "topic": "Domain of logarithmic rational function",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If the domain of the function $f(x) = \\sqrt{\\log_{(0.6)}\\left(\\left|\\dfrac{2x - 5}{x^2 - 4}\\right|\\right)}$ is $(-\\infty, a] \\cup \\{b\\} \\cup [c, d) \\cup (e, \\infty)$, then the value of $a + b + c + d + e$ is ______.</p>",
+      "options": [],
+      "correctAnswer": 4,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-22",
+      "qNo": 22,
+      "subject": "Mathematics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Sequence and Series",
+      "topic": "Summation of terms of a sequence",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If $\\displaystyle\\sum_{k=1}^{n} a_k = 6n^3$, then $\\displaystyle\\sum_{k=1}^{6}\\left(\\frac{a_{k+1} - a_k}{36}\\right)^2$ is equal to ______.</p>",
+      "options": [],
+      "correctAnswer": 91,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-23",
+      "qNo": 23,
+      "subject": "Mathematics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Conic Sections",
+      "topic": "Circle axis intercepts and chord length",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let $a, b, c \\in \\{1, 2, 3, 4\\}$. If the probability, that $ax^2 + 2\\sqrt{2}\\,bx + c > 0$ for all $x \\in \\mathbf{R}$, is $\\dfrac{m}{n}$, $\\gcd(m, n) = 1$, then $m + n$ is equal to ______.</p>",
+      "options": [],
+      "correctAnswer": 81,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-24",
+      "qNo": 24,
+      "subject": "Mathematics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Integrals",
+      "topic": "Definite integral equation with logarithm",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Let a circle $C$ have its centre in the first quadrant, intersect the coordinate axes at exactly three points and cut off equal intercepts from the coordinate axes. If the length of the chord of $C$ on the line $x + y = 1$ is $\\sqrt{14}$, then the square of the radius of $C$ is ______.</p>",
+      "options": [],
+      "correctAnswer": 8,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-MAT-25",
+      "qNo": 25,
+      "subject": "Mathematics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Probability",
+      "topic": "Probability of positive definite quadratic polynomial",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>If $\\alpha = \\displaystyle\\int_{0}^{2\\sqrt{3}} \\log_2\\left(x^2 + 4\\right) dx + \\int_{2}^{4} \\sqrt{2^x - 4}\\,dx$, then $\\alpha^2$ is equal to ______.</p>",
+      "options": [],
+      "correctAnswer": 192,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-26",
+      "qNo": 26,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Units and Measurements",
+      "topic": "Dimensional formula of electrostatic energy density",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The dimensional formula of $\\dfrac{1}{2}\\epsilon_0 E^2$ ($\\epsilon_0 =$ permittivity of vacuum and $E =$ electric field) is $M^a L^b T^c$. The value of $2a - b + c =$ ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$0$"
+        },
+        {
+          "id": "2",
+          "html": "$1$"
+        },
+        {
+          "id": "3",
+          "html": "$-1$"
+        },
+        {
+          "id": "4",
+          "html": "$2$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-27",
+      "qNo": 27,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Experimental Skills",
+      "topic": "Error in Young's modulus using screw gauge",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The diameter of a wire measured by a screw gauge of least count $0.001\\text{ cm}$ is $0.08\\text{ cm}$. The length measured by a scale of least count $0.1\\text{ cm}$ is $150\\text{ cm}$. When a weight of $100\\text{ N}$ is applied to the wire, the extension in length is $0.5\\text{ cm}$, measured by a micrometer of least count $0.001\\text{ cm}$. The error in the measured Young's modulus is $\\alpha \\times 10^9\\text{ N/m}^2$. The value of $\\alpha$ is ______.</p><p>(Ignore the contribution of the load to Young's modulus error calculation)</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$1.3$"
+        },
+        {
+          "id": "2",
+          "html": "$1.65$"
+        },
+        {
+          "id": "3",
+          "html": "$0.13$"
+        },
+        {
+          "id": "4",
+          "html": "$0.25$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-28",
+      "qNo": 28,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Kinematics",
+      "topic": "Acceleration from position-dependent velocity vector",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The velocity of a particle is given as $\\vec{v} = -x\\hat{i} + 2y\\hat{j} - z\\hat{k}\\text{ m/s}$. The magnitude of acceleration at point $(1, 2, 4)$ is ______ $\\text{m/s}^2$.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\sqrt{6}$"
+        },
+        {
+          "id": "2",
+          "html": "$9$"
+        },
+        {
+          "id": "3",
+          "html": "$\\sqrt{33}$"
+        },
+        {
+          "id": "4",
+          "html": "$0$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-29",
+      "qNo": 29,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Rotational Motion",
+      "topic": "Linear momentum, force, angular momentum, and torque",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The position of an object having mass $0.1\\text{ kg}$ as a function of time $t$ is given as $\\vec{r} = \\left(10t^2\\hat{i} + 5t^3\\hat{j}\\right)\\text{m}$. At $t = 1\\text{ s}$, which of the following statements are correct?</p><p>A. The linear momentum $\\vec{p} = (2\\hat{i} + 1.5\\hat{j})\\text{ kg}\\cdot\\text{m/s}$.<br/>B. The force acting on the object $\\vec{F} = (2\\hat{i} + 3\\hat{j})\\text{ N}$.<br/>C. The angular momentum of the object about its origin $\\vec{L} = 15\\hat{k}\\text{ J}$.<br/>D. The torque acting on the object about its origin $\\vec{\\tau} = 20\\hat{k}\\text{ N}\\cdot\\text{m}$.</p><p>Choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "A, B and C only"
+        },
+        {
+          "id": "2",
+          "html": "B, C and D only"
+        },
+        {
+          "id": "3",
+          "html": "A, C and D only"
+        },
+        {
+          "id": "4",
+          "html": "A, B and D only"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-30",
+      "qNo": 30,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Gravitation",
+      "topic": "Kepler's third law for orbital time periods",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A planet ($P_1$) is moving around the star of mass $2M$ in the orbit of radius $R$. Another planet ($P_2$) is moving around another star of mass $4M$ in a orbit of radius $2R$. Ratio of time periods of revolution of $P_2$ and $P_1$ is ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{1}{2}$"
+        },
+        {
+          "id": "2",
+          "html": "$2$"
+        },
+        {
+          "id": "3",
+          "html": "$4$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{1}{4}$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-31",
+      "qNo": 31,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Kinematics",
+      "topic": "Angular acceleration from angular position function",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A particle is rotating in a circular path and at any instant its motion can be described as $\\theta = \\dfrac{5t^4}{40} - \\dfrac{t^3}{3}$. The angular acceleration of the particle after $10$ seconds is ______ $\\text{rad/s}^2$.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$150$"
+        },
+        {
+          "id": "2",
+          "html": "$120$"
+        },
+        {
+          "id": "3",
+          "html": "$130$"
+        },
+        {
+          "id": "4",
+          "html": "$170$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-32",
+      "qNo": 32,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Electrostatics",
+      "topic": "Parallel plate capacitor partially filled with dielectric",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A parallel plate air capacitor has a capacitance $C$. When it is half filled as show in figure with a dielectric constant $K = 5$, the percentage increase in the capacitance is ______.</p><div style=\"margin:8px 0;text-align:center;\"><img src=\"data:image/webp;base64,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\" alt=\"Parallel plate capacitor half-filled with dielectric K=5\" style=\"max-width:240px;width:100%;height:auto;border-radius:4px;\"/></div>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$33.34$"
+        },
+        {
+          "id": "2",
+          "html": "$66.67$"
+        },
+        {
+          "id": "3",
+          "html": "$200$"
+        },
+        {
+          "id": "4",
+          "html": "$400$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-33",
+      "qNo": 33,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Thermodynamics",
+      "topic": "Isobaric process heat, internal energy, work ratio",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Heat is supplied to a diatomic gas at constant pressure. Then the ratio of $\\Delta Q : \\Delta U : \\Delta W$ is ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$2 : 3 : 5$"
+        },
+        {
+          "id": "2",
+          "html": "$5 : 3 : 2$"
+        },
+        {
+          "id": "3",
+          "html": "$2 : 5 : 7$"
+        },
+        {
+          "id": "4",
+          "html": "$7 : 5 : 2$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-34",
+      "qNo": 34,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Electrostatics",
+      "topic": "Charge sharing and electric field on spheres",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Two charged conducting spheres $S_1$ and $S_2$ of radii $8\\text{ cm}$ and $18\\text{ cm}$ are connected to each other by a wire. After equilibrium is established, the ratio of electric fields on $S_1$ and $S_2$ spheres are $E_{S_1}$ and $E_{S_2}$ respectively. The value of $\\dfrac{E_{S_1}}{E_{S_2}}$ is ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{3}{2}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\dfrac{2}{3}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\dfrac{4}{9}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{9}{4}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-35",
+      "qNo": 35,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Waves",
+      "topic": "Wave speed from progressive wave equation",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The equation of a plane progressive wave is given by $y = 5\\cos\\pi\\left(200t - \\dfrac{x}{150}\\right)$ where $x$ and $y$ are in $\\text{cm}$ and $t$ is in second. The velocity of the wave is ______ $\\text{m/s}$.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$120$"
+        },
+        {
+          "id": "2",
+          "html": "$150$"
+        },
+        {
+          "id": "3",
+          "html": "$200$"
+        },
+        {
+          "id": "4",
+          "html": "$300$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-36",
+      "qNo": 36,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Electrostatics",
+      "topic": "Electric field of perpendicular short dipoles",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Two short electric dipoles $A$ and $B$ having dipole moment $p_1$ and $p_2$ respectively are placed with their axis mutually perpendicular as shown in the figure. The resultant electric field at a point $x$ is making an angle of $60^\\circ$ with the line joining points $O$ and $x$. The ratio of the dipole moments $p_2 / p_1$ is ______.</p><div style=\"margin:8px 0;text-align:center;\"><img src=\"data:image/webp;base64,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\" alt=\"Two mutually perpendicular short electric dipoles A and B\" style=\"max-width:280px;width:100%;height:auto;border-radius:4px;\"/></div>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{\\sqrt{3}}{2}$"
+        },
+        {
+          "id": "2",
+          "html": "$2\\sqrt{3}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\dfrac{1}{\\sqrt{3}}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\sqrt{3}$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-37",
+      "qNo": 37,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Semiconductors and Electronic Devices",
+      "topic": "Diode waveform shaping or rectifier circuit",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>For the given circuit (shown in part (A)) the time dependent input voltage $v_{\\text{in}}(t)$ and corresponding output $v_0(t)$ are shown in part (B) and part (C), respectively. Identify the components that are used in the circuit between points $X$ and $Y$.</p><div style=\"display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:12px;margin:10px 0;\"><img src=\"data:image/webp;base64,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\" alt=\"Part (A) Circuit used\" style=\"max-width:200px;width:100%;height:auto;\"/><img src=\"data:image/webp;base64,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\" alt=\"Part (B) Input voltage\" style=\"max-width:220px;width:100%;height:auto;\"/><img src=\"data:image/webp;base64,UklGRooiAABXRUJQVlA4IH4iAAAQfwCdASqtAf0APjEYikQiIaERicz4IAMEs7dwufiI2Iq8+9/pwh35x8hnYv+p/hewHnnyY+Uv91/bfdd6AP8d6gH+W6AnmA8l//Kf3D97vkh+uH+8/0n+I+QD+Tf1f/i/n/8vP+T9gX+p/6r2Av5D/S/9t+ePy2/7f9t/+n8jX9X/2H7Z/8v5Ev2J/9X5//IB6AHoAerP0n/mX4Zd+P9O/GH9tfYHwPdzvYH+w/9f/S/A/+0flB5uua/9V+VXuh/EvqP9B/sn7F/2b/y/6L79fqX93/HD9jvXH4afvn4efAF+Ifxv+q/1X9iv6//7v9Zxpmjf5f/M+oF6ufNv7p/fv2f/yH7RezP/IfkB7s/VH++/lf9AP8Y/lH91/tX7If27/9fQn+R8Qn7f/fvYB/kf9B/0P+I/cv+9f//7Tv2b/Q/4H/Of8X/L///3j/lH9f/1n99/dr/Ff/f/3foL/HP5n/iv7V/k/+J/hP/9/yPu19aP7WexT+tH/d/P8di87GnoAqvLTLalvMjCA7cfqjRjUS3wyozEUZ0A0iEhxgeouGZiXR959t3QrLnIGFJBcLKZeVlvU+osgi1yPW/0JnVUsIC+o3bO/jEAFRd2WnDX4RTljDttWNQFKBpwcOjLKYGN7TfgrrYG0qJtJZQSpvld2LAvge8KOSaPyRJrMA+PctbVxFOuBpxJMnPskeCHB9iik3Bs/sIkVpuT/iEjgYZ/WtGumINbkZOaBHCGlV6O4+cA5WaYuonhKLQEpc4if70EInoGnCjWOAz6wJJd8Sgrfr/xJePaUDThRDbjoV029XKUEmsJYsUoGnCjknd3dJQLFKBpwo5J3d3d3d3SUCxSgacKOSd3d3d3d0lAsUoGnCjknd3d3c1B9YEoTwV64gIx4/psZoxTM88okSRJY2IPJuenktYubDxe36STWEsWKUDQGmmCxJHsxLqaPZOEaIQN9C1J+jIt56cRGLJC+SB1ECPD7xquJUX/orc1Gtt5QKKN/g2zOMZOADxp/DpMhAClb4y0Kum6NPwMvinYWo2+zdioFCQoK9E6NY5mg+veQyu0mJV1/9XndYMEjW82fa6J1nT51Z7Qr0fdu0nVt060AguBjh6G6O2ZI03ACahm7AUsaykmhHmoai7Ik/J6+BrPEBewH9TqTj4COSoJkCYKkewdvatrbkHf+uELhr37LeenROlBOavuMjA1NUhM2KgF737XiH3MufXxug/mhQObVj1IW/NktT3Rqe/1hD1nFJ3jHsSRyzuQUGAWIFBvRq1vqhrd3d3d3d3d3d3d3eMaTsoGnCjknd3d3d3d3T0d0bTLkFAbySdFFq9JJrCWLFKBemAuMNWLFKBpwo5J3d3cwAD+/9mdzaoesB1RmoeixAjKwEPa6Jxen8x9Emi0bS4Tes8WAjG46yruTnPqTN+rrYNsdkkQiowlhcIB0MH7ZiGPN0ar1MPd0qmSfjRKq+FdiebU2txvdyM5ddkj3amBNl6qew5/5yIJf+389VN9M3pf1iBOxn49eLFFEeyvW7oNu8b89TM4gmEPL+ZHVtDRB+AVBGlvXYKPm5Ziidl+0kUb4RR32l0diWp4KTHCbdlYCBAaC9ar7JBm2Lp3uGZbiCp1/XQfO9wdvS9UvFhFztQf/ghAPXKyQk1Mw1LkNPwNVsbRhOPTUEye3JiQ8YOEOYM86KQj3gjwtZH2Q4ApsSAim0tPFGlC67JMh28OQNgLyiLCn3iSZljYFiSlfAFJlfPNiXei+/+HCTJ+f5S0VIHKSAPmD75BE3zdh5TT14Vrsn2ligLziIsM9vCxonnNlplq2w6datowVba9oqy74t0O3h1bCtH4c8lgQajxFX60s6M4fEIHKCtwp9h/zbGxa0DRycf+6Mzk+Wl002dr8PeCu1owolqSXJ1ZTeEaviobprqhd/Ou0nbIuXuPvIPfNNTCvppB/9qdZlF31LJMRguheTl1aHTolO99pTCcwUEURIn7Jl5dsXW9YH2EtxMunSWkXLIqdBU/5xD0RcDhlwhAuqk7n+Lc2CZZbQE7EA5ZwZKmL5nbZEEEvyVJRuzc08/bwMvGlRzO7z1qkzZ/cFphLPiSxJO2eZdLcDxf98homgUHG10qOdltqOOSgUAJR6nBjB1+vjHh5TSjRSJSYTsJxsUx0vT/8wWv4C50Xzpt4cebbwWchoxiu9/+WfgOnDzhGHX4E/M59vUVanR+V9H1MQ1Ud7+Rk/3IFBTCue4SMmlnLFflCFPpC88cdY2CYnBd4XmmDkJlg4JnUmuaSXC9J8tG/u4NvmCqj1Yx2hH13kCU4qdUEoLoLoPclMwAcUZlqKaifKvvGgP3i1Y7uIsh3zRdGLh61iy+zYTUM50RNU64dJVB9V02UucGl00q/cF8Eud4UlUfyVzNgehxiqOGFv1InYNn8xM0kxY8iVCHFjpgYL1lG0IhC5bk7X9uvhTbCsr66L/zbkrjzR9qkwzpFppuiVu3823Hh+4XLJSAXlzJXr9xAdi67bUF8CaYAdftxSopreBPNNL8eiNo8/T6GE6rCWKR2XcD/Ea7Mg8QLF6WOe+lUodYhFOsfu08qs6BAZ4owL578AvEh5SkO79H8NWhRz5DG6wsJNX1/nfhefVfttWScaXiOm/Voyjk7LfjhYj7j5fMHki3LP1/YPfB+l9P/WqXbvx+L4BZ4SnN5BmLNKOb1IrEnozU5UHtx/6YFGJDz5xOQ3OQPwJ5DqwfT1parczEi+EGb7sU/uCeyMs/xUSInXxSa6YLP5JBCj3angjgDFdo/wMDSIyWy/in0Gn87KI18PzduBOgXNp78rTluK530V3U9qRaZdltLWvS4trnJXvBo+eayVxgRQDODl40qGwN2i2+UNoBgyk37kMavS5AWXn2kjomA7jEjtRKLRO3/4EOOljzVqeriEIaEd7WGEYirZejjys2n7C4l2I81SEpUJQET8Z599rcnywdEVzln3jKs2FRfBwtfayocUEaeWw/zsV1mo9UtHJLF7mZeUEpm9/5+4d7DuZlVeoerf5QJFN6qhg2Gquocgd7UTd4qyvCar94pjZ+clgq+1ZBXx7X8TAfS1VRmBAlxuBmcbcSRlFNBCk8ZnXyNxvR7w/YRXe2YLvr/NRkSGVW0yduTr+/7m6OBftBDPZyeJYS2WaKKqn+2JTGTAVjaKmTg041Cd8jnnnNIzh0SM+FKZz76XGqCwduGCHloxMpTfLK9ZCHYxNO2mSGtBOpGy1wmmZUBtYbH6fi+tZQNw6zkYB8HdQ3f/+7RKrR9RwiaLfxkzjdi6rzwKFHYjPNhGONW8mXln9BW7TvIsAMU3jKbSI1PTNqqrtrIP5fYt14m1uus2jv6WuN75ewocrgfxjBWOnEFW/S/vUdASraRPLpfcvzQM+1XHAT0LLNhWLFHRnB+fGNg6po9ITTJQ+LgiOa0em1GNBvdYcAeoJVrsNfx+4JiuunnVFhz3ge64BfgagyZtsEm2VlhGKqR2vvCBXnwNtA3EE0fyGPIU4wfbHAIduDQD77ombbPw6XGnDSlmOtmFPtvcL39Q+I7Vg7mzvtC4zHj2tiNo0ognhrvPyokaTpYXLuIIR5tLXGa5kePMxNmqV7RhIxccxJlkUP/Okbjbpy7nUPvH4c8J1Mu0lQuKNeRJ/MgSwMQR+kut93+xQXCCPOrgxH2ocrOYbwpKs85rPPacpfvNbh6YyI9ie87lKVVMOQ7b7ATnP0lrEU2S8UGR7sUo6/8gLJuKhIsul5Io2Eh0bnBMvrGotgGTBWlHn0okzeGZjIEFj18oVnNo3rjlbGIBTXtIOhfN1I1TI6JBtLns9AhOuOn9aSZKyp2z0TkV9JVLf/Kzy4h5XdIxeTH/ikKBDCaxKXs/UnjpeB6otlaULFwhAwTEyFGIKzonw5s/t77/5bQZ4gREuMNMxXS02zwVuDBjyyAOBTBKiESmQzRLi3T8gTxH4kozLO4YRqdyybwOWnn2U27eQWo3BQ1nGvr22eB9xDnQ/z4/fwAdgCnadokJKSAAqoDlbYkNhbLjVMs0XJ0lb9w70A8UxXmhdSLEhK9F8RODqSxHRDyy36WYwiaFulk+K4lmNTGam94kRwfQ24sjNPb0D+yczhUkND4XFDV5FOokH07qTSN1Xgie47B14sWsflQo6u3cInJkzrAA8aCQ+jjj6Abe5/Typjj1nWxjcO9MDOxpKP/Ek6K+OjqFxxD5q9NiIFl0wJHuZl77RiBXK0qK6Vvn5VTF9E41rv8iMtl7xbyGs2tbCNi3njpPtnGDefu0uFxz2ATMc+G6B7ruEMYpYpwO+azTy0XjggP/OJP4WqiM82X/15P4Mu16CAtAqK9f/OwV6X9CxZhd1xmfZwutNqwzpbp7ng+cMZ7+MnUMHYV5vOtLhw7AkN4omhTrzvxivnOI67D7IXFgD+Ne5WK2/Yt8eiKI78omb1eXVyQlJMlflKAU/FkCSOHVdcQ4yPNmRERvhezfc5eGiOnBnT9tyZ1ypP+i+EtFVhUJA5EuumXaNtlPrajXY5V/uaUHSvcK02gC53pn2vPjsEI9eqoL8wJZvC8uRfCCw+FvXITuMn2aazacAfqyKOe1gdcDZMv+jhptvyCEHVS/VpRHLfL4ZLF+cxpwXZNLJlH+W1InNMS7bYVmHZY5PJRPUeWxvW83pQUEE7hx1FJGf/XTgMBM8EnpTdmnp9nsv2n+4hbVP74tfvyQjHhqHI7IThOf11Ef3d2hjjYd82nSuBRXr/fVpEsNTWV35LDN1V6fpmZoHiecQG8z5VqWBwjR+e4VQjLRn7GWeWlW2yWw2A9A7IyK9agNX+daRPTd0ZhDBrJ9joX+F6ogF14D0apmzPWj44irX78IyxUjiGQQQpknsyV//lIJGtCuv6LTHYH7THnTBP4BrOS33d2VhO6n3qcPmD+zxKGHNYYEWGYkj75sExaAQdw2TPeD0V2x+5+32t9RiUGZAMjJASuNWx0EeseopOYbNYRMdJlcO8RcA4XPIeWTD0SnDxLP2G11FFfQYBH+L0bSt5ilIpTw3bJ2VLr6vzTEFk/CbXXUzh+GuS7U8j+27LXO2bMJ6CXYYU9mEgEGNJhG7pkUerKntYlY1FkMcAMDjNebpb2SBMTVvilSXXXJd07JyU8phFIv7nIyI58BRt5RJAIRb1vFXhpitrcIukPrtyaaFY3d7NmRjlGb+SIml151LW2Wxz3WhRsFicEtiUfh7CHAqlVFYb2BXWHDZ4IW7p7YuO3VfRdjisc2rhdl9xjZ/rVhLNChiK9fXP+/m/hobx5N4zpxIezFDExH92Y05DudZtUREaGcefOWSjwzkQ+lzfibrXam4PBczqCaUk+dVM4P7RpddBHKe5KuqRFUHdE6WDlU3ykrrSndRSmAsf7NkVY7MMvXidNTJ21pvUXel3oGG0mMeu9+vqMAVB79jyXLghZhXe34IKl0Ui18u/7oireN324Q2vfHGPtnem+CgqAyLOtxj+We0+kIzqTzWxjgI/dbe9aU4eFni3K49M+SARuESzIBsfuhgCVpGD/ID6kUFpOTViwACoKbjQJn+oJrCIuJw/5+0dj0C8HiuqzTKw459OmN/sH+JD040SWm6cB92YRnZnYYokdH6rKFiHOoZI6ZmKc/r/YkblxThSuZWST1UDv06UK6MGJ6p+4SjRlItBqm4EDtWCYG3HXkCOSfwpCBWkKrJie2lhkmYVv3GnvyLwW4qxwdvYQsOcb+caujJZfJykv2NsqC33yHq0dEo73ypI6Usb41oESCpT1UY6L3s7ZLTG/+Lomr+Mipmr8ObVgx0lZ+P/6SlnQae0+oKYv12B0i87tWJASjnWzGjQxvQjlwEourdKpb+jRPv1HSv806Wy9K4hr5a5R9I5CHh7eTBWrGnZ6LrI+hkhX4NPD1Gb7FsAycW5eT953cwOXpWOPoqo4uj2KZrpZ/qyla7eqGRA0328zAl/gAO2FXpYruTESoT4JP9h4th5kCmbDABixbi04+wJJwSzSFXb6Ro7EmUQ0mGL3ocAAAAAAAAABe6zJULOtw4gz4dzf33Xo9HeBVbx6vjTBcWkDB602waJPxyiChzQ9thsfbEtMAiCqYHKhIlOP/bqU96X89+kye1WqlU+x0SuWtGalHEYs2S2+kQ8YI112Mj/kF9NYAAp1NSc2Qp55IAAABEvVvSDRyoaH8D/9VJIfXXcmgxRit+p43yDijo61UMdSmtYaJPKu3o4frNp5HDb8dtt0xy++RKwu9WWoaA3Ur232AQgM3pmg2vcRoujmdvAlFNPHiCL3zvyQfy7S+c5r6W0IWzuqTAyNMVbvmlqnRjM9ACrfWNJ8Qs4T9vzae3slh21Dj5D0e6qLVKcZsZZQ8LB8ycvuaQxZ5681zExHaE8mxtQDp/5pWjNpoAV2rjp7DdQXN7H9HKw3m3ue+u82QnbIncLwe5rbu8DDjYs4oEBdRcRoe/8JYsUi9LBZBbrE7+pac3gKvlrdSWTjuAG0kTGBGqSfmgYZHpfuFK/Z+CZgycHwL9Utqjx5T2b84F4th6VPM9aAGavnqZOyyYAyBxu2ECI1JWlm2sEDKQeomFX0hvycITp30FyGtelFgR9YN/UjBC4X9PAsh48kV06c80AiwTptLvXPiCjuUQWNGtjE7BBGURkiU+WL2N7dTQgn8Q7iTdxC1Owkj5ASAA4bI1KuzvtCL1rrUDWBEqlvW44LQJTo1GwSvaUkNf1sp3gsJ70IFz3cL0UJay+h1CHWeo29uhPI769KjPWisuwBxce3XBRTerWMgC9pULS+1f9VNPy5x07fRAduOEC5eaRn94JuuQkjofaGGorK0vRRTmD//4ZbooR99XR6FEUgu6xcEpqPgqd7x1/+CYLw5EIGKid9Jpc8MMRWH4D08npkm6gwLNvL3T2zixgHzv5jBc3paI7q7EElveMNc7cYGgVyv25NtPCsGyFA7BgDSBA12vWenaiVg6VAPZU9SPn3SNOxE9E7eXJ2C0I7CacNZh5fQgY6gLoeF+B1hV/zbKHO3yKgAWDH7EuJvMrW2ad7bFIjq8PdK3DWm26Ea2xETVdJaW/mo0zJkhF/bhCOnLxrU7O0/dXLrvJ6Y+aPnJJ+x1VT0J1Y8aT3l7afJD4EnnsjOjpGjZwG717GOX8MFbnRgZGs4k/AMAB5GxYCoNK8cR2/TsvurY+DUacc87vJY2R5l6dsJhs59yYqz3hGYmJco2Jk0Rt6fMaOSBkXB/8zlmCQ9GCHdgF+P8xeNeb1h/+UIcVkrQOmJ4SfhlE1wiggUeImdCyVH217/qUUvOeyKK+pxXFKHqad93RH4qD7InYeCB2cLMcr9oz+DEu2nKRECt8swOgR5T2RNo0Ht7AsdY9iCsWE2d8/Eri7NrHHE7g3a7Z/56PoqfZ68jGwoFAVh9WUnID+60ul9Qc2lJ5kq1TdS3RthLwFcxSAEVhwEB1a1p35/fihSgk7OJXAKaws3yjYcN+l9UtPOGfQyXD4CX145QM9kMBiQuz/QLxMXR1TNkoI3FL1epdhyVmSaC0iralOq8HfAPa+G14H+92T3iOUA2RpmI92rXVSPuFOTwkDUfx21JLZtFvqEHgrs1MH45wX3LtTCno3gerUL2ZUf9NDv6w9PSiRfEUzFXMOAjMZsQ3LiQQkOZ7zZz9edv4GkKI4r1Gcr4VuTKsgV7KG/48GaP8x5aTe18rls7XsNNr2FOW9TRqN3lz45nc0mdYyWYbUABtIHC3DKYMkEOzRlcqYn7vE8mXZ2/33NAYbLcsKtFOU5p+eV0jyv182e65lDvyLIeAA1m/Iyb54WGqjb6c0HMjzvHv2M2wxt7DA/UjqUnMsf6LW2oYBnsViDDsindTddqP6Fe4CvNm7FszQgDHmF8jVXUd8G2VC2HIhO8rvZkyXE/m50lcvnm5CSO+ZZSwDXWuW4B54vD0DB2k/RVScATJXC5Z56BYW3Lo5KUCRXr38dGc6EHAMWWfng+GnkRpSjIjYv8gbWINVfZxwLISCHMQL7gyojjwWMzJbC3vZ0rj2MsczWYlgOHRiYMRB357d9jhU+IJH+/N5zUgQjUaHcuKc+EeWjzIIQl/KXDDlimgcAFxXaLFF1xuth25QJcFQovvUx3QDO3ldnJaIFUilE0qoftdE6gqnGvdaOKF5xedCmYdHS6wcnCbc5pPcNzGdEPIsKlW/ZMKkK/Ts40PG+aAyyaj3ZtF75hH69Yw17z3U89syDvwF+/9h4oBe+Ms3DOBzLoERsn6aTENDgjQcVG6aI47/bu2DXQORonRU0pEhFOi6ipAr3gE0CwqynjTX5xV9cFKBISX3JDAp1Z4Cviiq8XfWuizMBwp2/y4io7sJ+lTm36LWIfH2wXGiAB6S41JC4Q/eWzaKDVfxLnypBwcm+24cn9kHMxVCBluuC/SSV8L8eCybFyInb7zx/hEz58eepYKH6gpIJKwJBNn3vqVKt2ThFxtuMnp+3ZAzW4kxFjukpRC/wkMbjujVswccKpt12+IVu1AXhJHFjB2PVALeksBxktq2JO86otK1yZkcwcASELefW1WaPIDHmtD++Gtp7xXjJi5yXNsMAV+JjoAk3l6XPjfsx5gRx+cKHywgZ1lZe+E8toiPF3tUyiRJxM1y3cBkAXIGn0BR8eUQTNyeeHUI7Biae0nNvn5ubb3pVpQai7KM4HDjTSI2KlURHqudulue1TOd3xeX/M84YyJ0DOTiQwZ1ACIAG/+ZuWX8YK6EZ2qZIqNWQllTLwL83uDljuiMUaQ3mPDckIkxEzgTzD3qvXx82Xw121kNGftsGWVBkD21q1FNTcNoUNI6oG2zSnw8Ya5r+i/vYCr8lRjgpV3feb8vgc9uKYelZ6yDPZPODNUjGe52yDg/Hr0fzfVlvqebzhbuxotZsAo1MDwf6ht55h/dFnN7FvFiHV8CEQ1YVtw68a6bYUOxVO5ii+EFutzZ0fz2QFfuUQVZ1tiq+uiDu/2NLvaN7SjbqnxS0xjpkFZenNGfWDxX4PMTeNEABPfAdh/KyJ482+e9+ejv/sKRlFZl3iIxbBeqiVd3zSakgiya94hPvUzBXMMp/d2LEk14AYN+vKs24oOpfbq7lkjEPLuHMxT+38mNtQXJS1MLAVLFT4i533VShdkaoadRfz1RBivf4Af0LbgD9YnNxhUScrHuKyMuYDczRAGvxZZ1D26Thx41nw35u3C4VAe/TSMU4znvSoaTvTEY1ZsTny8crkxviSwx3kElwdyNuJREqQ0CPDPW4UP4gPS+cbDP90LwNQ46zsvIYs5eAsZBnLTMsKXqqN0/Ve7/XaGH9rhBStvTeSY0XzgivDfd5cyd91/4E1loFkCKnrnbBbvspKSrmHzWA0kmzG9upslg6bf5oDeZ/PrLo/D7XtQTjyusD4UCA9/y6MbRspDEIY+bgYLI14DCAd8L2LKn70s3dVyT6GYhFme1HJ0OyRylLkMwEwqHtr6DHNZEQhwRrMiH5XydXHkiAAJv8ycxjKVDMfzxRjzmdKF8GAzPG6zb0ozAAnABGfxQW0YM1bonhi4li3DtMEbT8kW1yL2wCLSzujLZfSvb3+tuZubPvDXZHQS1CUD9yXZ3/WH6nfCLQsDPbb69pCEn3RkGNK8vlVBbuI3GRJDEmIIKWfGBlaAQ+4rZl8yN2YKLwSfJHgmPDOsn27evkHRF4rDGdVYxrzXzGeef3MzQ48iUFi+byslIRd8R0qNYq+ydyfLSp88kMs3GjsHh/ZZaYzqBHFzpKTwZU9MLbOWqozRQIbFyyO8HX6WR1wDp8dwPlg9NJpeaRNeSP+HUpbXsH7aRzE2eHPOk5DBRJnoJSZ60VleXWD9hKDyEavgT3WyQmAkyq9ZN9z8TKpvdIrGSLKMU67+j4jFUEouKiB9dcoUBOTV5DazhTmlgeSgPrDLavBp31m+Bo0YMpd15g/ZpmRiwg56pgvpPFCrMMeZPuFxAn1SBnDyWtK8nuQGq++RTzDc8P2EKM7Z/Eu+N6nZoFlVj623UC87yuMMrHGtk8Cp6s8zzExIbwbUR3JSKsaGs5Mvg2WQBJ7A8lvXj3xKG/rmplQBZEfNd0nJKuoFCZn3mucdrWxlBrTzZ/UqcOuPhOFN32/jDc9OI0oP52iYMs+h8vSVa0mUYMzhAuUyUn6386t9XgqkOAD/onGlaK+5p+nECp0Lv1g4XAEH6fWyLxUtNwXiy4f4bbcwDXVqTggSIVMwthEA0rzuP/lDORTHkAQLJ6ZS+IKFOPQ+fQ60CITjuhTBmJRIbLryrwxwN/iNNgplgEL4O0JyVqt/q0aDvM+Z/mWXVgXAXdYCEN2IDMFRFTcoECQYIKw8Pe86LUjUH+87e15kkWoxkIITtyW5vYvzJzGmuFNzZom4fayX0evFUPR0NQrkgCqgc3ZOGPpy9GgYugWDUg9601ZDBNJbWrtAAnzTtMVC5dFxS4NmYQK8CGUJGChtuCHI32rYtyThJr4iv2XNhEgFtAG+/2fikwivod+ajRN87F2XaXvHzcFwsryadLPI27/dJx9HlQmj2cI3RQjueE/ac0ZuSPHm2ZZOjyO6PFP9Vmo6cnJF+fNTCGxcHbtLB6BNx5KU+q98PN5zoJXAwwYGK6SMQWNYszHD4IyBgekhetZeNuz2gkQhR9230ginUBErDvhKWdnRgaVPjyWU2bcRCkVCx+czB2aoXcDGJ9N5NR2A/EMJhZxchaAASe/oNxh57hDVe2R70hSeTF3XXbRlCfJapB+JyMNJOEP25JDeozRSRijssfMjjlq2rpRkGbjiRZiAHvfz4hZHUhqODuiEc/8663df3GwQbAmxSE0H6OokjJBN4tCyDeodZY64dg+ax40GoHfWnvJw6c4B7Q+aCOzob+aEJ0xksSarKokNiCSGAcZNfju8UbAG5YGJYIn0ZnzW0xtIu4D0MdtHhzVouKvjEabcGerkQc0dqNAXXFsRpR6QJvM6xkMsTUlkuqHbt64p9AINsH51GfuLD27ZvxSHl3KPwZhjNR+Y/MKZXACa9IxWSYP57y5av3xBV+sawvn5Lytg0j72KcQOQQk5WgRfET3bmUCusD2ydDxKxELOchZ/27WpToYY8eLPf3m78vQNYtf6N0nTK7k9twSkj8pEPO6/NTfQC5l2SwZplXIQpSaoGgN4ML++1rR5Tk0WqVX+Pjj5L+wbj9f8gukcSIkYZ5anfPe+ji1guapTBO7X4qcoTDsgoq6Wq/w+kJM4Ff2HFGX5EWsgcB5AG3ChgEoecSyirnHk85Nj4YgQw5nqQYqeCK15fhMTgj2BCgV7IMulPXT6gM+xXZC+B7QayOxy8fUFd8FeiMzbni00drWLPz48OTWa3u4QcQL3MZS4pApXl8x+I/3aFhT+FsL+/XXQ4jAAAfShDr3Jsu5bq6iAbCIl/96jOTjiHF3c1gXg4vyqZkphs9GtbVSx+B4ysbH1vSS2vX8tIIMDqG241EbM5Dk6XsFaw8P9TYI8gYdNDxUlEajE46KNmD4zUKI/u2CLKp2a7OXLmebdMuydQTyIHst4SCqreHGvtCDO+LvqKOJ0/iMYzxDR+lgt2MBG2fMtm2VSVAa6VM3GUO1tf1NTC/s5i0uAAAghOAWqN8sNT1qSXIw+BzuFooSwikZlQyS0m6VjjvJRnqIv9RBGrorJkkSSVTRc/jVP3K7aWR/LFzmRu/tii0c/nmfog92Geke57EDCvBp881eoAJhdDiE+sIJAAdSn69g4mTG2heYLUftdxEjpto5AAAAA\" alt=\"Part (C) Output voltage\" style=\"max-width:220px;width:100%;height:auto;\"/></div>",
+      "options": [
+        {
+          "id": "1",
+          "html": "<img src=\"data:image/webp;base64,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\" alt=\"Option 1 circuit between X and Y\" style=\"max-width:260px;width:100%;height:auto;vertical-align:middle;display:inline-block;\"/>"
+        },
+        {
+          "id": "2",
+          "html": "<img src=\"data:image/webp;base64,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\" alt=\"Option 2 circuit between X and Y\" style=\"max-width:260px;width:100%;height:auto;vertical-align:middle;display:inline-block;\"/>"
+        },
+        {
+          "id": "3",
+          "html": "<img src=\"data:image/webp;base64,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\" alt=\"Option 3 circuit between X and Y\" style=\"max-width:260px;width:100%;height:auto;vertical-align:middle;display:inline-block;\"/>"
+        },
+        {
+          "id": "4",
+          "html": "<img src=\"data:image/webp;base64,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\" alt=\"Option 4 circuit between X and Y\" style=\"max-width:260px;width:100%;height:auto;vertical-align:middle;display:inline-block;\"/>"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-38",
+      "qNo": 38,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Electromagnetic Induction and AC",
+      "topic": "Induced EMF and power dissipation in coil",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>When a coil is placed in a time dependent magnetic field the power dissipated in it is $P$. The number of turns, area of the coil and radius of the coil wire are $N$, $A$ and $r$ respectively. For a second coil number of turns, area of the coil and radius of the coil wire are $2N$, $2A$ and $3r$ respectively. When the first coil is replaced with second coil the power dissipated in it is $\\sqrt{2}\\alpha P$. The value of $\\alpha$ is ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$36$"
+        },
+        {
+          "id": "2",
+          "html": "$128\\sqrt{2}$"
+        },
+        {
+          "id": "3",
+          "html": "$16$"
+        },
+        {
+          "id": "4",
+          "html": "$64$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-39",
+      "qNo": 39,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Magnetic Effects of Current and Magnetism",
+      "topic": "Biot-Savart law for bent current-carrying wires",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Two identical long current carrying wires are bent into the shapes shown in the following figures. If the magnitude of magnetic fields at the centres $P$ and $Q$ of a semicircular arc are $B_1$ and $B_2$ respectively, then the ratio $\\dfrac{B_1}{B_2}$ is ______.</p><div style=\"margin:8px 0;text-align:center;\"><img src=\"data:image/webp;base64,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\" alt=\"Two bent current carrying wires with semicircular arcs at P and Q\" style=\"max-width:340px;width:100%;height:auto;border-radius:4px;\"/></div>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{2 + \\pi}{1 + \\pi}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\dfrac{1 + \\pi}{1 - \\pi}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\dfrac{2 + \\pi}{1 - \\pi}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{1 + \\pi}{2 - \\pi}$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-40",
+      "qNo": 40,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Optics",
+      "topic": "Thin prism angle of incidence and deviation",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>For a thin symmetric prism made of glass (refractive index $1.5$), the ratio of incident angle and minimum deviation will be ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$3 : 4$"
+        },
+        {
+          "id": "2",
+          "html": "$3 : 2$"
+        },
+        {
+          "id": "3",
+          "html": "$2 : 1$"
+        },
+        {
+          "id": "4",
+          "html": "$1 : 2$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-41",
+      "qNo": 41,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Optics",
+      "topic": "Image height using thin lens formula",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Refer the figure given below. $\\mu_1$ and $\\mu_2$ are refractive indices of air and lens material. The height of image will be ______ $\\text{cm}$.</p><div style=\"margin:8px 0;text-align:center;\"><img src=\"data:image/webp;base64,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\" alt=\"Refraction at a spherical surface with mu1=1 and mu2=1.54\" style=\"max-width:260px;width:100%;height:auto;border-radius:4px;\"/></div>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$1$"
+        },
+        {
+          "id": "2",
+          "html": "$0.5$"
+        },
+        {
+          "id": "3",
+          "html": "$1.2$"
+        },
+        {
+          "id": "4",
+          "html": "$0.25$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-42",
+      "qNo": 42,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Dual Nature of Matter and Radiation",
+      "topic": "Einstein's photoelectric equation and threshold wavelength",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>For a certain metal, when monochromatic light of wavelength $\\lambda$ is incident, the stopping potential for photoelectrons is $3V_0$. When the same metal is illuminated by light of wavelength $2\\lambda$, then the stopping potential becomes $V_0$. The threshold wavelength for photoelectric emission for the given metal is $\\alpha\\lambda$. The value of $\\alpha$ is ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$1$"
+        },
+        {
+          "id": "2",
+          "html": "$4$"
+        },
+        {
+          "id": "3",
+          "html": "$2$"
+        },
+        {
+          "id": "4",
+          "html": "$3$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-43",
+      "qNo": 43,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Electromagnetic Waves",
+      "topic": "Electric and magnetic forces in EM wave",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>An electromagnetic wave travelling in $x$-direction is described by field equation $E_y = 300\\sin\\omega\\left(t - \\dfrac{x}{c}\\right)$. If the electron is restricted to move in $y$-direction only with speed of $1.5 \\times 10^6\\text{ m/s}$ then ratio of maximum electric and magnetic forces acting on the electron is ______.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$200$"
+        },
+        {
+          "id": "2",
+          "html": "$150$"
+        },
+        {
+          "id": "3",
+          "html": "$400$"
+        },
+        {
+          "id": "4",
+          "html": "$300$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-44",
+      "qNo": 44,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Atoms and Nuclei",
+      "topic": "Bohr model angular momentum and energy levels",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Angular momentum of an electron in a hydrogen atom is $\\dfrac{3h}{\\pi}$, then the energy of the electron is ______ $\\text{eV}$.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$-1.51$"
+        },
+        {
+          "id": "2",
+          "html": "$-0.85$"
+        },
+        {
+          "id": "3",
+          "html": "$-0.38$"
+        },
+        {
+          "id": "4",
+          "html": "$-0.28$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-45",
+      "qNo": 45,
+      "subject": "Physics",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Properties of Matter",
+      "topic": "Surface energy change on splitting liquid drop",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A liquid drop of diameter $2\\text{ mm}$ breaks into $512$ droplets. The change in surface energy is $\\alpha \\times 10^{-6}\\text{ J}$. The value of $\\alpha$ is ______. (Take surface tension of liquid $= 0.08\\text{ N/m}$)</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$10$"
+        },
+        {
+          "id": "2",
+          "html": "$7$"
+        },
+        {
+          "id": "3",
+          "html": "$8$"
+        },
+        {
+          "id": "4",
+          "html": "$11$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-46",
+      "qNo": 46,
+      "subject": "Physics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Optics",
+      "topic": "Single slit diffraction central maximum angular width",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>In single slit diffraction pattern, the wavelength of light used is $628\\text{ nm}$ and slit width is $0.2\\text{ mm}$, the angular width of central maximum is $\\alpha \\times 10^{-2}$ degrees. The value of $\\alpha$ is ______.</p>",
+      "options": [],
+      "correctAnswer": 36,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-47",
+      "qNo": 47,
+      "subject": "Physics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Thermodynamics",
+      "topic": "Work done in adiabatic expansion of gas",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A vessel contains $0.15\\text{ m}^3$ of a gas at pressure $8\\text{ bar}$ and temperature $140^\\circ\\text{C}$ with $c_p = 3R$ and $c_v = 2R$. It is expanded adiabatically till pressure falls to $1\\text{ bar}$. The work done during this process is ______ $\\text{kJ}$. ($R$ is gas constant)</p>",
+      "options": [],
+      "correctAnswer": 120,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-48",
+      "qNo": 48,
+      "subject": "Physics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Magnetic Effects of Current and Magnetism",
+      "topic": "Lorentz magnetic force on moving charge",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>$1\\,\\mu\\text{C}$ charge moving with velocity $\\vec{v} = (\\hat{i} - 2\\hat{j} + 3\\hat{k})\\text{ m/s}$ in the region of magnetic field $\\vec{B} = (2\\hat{i} + 3\\hat{j} - 5\\hat{k})\\text{ T}$. The magnitude of force acting on it is $\\sqrt{\\alpha} \\times 10^{-6}\\text{ N}$. The value of $\\alpha$ is ______.</p>",
+      "options": [],
+      "correctAnswer": 171,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-49",
+      "qNo": 49,
+      "subject": "Physics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Properties of Matter",
+      "topic": "Tensile stress in heavy suspended wire",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A uniform wire of length $l$ of weight $w$ is suspended from the roof with a weight of $W$ at the other end. The stress in the wire at $\\dfrac{l}{3}$ distance from the top is $\\left(\\dfrac{W}{A} + \\dfrac{2}{\\gamma}\\dfrac{w}{A}\\right)$, where $A$ is the cross sectional area of the wire. The value of $\\gamma$ is ______.</p>",
+      "options": [],
+      "correctAnswer": 3,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-PHY-50",
+      "qNo": 50,
+      "subject": "Physics",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Properties of Matter",
+      "topic": "Archimedes principle and buoyancy of floating cube",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A tub is filled with water and a wooden cube $10\\text{ cm} \\times 10\\text{ cm} \\times 10\\text{ cm}$ is placed in the water. The wooden cube is found to float on the water with a part of it submerged in water. When a metal coin is placed on the wooden cube, the submerged part is increased by $3.87\\text{ cm}$. The mass of the metal coin is ______ gram. (Take water density as $1\\text{ g/cm}^3$ and density of wood as $0.4\\text{ g/cm}^3$)</p>",
+      "options": [],
+      "correctAnswer": 387,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-51",
+      "qNo": 51,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Some Basic Concepts of Chemistry",
+      "topic": "Stoichiometry of iron reaction with steam",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The mass of iron converted into $\\text{Fe}_3\\text{O}_4$ by the action of $18\\text{ g}$ of steam is :<br/>(Given : Molar mass of $\\text{H}$, $\\text{O}$ and $\\text{Fe}$ are $1$, $16$ and $56\\text{ g mol}^{-1}$ respectively)<br/>Assume iron is present in excess :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$2.1\\text{ g}$"
+        },
+        {
+          "id": "2",
+          "html": "$4.2\\text{ g}$"
+        },
+        {
+          "id": "3",
+          "html": "$21\\text{ g}$"
+        },
+        {
+          "id": "4",
+          "html": "$42\\text{ g}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-52",
+      "qNo": 52,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Structure of Atom",
+      "topic": "Bohr model ionization energy of hydrogen-like ions",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>What is the energy (in $\\text{J atom}^{-1}$) required for the following process?</p>$$\\text{Li}^{2+}(\\text{g}) \\to \\text{Li}^{3+}(\\text{g}) + e^-$$<p>(Take the ionization energy for the $\\text{H}$ atom in the ground state as $2.18 \\times 10^{-18}\\text{ J atom}^{-1}$)</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$8.72 \\times 10^{-18}$"
+        },
+        {
+          "id": "2",
+          "html": "$1.962 \\times 10^{-18}$"
+        },
+        {
+          "id": "3",
+          "html": "$1.962 \\times 10^{-17}$"
+        },
+        {
+          "id": "4",
+          "html": "$6.54 \\times 10^{-17}$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-53",
+      "qNo": 53,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Chemical Bonding and Molecular Structure",
+      "topic": "Molecular orbital theory for oxygen species",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Given below are two statements :</p><p><strong>Statement (I) :</strong> The correct sequence of bond lengths in the following species is : $\\text{O}_2^+ < \\text{O}_2 < \\text{O}_2^- < \\text{O}_2^{2-}$</p><p><strong>Statement (II) :</strong> The correct sequence of number of unpaired electrons in the following species is : $\\text{O}_2 > \\text{O}_2^+ > \\text{O}_2^- > \\text{O}_2^{2-}$</p><p>In the light of the above statements, choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Both Statement I and Statement II are true"
+        },
+        {
+          "id": "2",
+          "html": "Both Statement I and Statement II are false"
+        },
+        {
+          "id": "3",
+          "html": "Statement I is true but Statement II is false"
+        },
+        {
+          "id": "4",
+          "html": "Statement I is false but Statement II is true"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-54",
+      "qNo": 54,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Thermodynamics",
+      "topic": "Hess's law and enthalpy of formation",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Consider the following data.</p><p>(i) $2\\text{Al(s)} + 6\\text{HCl(aq)} \\to \\text{Al}_2\\text{Cl}_6(\\text{aq}) + 3\\text{H}_2(\\text{g}) + 1200\\text{ kJ/mol}$<br/>(ii) $\\text{H}_2(\\text{g}) + \\text{Cl}_2(\\text{g}) \\to 2\\text{HCl(g)} + 164\\text{ kJ/mol}$<br/>(iii) $\\text{HCl(g)} + \\text{aq} \\to \\text{HCl(aq)} + 83\\text{ kJ/mol}$<br/>(iv) $\\text{Al}_2\\text{Cl}_6(\\text{s}) + \\text{aq} \\to \\text{Al}_2\\text{Cl}_6(\\text{aq}) + 663\\text{ kJ/mol}$</p><p>The enthalpy of formation of anhydrous solid $\\text{Al}_2\\text{Cl}_6$ is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$-648\\text{ kJ mol}^{-1}$"
+        },
+        {
+          "id": "2",
+          "html": "$-1350\\text{ kJ mol}^{-1}$"
+        },
+        {
+          "id": "3",
+          "html": "$-2002\\text{ kJ mol}^{-1}$"
+        },
+        {
+          "id": "4",
+          "html": "$-1527\\text{ kJ mol}^{-1}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-55",
+      "qNo": 55,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Solutions",
+      "topic": "Freezing point depression and acid dissociation constant",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>$19.5\\text{ g}$ of fluoro acetic acid ($\\text{molar mass} = 78\\text{ g mol}^{-1}$) is dissolved in $500\\text{ g}$ of water at $298\\text{ K}$. The depression in the freezing point of water was $1^\\circ\\text{C}$. What is $K_a$ of fluoro acetic acid ? (For water, $K_f = 1.86\\text{ K kg mol}^{-1}$). Assume molarity and molality to have same values.</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$10^{-6}$"
+        },
+        {
+          "id": "2",
+          "html": "$4 \\times 10^{-4}$"
+        },
+        {
+          "id": "3",
+          "html": "$3 \\times 10^{-5}$"
+        },
+        {
+          "id": "4",
+          "html": "$3 \\times 10^{-3}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-56",
+      "qNo": 56,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Equilibrium",
+      "topic": "Solubility product and molar solubility ratio",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>The solubility product constants of $\\text{Ag}_2\\text{CrO}_4$ and $\\text{AgBr}$ are $32x$ and $4y$ respectively at $298\\text{ K}$. The value of $\\left(\\dfrac{\\text{molarity of }\\text{Ag}_2\\text{CrO}_4}{\\text{molarity of }\\text{AgBr}}\\right)$ can be expressed as :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\dfrac{2\\sqrt[3]{x}}{y}$"
+        },
+        {
+          "id": "2",
+          "html": "$2\\sqrt{\\dfrac{x}{y}}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\sqrt{\\dfrac{x}{y}}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\dfrac{\\sqrt[3]{x}}{\\sqrt{y}}$"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-57",
+      "qNo": 57,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Electrochemistry",
+      "topic": "Standard cell potential and spontaneous cell reaction",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>An electrochemical cell is constructed using half cells in the direction of spontaneous change</p>$$\\text{Fe(OH)}_2(\\text{s}) + 2e^- \\to \\text{Fe(s)} + 2\\text{OH}^-(\\text{aq}) \\qquad E^\\ominus = -0.88\\text{ V}$$$$\\text{and } \\text{AgBr(s)} + e^- \\to \\text{Ag(s)} + \\text{Br}^-(\\text{aq}) \\qquad E^\\ominus = +0.07\\text{ V}$$<p>Which of the following option is correct ?</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Overall reaction $\\text{Fe(s)} + 2\\text{OH}^-(\\text{aq}) + 2\\text{AgBr(s)} \\rightleftharpoons \\text{Fe(OH)}_2(\\text{s}) + 2\\text{Ag(s)} + 2\\text{Br}^-(\\text{aq})$"
+        },
+        {
+          "id": "2",
+          "html": "$E^\\ominus_{\\text{cell}} = -0.95\\text{ V}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\text{Fe}$ is reduced in the electrochemical cell"
+        },
+        {
+          "id": "4",
+          "html": "$E^\\ominus_{\\text{cell}}$ is an extensive property"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-58",
+      "qNo": 58,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Chemical Kinetics",
+      "topic": "Completion time and half-life of reactions",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>$t_{100\\%}$ is the time required for the $100\\%$ completion of the reaction while $t_{1/2}$ is the time required for $50\\%$ of the reaction to be completed. Which of the following option correctly represents the relation between $t_{100\\%}$ and $t_{1/2}$ for zero and first order reactions respectively ?</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$t_{100\\%} = \\left(t_{1/2}\\right)^2$ and $t_{100\\%} = \\left(t_{1/2}\\right)^{-\\infty}$"
+        },
+        {
+          "id": "2",
+          "html": "$t_{100\\%} = 2t_{1/2}$ and $t_{100\\%} = \\left(t_{1/2}\\right)^{\\infty}$"
+        },
+        {
+          "id": "3",
+          "html": "$t_{100\\%} = 2t_{1/2}$ and $t_{100\\%} = \\left(2t_{1/2}\\right)^2$"
+        },
+        {
+          "id": "4",
+          "html": "$t_{100\\%} = \\left(t_{1/2}\\right)^{\\infty}$ and $t_{100\\%} = 2t_{1/2}$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-59",
+      "qNo": 59,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Classification of Elements and Periodicity in Properties",
+      "topic": "Successive ionization enthalpy periodic trends",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Given below are two statements:</p><p><strong>Statement (I):</strong> The first ionisation enthalpy of the elements $\\text{Na}, \\text{Mg}, \\text{Cl}$ and $\\text{Ar}$ follows the order $\\text{Na} > \\text{Mg} > \\text{Cl} > \\text{Ar}$</p><p><strong>Statement (II) :</strong> Among $\\text{Ca}, \\text{Al}, \\text{Fe}$ and $\\text{B}$, the third ionisation enthalpy is very high for $\\text{Ca}$.</p><p>In the light of the above statements, choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Both Statement I and Statement II are true"
+        },
+        {
+          "id": "2",
+          "html": "Both Statement I and Statement II are false"
+        },
+        {
+          "id": "3",
+          "html": "Statement I is true but Statement II is false"
+        },
+        {
+          "id": "4",
+          "html": "Statement I is false but Statement II is true"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-60",
+      "qNo": 60,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "The p-Block Elements",
+      "topic": "Halogen oxidising power and layer test",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Given below are two statements:</p><p><strong>Statement (I):</strong> Oxidising power of halogens decreases in the order $\\text{F}_2 > \\text{Cl}_2 > \\text{Br}_2 > \\text{I}_2$, which is the basis of \"Layer test\".</p><p><strong>Statement (II):</strong> \"Layer test\" to identify $\\text{Br}_2$ and $\\text{I}_2$ in aqueous solution involves the oxidation of bromide or iodide into $\\text{Br}_2$ or $\\text{I}_2$ respectively with $\\text{Cl}_2$, which is a type of displacement redox reaction.</p><p>In the light of the above statements, choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Both Statement I and Statement II are true"
+        },
+        {
+          "id": "2",
+          "html": "Both Statement I and Statement II are false"
+        },
+        {
+          "id": "3",
+          "html": "Statement I is true but Statement II is false"
+        },
+        {
+          "id": "4",
+          "html": "Statement I is false but Statement II is true"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-61",
+      "qNo": 61,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "The d- and f-Block Elements",
+      "topic": "Oxidising reactions of acidified potassium dichromate",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Which of the following sets includes all the species that will change the orange colour of $\\text{K}_2\\text{Cr}_2\\text{O}_7$ in acidic medium?</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\text{Fe}^{2+},\\; \\text{Sn}^{2+},\\; \\text{I}^-,\\; \\text{S}^{2-}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\text{S}^{2-},\\; \\text{Fe}^{3+},\\; \\text{I}^-,\\; \\text{C}_2\\text{O}_4^{2-}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\text{Fe}^{2+},\\; \\text{NO}_2^-,\\; \\text{SO}_2,\\; \\text{Sn}^{4+}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\text{Fe}^{3+},\\; \\text{SO}_4^{2-},\\; \\text{S}^{2-},\\; \\text{Sn}^{4+}$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-62",
+      "qNo": 62,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Coordination Compounds",
+      "topic": "Spectrochemical series and crystal field splitting",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Match List-I with List-II.</p><table style=\"border-collapse:collapse;margin:10px auto;width:100%;max-width:580px;\"><thead><tr><th style=\"border:1px solid #888;padding:6px 12px;text-align:left;\">List-I<br/><small>Chromium (III) Complexes (en = ethylene diamine)</small></th><th style=\"border:1px solid #888;padding:6px 12px;text-align:left;\">List-II<br/><small>$\\Delta_0\\;(\\text{cm}^{-1})$</small></th></tr></thead><tbody><tr><td style=\"border:1px solid #888;padding:6px 12px;\">A. $\\left[\\text{Cr}(\\text{CN})_6\\right]^{3-}$</td><td style=\"border:1px solid #888;padding:6px 12px;\">I. $15,060$</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">B. $\\left[\\text{CrF}_6\\right]^{3-}$</td><td style=\"border:1px solid #888;padding:6px 12px;\">II. $17,400$</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">C. $\\left[\\text{Cr}(\\text{H}_2\\text{O})_6\\right]^{3+}$</td><td style=\"border:1px solid #888;padding:6px 12px;\">III. $22,300$</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">D. $\\left[\\text{Cr}(\\text{en})_3\\right]^{3+}$</td><td style=\"border:1px solid #888;padding:6px 12px;\">IV. $26,600$</td></tr></tbody></table><p>Choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "A-I, B-II, C-III, D-IV"
+        },
+        {
+          "id": "2",
+          "html": "A-II, B-III, C-IV, D-I"
+        },
+        {
+          "id": "3",
+          "html": "A-III, B-IV, C-I, D-II"
+        },
+        {
+          "id": "4",
+          "html": "A-IV, B-I, C-II, D-III"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-63",
+      "qNo": 63,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Organic Chemistry - Some Basic Principles and Techniques",
+      "topic": "Distillation methods and azeotropic mixtures",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Given below are two statements:</p><p><strong>Statement (I) :</strong> 1, 2, 3-Trihydroxypropane can be separated from water by simple distillation.</p><p><strong>Statement (II) :</strong> An azeotropic mixture cannot be separated by fractional distillation.</p><p>In the light of the above statements, choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Both Statement I and Statement II are true"
+        },
+        {
+          "id": "2",
+          "html": "Both Statement I and Statement II are false"
+        },
+        {
+          "id": "3",
+          "html": "Statement I is true but Statement II is false"
+        },
+        {
+          "id": "4",
+          "html": "Statement I is false but Statement II is true"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-64",
+      "qNo": 64,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Haloalkanes and Haloarenes",
+      "topic": "SN1 reactivity and carbocation stability",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Given below are two statements:</p><p><strong>Statement (I) :</strong> Benzyl chloride reacts faster in $\\text{S}_{\\text{N}}1$ mechanism than ethyl chloride.</p><p><strong>Statement (II) :</strong> Ethyl carbocation intermediate is less stabilized by hyperconjugation than benzyl carbocation by resonance.</p><p>In the light of the above statements, choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Both Statement I and Statement II are true"
+        },
+        {
+          "id": "2",
+          "html": "Both Statement I and Statement II are false"
+        },
+        {
+          "id": "3",
+          "html": "Statement I is true but Statement II is false"
+        },
+        {
+          "id": "4",
+          "html": "Statement I is false but Statement II is true"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-65",
+      "qNo": 65,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Organic Chemistry - Some Basic Principles and Techniques",
+      "topic": "IUPAC functional group priority order",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>In IUPAC nomenclature, the correct order of decreasing priority of functional group is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$-\\text{CONH}_2,\\; >\\text{C}=\\text{O},\\; -\\text{CHO},\\; -\\text{NH}_2,\\; -\\text{C}\\equiv\\text{C}-$"
+        },
+        {
+          "id": "2",
+          "html": "$-\\text{CONH}_2,\\; -\\text{COOCH}_3,\\; -\\text{CHO},\\; -\\text{NH}_2,\\; -\\text{OH}$"
+        },
+        {
+          "id": "3",
+          "html": "$-\\text{CONH}_2,\\; -\\text{CHO},\\; >\\text{C}=\\text{O},\\; -\\text{NH}_2,\\; -\\text{C}\\equiv\\text{C}-$"
+        },
+        {
+          "id": "4",
+          "html": "$-\\text{CONH}_2,\\; -\\text{CHO},\\; -\\text{CN},\\; -\\text{NH}_2,\\; -\\text{C}\\equiv\\text{C}-$"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-66",
+      "qNo": 66,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Hydrocarbons",
+      "topic": "Regioselectivity in electrophilic aromatic substitution",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>For the given molecule, \"$x$\", the preferred site for the attack of the electrophile is :</p><div style=\"margin:8px 0;text-align:center;\"><img src=\"data:image/webp;base64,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\" alt=\"Structure of molecule x (N-phenylbenzamide) with positions r, p, s, u\" style=\"max-width:320px;width:100%;height:auto;border-radius:4px;\"/></div>",
+      "options": [
+        {
+          "id": "1",
+          "html": "Predominantly at \"r\""
+        },
+        {
+          "id": "2",
+          "html": "\"r\" and \"u\""
+        },
+        {
+          "id": "3",
+          "html": "\"p\" and \"s\""
+        },
+        {
+          "id": "4",
+          "html": "Predominantly at \"u\""
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-67",
+      "qNo": 67,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Principles Related to Practical Chemistry",
+      "topic": "Distinguishing chemical tests for functional groups",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Match List-I with List-II.</p><table style=\"border-collapse:collapse;margin:10px auto;width:100%;max-width:580px;\"><thead><tr><th style=\"border:1px solid #888;padding:6px 12px;text-align:left;\">List-I<br/><small>Mixture of Compounds</small></th><th style=\"border:1px solid #888;padding:6px 12px;text-align:left;\">List-II<br/><small>Reagent used to distinguish</small></th></tr></thead><tbody><tr><td style=\"border:1px solid #888;padding:6px 12px;\">A. Diethyl amine + Ethyl amine</td><td style=\"border:1px solid #888;padding:6px 12px;\">I. Bromine water</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">B. Acetaldehyde + Acetone</td><td style=\"border:1px solid #888;padding:6px 12px;\">II. $\\text{CHCl}_3 + \\text{KOH}, \\Delta$</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">C. Ethanol + Phenol</td><td style=\"border:1px solid #888;padding:6px 12px;\">III. Neutral $\\text{FeCl}_3$</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">D. Benzoic acid + Cinnamic acid</td><td style=\"border:1px solid #888;padding:6px 12px;\">IV. Ammonical silver nitrate</td></tr></tbody></table><p>Choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "A-IV, B-II, C-I, D-III"
+        },
+        {
+          "id": "2",
+          "html": "A-IV, B-II, C-III, D-I"
+        },
+        {
+          "id": "3",
+          "html": "A-II, B-IV, C-I, D-III"
+        },
+        {
+          "id": "4",
+          "html": "A-II, B-IV, C-III, D-I"
+        }
+      ],
+      "correctAnswer": "4",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-68",
+      "qNo": 68,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Organic Compounds Containing Nitrogen",
+      "topic": "Azo coupling reactivity of diazonium salts",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Consider the three aromatic molecules ($P, Q$ and $R$) whose structures have been given below :</p><div style=\"display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:18px;margin:10px 0;\"><span><strong>P.</strong> <img src=\"data:image/webp;base64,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\" alt=\"Structure P: N,N-dimethylaniline\" style=\"max-width:165px;height:auto;vertical-align:middle;\"/></span><span><strong>Q.</strong> <img src=\"data:image/webp;base64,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\" alt=\"Structure Q: 2-methyl-N,N-dimethylaniline\" style=\"max-width:165px;height:auto;vertical-align:middle;\"/></span><span><strong>R.</strong> <img src=\"data:image/webp;base64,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\" alt=\"Structure R: 2,6-dimethyl-N,N-dimethylaniline\" style=\"max-width:155px;height:auto;vertical-align:middle;\"/></span></div><p>The <strong>correct</strong> order regarding the reactivity of these compounds with $\\text{Ph}-\\overset{(+)}{\\text{N}}\\equiv\\text{N}\\text{Cl}^{(-)}$ under optimum but slightly acidic medium is :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\text{P} > \\text{Q} > \\text{R}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\text{R} > \\text{P} > \\text{Q}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\text{R} > \\text{Q} > \\text{P}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\text{P} > \\text{R} > \\text{Q}$"
+        }
+      ],
+      "correctAnswer": "1",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-69",
+      "qNo": 69,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Biomolecules",
+      "topic": "Chemical names of water-soluble vitamins",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Match List-I with List-II.</p><table style=\"border-collapse:collapse;margin:10px auto;width:100%;max-width:580px;\"><thead><tr><th style=\"border:1px solid #888;padding:6px 12px;text-align:left;\">List-I<br/><small>Vitamin</small></th><th style=\"border:1px solid #888;padding:6px 12px;text-align:left;\">List-II<br/><small>Name</small></th></tr></thead><tbody><tr><td style=\"border:1px solid #888;padding:6px 12px;\">A. Vitamin $\\text{B}_1$</td><td style=\"border:1px solid #888;padding:6px 12px;\">I. Pyridoxine</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">B. Vitamin $\\text{B}_2$</td><td style=\"border:1px solid #888;padding:6px 12px;\">II. Ascorbic acid</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">C. Vitamin $\\text{B}_6$</td><td style=\"border:1px solid #888;padding:6px 12px;\">III. Thiamine</td></tr><tr><td style=\"border:1px solid #888;padding:6px 12px;\">D. Vitamin $\\text{C}$</td><td style=\"border:1px solid #888;padding:6px 12px;\">IV. Riboflavin</td></tr></tbody></table><p>Choose the correct answer from the options given below :</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "A-II, B-I, C-III, D-IV"
+        },
+        {
+          "id": "2",
+          "html": "A-IV, B-III, C-II, D-I"
+        },
+        {
+          "id": "3",
+          "html": "A-III, B-IV, C-I, D-II"
+        },
+        {
+          "id": "4",
+          "html": "A-I, B-III, C-II, D-IV"
+        }
+      ],
+      "correctAnswer": "3",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-70",
+      "qNo": 70,
+      "subject": "Chemistry",
+      "section": "Sec A",
+      "type": "MCQ",
+      "chapter": "Principles Related to Practical Chemistry",
+      "topic": "Qualitative inorganic salt analysis of Ba2+ and PO43-",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>A salt with few drops of conc. $\\text{HCl}$ gives apple green colour in flame test. The group precipitate of the salt is dissolved in acetic acid and treated with $\\text{K}_2\\text{CrO}_4$ to give yellow precipitate. When the sodium carbonate extract of the salt solution is heated with conc. $\\text{HNO}_3$ and ammonium molybdate, it resulted a canary yellow precipitate. The cation and anion present in the salt are respectively,</p>",
+      "options": [
+        {
+          "id": "1",
+          "html": "$\\text{Ca}^{2+}$ and $\\text{SO}_4^{2-}$"
+        },
+        {
+          "id": "2",
+          "html": "$\\text{Ba}^{2+}$ and $\\text{PO}_4^{3-}$"
+        },
+        {
+          "id": "3",
+          "html": "$\\text{Mn}^{2+}$ and $\\text{PO}_4^{3-}$"
+        },
+        {
+          "id": "4",
+          "html": "$\\text{Ba}^{2+}$ and $\\text{SO}_4^{2-}$"
+        }
+      ],
+      "correctAnswer": "2",
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-71",
+      "qNo": 71,
+      "subject": "Chemistry",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Coordination Compounds",
+      "topic": "Coordination complex ionisation and AgCl precipitation",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>$5.33\\text{ g}$ of $\\text{CrCl}_3 \\cdot 6\\text{H}_2\\text{O}$, which is a $1 : 3$ electrolyte, is dissolved in water and is passed through a cation exchanger. The chloride ions in the eluted solution, on treatment with $\\text{AgNO}_3$ results in $8.61\\text{ g}$ of $\\text{AgCl}$. The ratio of moles of complex reacted and moles of $\\text{AgCl}$ formed is ______ $\\times 10^{-2}$. (Nearest integer)</p><p>[Molar mass in $\\text{g mol}^{-1}$ $\\text{Cr}: 52, \\text{Ag}: 108, \\text{Cl}: 35.5, \\text{H}: 1, \\text{O}: 16$]</p>",
+      "options": [],
+      "correctAnswer": 33,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-72",
+      "qNo": 72,
+      "subject": "Chemistry",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Hydrocarbons",
+      "topic": "Cycloalkane isomers and free-radical monochlorination",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>Consider the isomers of hydrocarbon with molecular formula $\\text{C}_5\\text{H}_{10}$. These isomers do not decolourise $\\text{KMnO}_4$ solution. These isomers are subjected to chlorination with chlorine in presence of light to give monochloro compounds. The total number of monochloro compounds (structural isomers only) formed is ______.</p>",
+      "options": [],
+      "correctAnswer": 14,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-73",
+      "qNo": 73,
+      "subject": "Chemistry",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Some Basic Concepts of Chemistry",
+      "topic": "Alkane combustion stoichiometry",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>One mole of an alkane ($x$) requires $8$ mole oxygen for complete combustion. Sum of number of carbon and hydrogen atoms in the alkane ($x$) is ______.</p>",
+      "options": [],
+      "correctAnswer": 17,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-74",
+      "qNo": 74,
+      "subject": "Chemistry",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Chemical Kinetics",
+      "topic": "Temperature dependence of rate constant",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>For reaction $\\text{A} \\to \\text{P}$, rate constant $k = 1.5 \\times 10^3\\text{ s}^{-1}$ at $27^\\circ\\text{C}$. If activation energy for the above reaction is $60\\text{ kJ mol}^{-1}$, then the temperature (in $^\\circ\\text{C}$) at which rate constant, $k = 4.5 \\times 10^3\\text{ s}^{-1}$ is ______. (Nearest integer)</p><p>Given : $\\log 2 = 0.30,\\; \\log 3 = 0.48,\\; R = 8.3\\text{ J K}^{-1}\\text{ mol}^{-1},\\; \\ln 10 = 2.3$</p>",
+      "options": [],
+      "correctAnswer": 41,
+      "solutionHtml": ""
+    },
+    {
+      "id": "2026_Apr02_Shift1-CHE-75",
+      "qNo": 75,
+      "subject": "Chemistry",
+      "section": "Sec B",
+      "type": "NUMERICAL",
+      "chapter": "Thermodynamics",
+      "topic": "Gibbs free energy and phase transition temperature",
+      "sourceTag": "JEE Main 2026 · 02 Apr Shift 1",
+      "questionHtml": "<p>At the transition temperature $T$, $\\text{A} \\rightleftharpoons \\text{B}$ and $\\Delta G^\\circ = 105 - 35\\log T$ where $\\text{A}$ and $\\text{B}$ are two states of substance $X$. The transition temperature in $^\\circ\\text{C}$ when pressure is $1\\text{ atm}$ is ______.</p>",
+      "options": [],
+      "correctAnswer": 727,
+      "solutionHtml": ""
+    }
+  ],
+  "percentileData": {
+    "label": "JEE Main 2026 — 02 Apr Shift 1 (NTA 15.38L Candidates · Shift-Wise Normalization)",
+    "totalCandidates": 1538468,
+    "table": [
+      {
+        "marks": 300,
+        "percentile": 100.0,
+        "rank": 1
+      },
+      {
+        "marks": 266,
+        "percentile": 99.98,
+        "rank": 309
+      },
+      {
+        "marks": 233,
+        "percentile": 99.9,
+        "rank": 1539
+      },
+      {
+        "marks": 200,
+        "percentile": 99.5,
+        "rank": 7693
+      },
+      {
+        "marks": 175,
+        "percentile": 99.0,
+        "rank": 15386
+      },
+      {
+        "marks": 161,
+        "percentile": 98.5,
+        "rank": 23078
+      },
+      {
+        "marks": 151,
+        "percentile": 98.0,
+        "rank": 30770
+      },
+      {
+        "marks": 143,
+        "percentile": 97.5,
+        "rank": 38463
+      },
+      {
+        "marks": 137,
+        "percentile": 97.0,
+        "rank": 46155
+      },
+      {
+        "marks": 132,
+        "percentile": 96.5,
+        "rank": 53847
+      },
+      {
+        "marks": 128,
+        "percentile": 96.0,
+        "rank": 61540
+      },
+      {
+        "marks": 126,
+        "percentile": 95.5,
+        "rank": 69232
+      },
+      {
+        "marks": 125,
+        "percentile": 95.0,
+        "rank": 76924
+      },
+      {
+        "marks": 117,
+        "percentile": 94.0,
+        "rank": 92309
+      },
+      {
+        "marks": 110,
+        "percentile": 93.0,
+        "rank": 107694
+      },
+      {
+        "marks": 104,
+        "percentile": 92.0,
+        "rank": 123078
+      },
+      {
+        "marks": 99,
+        "percentile": 91.0,
+        "rank": 138463
+      },
+      {
+        "marks": 95,
+        "percentile": 90.0,
+        "rank": 153848
+      },
+      {
+        "marks": 78,
+        "percentile": 85.0,
+        "rank": 230771
+      },
+      {
+        "marks": 65,
+        "percentile": 80.0,
+        "rank": 307695
+      },
+      {
+        "marks": 49,
+        "percentile": 70.0,
+        "rank": 461541
+      },
+      {
+        "marks": 30,
+        "percentile": 50.0,
+        "rank": 769235
+      },
+      {
+        "marks": 13,
+        "percentile": 25.0,
+        "rank": 1153852
+      },
+      {
+        "marks": 0,
+        "percentile": 12.0,
+        "rank": 1353853
+      },
+      {
+        "marks": -30,
+        "percentile": 1.0,
+        "rank": 1523084
+      }
+    ]
+  }
+}

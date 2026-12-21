@@ -106,6 +106,7 @@ interface DashboardProps {
   notifications: DeveloperNotification[];
   publicPapers: PublicPaperEntry[];
   loadingPublicPaperId?: string | null;
+  staticPyqCatalog?: PyqCatalogEntry[];
   pyqCatalog: PyqCatalogEntry[];
   pyqYears: readonly number[];
   authUser: FirebaseUser | null;
@@ -164,6 +165,7 @@ interface DashboardProps {
   onDeleteUserRequest: (requestId: string) => Promise<void>;
   onStartPaper: (paper: TestPaper) => void;
   onStartPublicPaper: (entry: PublicPaperEntry) => void;
+  onStartPyqEntry?: (entry: PyqCatalogEntry) => void;
   onLaunchReattempt: (paper: TestPaper) => void;
   onSaveMistakeMeta: (meta: MistakeMeta) => Promise<void>;
   onToggleAttemptIncludeInAnalysis: (attemptId: string) => void;
@@ -203,6 +205,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   notifications,
   publicPapers,
   loadingPublicPaperId = null,
+  staticPyqCatalog = [],
   pyqCatalog,
   pyqYears,
   authUser,
@@ -234,6 +237,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDeleteUserRequest,
   onStartPaper,
   onStartPublicPaper,
+  onStartPyqEntry,
   onLaunchReattempt,
   onSaveMistakeMeta,
   onToggleAttemptIncludeInAnalysis,
@@ -622,6 +626,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <TestsView
             subView={testsSubView}
             papers={papers}
+            staticPyqCatalog={staticPyqCatalog}
             pyqCatalog={pyqCatalog}
             publicPapers={publicPapers}
             loadingPublicPaperId={loadingPublicPaperId}
@@ -632,6 +637,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             pyqCatalogIsLive={pyqCatalogIsLive}
             onStartPaper={onStartPaper}
             onStartPublicPaper={onStartPublicPaper}
+            onStartPyqEntry={onStartPyqEntry}
             onRequestDeletePaper={(p) =>
               setConfirmDelete({ kind: 'paper', id: p.testId, label: p.title })
             }

@@ -742,13 +742,15 @@ export interface UserRequestItem {
 export interface PyqCatalogEntry {
   id: string;
   year: number;
+  session?: string;
   shiftLabel: string;
   title: string;
   badge: string;
   questionCount: number;
   durationMinutes: number;
   markingLabel: string;
-  paper: TestPaper;
+  filePath?: string;
+  paper?: TestPaper;
 }
 
 export type PublicPaperCategory = 'pyq' | 'public_mock';

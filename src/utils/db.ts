@@ -118,6 +118,12 @@ export async function getAllPapers(): Promise<TestPaper[]> {
   return papers.sort((a, b) => b.importedAt - a.importedAt);
 }
 
+export async function getPaperById(testId: string): Promise<TestPaper | null> {
+  const db = await getDB();
+  const paper = await db.get('papers', testId);
+  return paper ?? null;
+}
+
 export async function savePaper(paper: TestPaper): Promise<void> {
   const db = await getDB();
   await db.put('papers', paper);
