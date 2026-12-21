@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   DeveloperNotification,
@@ -29,7 +30,31 @@ import {
   PUBLIC_PAPER_INLINE_LIMIT_BYTES,
   estimateByteSize,
 } from '../utils/cloudSync';
+import {
+  deriveBulkPaperMetadata,
+  formatFileSizeCompact,
+} from '../utils/bulkPaperMeta';
+import { inspectTestPaperJson } from '../utils/paperValidator';
 import { validateAndNormalizePaper } from '../utils/scoring';
+
+type BulkItemStatus = 'ready' | 'uploading' | 'published' | 'error';
+
+interface BulkQueueItem {
+  id: string;
+  filename: string;
+  fileSizeBytes: number;
+  title: string;
+  year: number;
+  session: string;
+  shift: string;
+  shiftLabel: string;
+  questionCount: number;
+  willChunk: boolean;
+  estChunks: number;
+  paper: TestPaper | null;
+  status: BulkItemStatus;
+  error?: string;
+}
 
 interface DeveloperAdminPanelProps {
   adminEmail: string;
@@ -118,6 +143,18 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
   const [parsedPaper, setParsedPaper] = useState<TestPaper | null>(null);
   const [parsedBytes, setParsedBytes] = useState<number>(0);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [bulkQueue, setBulkQueue] = useState<BulkQueueItem[]>([]);
+  const [bulkProgress, setBulkProgress] = useState<{
+    current: number;
+    total: number;
+    activeFile: string;
+  } | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<{
+    published: number;
+    total: number;
+    failed: number;
+  } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Notification post state
@@ -144,28 +181,207 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
   const willChunk = parsedBytes > PUBLIC_PAPER_INLINE_LIMIT_BYTES;
   const estChunks = willChunk ? Math.ceil(parsedBytes / PUBLIC_PAPER_CHUNK_CHARS) : 0;
 
-  const handlePaperFile = async (file: File | undefined) => {
+  const isBulkMode = bulkQueue.length > 0;
+  const readyBulkItems = bulkQueue.filter((item) => item.status === 'ready' && item.paper);
+
+  const clearBulkQueue = () => {
+    setBulkQueue([]);
+    setBulkProgress(null);
+    setBulkSummary(null);
     setFileError(null);
+  };
+
+  const handlePaperFiles = async (fileList: FileList | File[] | null | undefined) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
+
+    setStatus(null);
+    setBulkSummary(null);
+    setBulkProgress(null);
+    setFileError(null);
+
+    // Single file: preserve existing editable Title / Year / Shift form
+    if (files.length === 1) {
+      setBulkQueue([]);
+      setParsedPaper(null);
+      setParsedBytes(0);
+      const file = files[0];
+      try {
+        const text = await file.text();
+        const raw = JSON.parse(text);
+        const normalized = validateAndNormalizePaper(raw);
+        const bytes = estimateByteSize(normalized);
+        setParsedPaper(normalized);
+        setParsedBytes(bytes);
+        if (!paperTitle.trim()) {
+          setPaperTitle(normalized.title || `JEE Main ${year} — ${shiftLabel}`);
+        }
+      } catch (err) {
+        setFileError(err instanceof Error ? err.message : 'Invalid test JSON file.');
+      }
+      return;
+    }
+
+    // Multiple files: upfront validate & enter Bulk Publish Queue mode
     setParsedPaper(null);
     setParsedBytes(0);
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const raw = JSON.parse(text);
-      const normalized = validateAndNormalizePaper(raw);
-      const bytes = estimateByteSize(normalized);
-      setParsedPaper(normalized);
-      setParsedBytes(bytes);
-      if (!paperTitle.trim()) {
-        setPaperTitle(normalized.title || `JEE Main ${year} — ${shiftLabel}`);
+    setBusy(true);
+    setProgressLabel(`Validating ${files.length} files...`);
+
+    const items: BulkQueueItem[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      setProgressLabel(`Validating ${i + 1} of ${files.length}...`);
+      try {
+        const text = await file.text();
+        const check = inspectTestPaperJson(text, file.size);
+        if (!check.ok || !check.normalizedPaper) {
+          const firstErr = check.errors[0];
+          const errMsg = firstErr
+            ? `${firstErr.location}: ${firstErr.message}`
+            : 'Invalid test paper JSON.';
+          items.push({
+            id: `${file.name}-${file.size}-${i}-${Date.now()}`,
+            filename: file.name,
+            fileSizeBytes: file.size,
+            title: file.name.replace(/\.json$/i, ''),
+            year,
+            session: '',
+            shift: '',
+            shiftLabel: shiftLabel.trim() || 'Official Shift',
+            questionCount: 0,
+            willChunk: false,
+            estChunks: 0,
+            paper: null,
+            status: 'error',
+            error: errMsg,
+          });
+          continue;
+        }
+
+        const normalized = check.normalizedPaper;
+        const estimatedBytes = estimateByteSize(normalized);
+        const needsChunk = estimatedBytes > PUBLIC_PAPER_INLINE_LIMIT_BYTES;
+        const chunks = needsChunk ? Math.ceil(estimatedBytes / PUBLIC_PAPER_CHUNK_CHARS) : 0;
+        const derived = deriveBulkPaperMetadata({
+          paper: normalized,
+          filename: file.name,
+          fallbackYear: year,
+          fallbackShiftLabel: shiftLabel,
+          category,
+        });
+
+        items.push({
+          id: `${file.name}-${file.size}-${i}-${Date.now()}`,
+          filename: file.name,
+          fileSizeBytes: estimatedBytes,
+          title: derived.title,
+          year: derived.year,
+          session: derived.session,
+          shift: derived.shift,
+          shiftLabel: derived.shiftLabel,
+          questionCount: normalized.questions.length,
+          willChunk: needsChunk,
+          estChunks: chunks,
+          paper: normalized,
+          status: 'ready',
+        });
+      } catch (err) {
+        items.push({
+          id: `${file.name}-${file.size}-${i}-${Date.now()}`,
+          filename: file.name,
+          fileSizeBytes: file.size,
+          title: file.name.replace(/\.json$/i, ''),
+          year,
+          session: '',
+          shift: '',
+          shiftLabel: shiftLabel.trim() || 'Official Shift',
+          questionCount: 0,
+          willChunk: false,
+          estChunks: 0,
+          paper: null,
+          status: 'error',
+          error: err instanceof Error ? err.message : 'Failed to read file.',
+        });
       }
-    } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Invalid test JSON file.');
     }
+
+    setBulkQueue(items);
+    setBusy(false);
+    setProgressLabel(null);
+  };
+
+  const handleBulkPublish = async () => {
+    const queueSnapshot = bulkQueue;
+    const toPublish = queueSnapshot.filter((item) => item.status === 'ready' && item.paper);
+    if (toPublish.length === 0) return;
+
+    setStatus(null);
+    setBulkSummary(null);
+    setBusy(true);
+
+    let publishedCount = queueSnapshot.filter((item) => item.status === 'published').length;
+    let failedCount = queueSnapshot.filter((item) => item.status === 'error').length;
+
+    for (let i = 0; i < toPublish.length; i++) {
+      const item = toPublish[i];
+      if (!item.paper) continue;
+
+      setBulkProgress({
+        current: i + 1,
+        total: toPublish.length,
+        activeFile: item.filename,
+      });
+      setProgressLabel(`Publishing ${i + 1} of ${toPublish.length}...`);
+      setBulkQueue((prev) =>
+        prev.map((row) => (row.id === item.id ? { ...row, status: 'uploading', error: undefined } : row))
+      );
+
+      try {
+        await onPublishPublicPaper({
+          category,
+          year: item.year,
+          shiftLabel:
+            item.shiftLabel || (category === 'pyq' ? 'Official Shift' : 'Test Series'),
+          title: item.title,
+          badge: paperBadge.trim() || (category === 'pyq' ? 'OFFICIAL' : 'PUBLIC MOCK'),
+          paper: item.paper,
+          alsoNotify,
+          onProgress: (lbl) => setProgressLabel(`${i + 1}/${toPublish.length} · ${lbl}`),
+        });
+        publishedCount += 1;
+        setBulkQueue((prev) =>
+          prev.map((row) => (row.id === item.id ? { ...row, status: 'published' } : row))
+        );
+      } catch (err) {
+        failedCount += 1;
+        const msg = err instanceof Error ? err.message : 'Upload failed.';
+        setBulkQueue((prev) =>
+          prev.map((row) => (row.id === item.id ? { ...row, status: 'error', error: msg } : row))
+        );
+      }
+    }
+
+    const total = queueSnapshot.length;
+    setBulkSummary({ published: publishedCount, total, failed: failedCount });
+    setStatus({
+      type: failedCount > 0 && publishedCount === 0 ? 'error' : 'success',
+      text:
+        failedCount > 0
+          ? `Published ${publishedCount} of ${total} papers (${failedCount} failed).`
+          : `Published ${publishedCount} of ${total} papers to ${category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud'}.`,
+    });
+    setBulkProgress(null);
+    setProgressLabel(null);
+    setBusy(false);
   };
 
   const handlePublishSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBulkMode) {
+      await handleBulkPublish();
+      return;
+    }
     setStatus(null);
     if (!parsedPaper) {
       setStatus({ type: 'error', text: 'Upload a valid test paper .json file first.' });
@@ -393,11 +609,12 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-xs font-semibold text-[#64748B]">
-              Year
+              {isBulkMode ? 'Fallback Year' : 'Year'}
               <select
                 value={year}
+                disabled={busy}
                 onChange={(e) => setYear(Number(e.target.value))}
-                className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A]"
+                className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-base sm:text-sm text-[#0F172A] disabled:opacity-60"
               >
                 {ADMIN_YEARS.map((y) => (
                   <option key={y} value={y}>
@@ -410,8 +627,9 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               Badge
               <select
                 value={paperBadge}
+                disabled={busy}
                 onChange={(e) => setPaperBadge(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A]"
+                className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-base sm:text-sm text-[#0F172A] disabled:opacity-60"
               >
                 <option value="OFFICIAL">OFFICIAL</option>
                 <option value="TEST SERIES">TEST SERIES</option>
@@ -423,63 +641,254 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             </label>
           </div>
 
-          <label className="block text-xs font-semibold text-[#64748B]">
-            {category === 'pyq' ? 'Shift Label' : 'Series / Subtitle'}
-            <input
-              type="text"
-              value={shiftLabel}
-              onChange={(e) => setShiftLabel(e.target.value)}
-              placeholder={category === 'pyq' ? 'e.g. Jan Shift 1' : 'e.g. Full Syllabus Mock'}
-              className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-sm text-[#0F172A]"
-            />
-          </label>
+          {!isBulkMode && (
+            <>
+              <label className="block text-xs font-semibold text-[#64748B]">
+                {category === 'pyq' ? 'Shift Label' : 'Series / Subtitle'}
+                <input
+                  type="text"
+                  value={shiftLabel}
+                  onChange={(e) => setShiftLabel(e.target.value)}
+                  placeholder={category === 'pyq' ? 'e.g. Jan Shift 1' : 'e.g. Full Syllabus Mock'}
+                  className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm text-[#0F172A]"
+                />
+              </label>
 
-          <label className="block text-xs font-semibold text-[#64748B]">
-            Display Title
-            <input
-              type="text"
-              required
-              value={paperTitle}
-              onChange={(e) => setPaperTitle(e.target.value)}
-              placeholder={category === 'pyq' ? 'e.g. JEE Main 2026 — Jan Shift 1' : 'e.g. GTM-34 Full Mock'}
-              className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-sm text-[#0F172A]"
-            />
-          </label>
+              <label className="block text-xs font-semibold text-[#64748B]">
+                Display Title
+                <input
+                  type="text"
+                  required
+                  value={paperTitle}
+                  onChange={(e) => setPaperTitle(e.target.value)}
+                  placeholder={category === 'pyq' ? 'e.g. JEE Main 2026 — Jan Shift 1' : 'e.g. GTM-34 Full Mock'}
+                  className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm text-[#0F172A]"
+                />
+              </label>
+            </>
+          )}
 
-          <div>
+          {/* File Picker & Dropzone (Single or Multi-File) */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!busy) setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              if (busy) return;
+              void handlePaperFiles(e.dataTransfer.files);
+            }}
+          >
             <input
               ref={fileRef}
               type="file"
+              multiple
               accept=".json,application/json"
               className="hidden"
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => {
-                const f = e.target.files?.[0];
+                const files = e.target.files ? Array.from(e.target.files) : [];
                 e.target.value = '';
-                void handlePaperFile(f);
+                void handlePaperFiles(files);
               }}
             />
             <button
               type="button"
+              disabled={busy}
               onClick={() => fileRef.current?.click()}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#93C5FD] bg-[#F8FBFF] px-4 py-3 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#EFF6FF]"
+              className={`flex min-h-[52px] w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed px-4 py-3 text-center text-xs font-semibold transition-colors disabled:opacity-60 ${
+                isDragging
+                  ? 'border-[#1E3A8A] bg-[#EFF6FF] text-[#1E3A8A]'
+                  : 'border-[#93C5FD] bg-[#F8FBFF] text-[#2563EB] hover:bg-[#EFF6FF]'
+              }`}
             >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              {parsedPaper ? 'Replace Test Paper (.json)' : 'Choose Any CBT Paper (.json)'}
+              <span className="inline-flex items-center gap-2">
+                <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {isBulkMode
+                  ? 'Replace Selection (Pick 1 or Multiple .json)'
+                  : parsedPaper
+                    ? 'Replace or Select Multiple (.json)'
+                    : 'Choose or Drop 1 or Multiple Papers (.json)'}
+              </span>
+              <span className="text-[10px] font-medium text-[#64748B]">
+                Select 2+ files to open the Bulk Publish Queue with auto-detected metadata
+              </span>
             </button>
+
             {fileError && <p className="mt-1.5 text-xs font-medium text-[#DC2626]">{fileError}</p>}
-            {parsedPaper && (
+
+            {/* Single-file ready summary */}
+            {!isBulkMode && parsedPaper && (
               <div className="mt-2 flex items-center gap-2 rounded-xl bg-[#ECFDF5] px-3 py-2 text-xs text-[#065F46]">
                 <FileJson2 className="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
-                <span className="truncate font-medium">
+                <span className="min-w-0 truncate font-medium">
                   Ready: {parsedPaper.questions.length} Qs ·{' '}
                   {parsedPaper.durationMinutes ? `${parsedPaper.durationMinutes} min` : 'Untimed'} ·{' '}
-                  {parsedPaper.totalMarks} marks ·{' '}
-                  {parsedBytes >= 1024 * 1024
-                    ? `${(parsedBytes / (1024 * 1024)).toFixed(2)} MB`
-                    : `${(parsedBytes / 1024).toFixed(0)} KB`}
+                  {parsedPaper.totalMarks} marks · {formatFileSizeCompact(parsedBytes)}
                   {willChunk ? ` · Auto-chunked (${estChunks} parts)` : ''}
                 </span>
+              </div>
+            )}
+
+            {/* Bulk Publish Queue View */}
+            {isBulkMode && (
+              <div className="mt-3 min-w-0 space-y-2.5 rounded-2xl border border-[#DCE5F2] bg-[#F8FBFF] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#0F172A]">
+                      Bulk Publish Queue ({bulkQueue.length} files)
+                    </p>
+                    <p className="text-[10px] text-[#64748B]">
+                      {readyBulkItems.length} ready ·{' '}
+                      {bulkQueue.filter((i) => i.status === 'published').length} published ·{' '}
+                      {bulkQueue.filter((i) => i.status === 'error').length} error
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={clearBulkQueue}
+                    className="shrink-0 rounded-lg border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-50"
+                  >
+                    Clear Queue
+                  </button>
+                </div>
+
+                {/* Live Sequential Progress Bar */}
+                {bulkProgress && (
+                  <div className="space-y-1.5 rounded-xl border border-[#BFDBFE] bg-white p-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#1E3A8A]">
+                      <span className="truncate">
+                        Publishing {bulkProgress.current} of {bulkProgress.total}…
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums">
+                        {Math.round((bulkProgress.current / bulkProgress.total) * 100)}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                      <div
+                        className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                        style={{
+                          width: `${Math.min(100, Math.round((bulkProgress.current / bulkProgress.total) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="truncate text-[10px] text-[#64748B]">{bulkProgress.activeFile}</p>
+                  </div>
+                )}
+
+                {/* Completion Summary Banner */}
+                {bulkSummary && !bulkProgress && (
+                  <div
+                    role="status"
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      bulkSummary.failed > 0 && bulkSummary.published === 0
+                        ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+                        : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+                    }`}
+                  >
+                    <span>
+                      Published {bulkSummary.published} of {bulkSummary.total} papers
+                      {bulkSummary.failed > 0 ? ` · ${bulkSummary.failed} failed` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearBulkQueue}
+                      className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] shadow-2xs hover:bg-[#F8FAFC]"
+                    >
+                      Clear Queue
+                    </button>
+                  </div>
+                )}
+
+                {/* Queue Rows (Mobile-Safe, Zero Horizontal Overflow) */}
+                <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+                  {bulkQueue.map((item) => (
+                    <div
+                      key={item.id}
+                      className="min-w-0 rounded-xl border border-[#E6ECF5] bg-white px-3 py-2 space-y-1"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-[#0F172A]">{item.title}</p>
+                          <p className="truncate text-[10px] text-[#64748B]">{item.filename}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {item.status === 'ready' && (
+                            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-bold text-[#2563EB]">
+                              Ready
+                            </span>
+                          )}
+                          {item.status === 'uploading' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#B45309]">
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                              Uploading…
+                            </span>
+                          )}
+                          {item.status === 'published' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-bold text-[#047857]">
+                              <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                              Published
+                            </span>
+                          )}
+                          {item.status === 'error' && (
+                            <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-bold text-[#DC2626]">
+                              Error
+                            </span>
+                          )}
+                          {!busy && item.status !== 'uploading' && (
+                            <button
+                              type="button"
+                              aria-label={`Remove ${item.filename}`}
+                              onClick={() =>
+                                setBulkQueue((prev) => prev.filter((row) => row.id !== item.id))
+                              }
+                              className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#475569]"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-[#475569]">
+                        <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono">
+                          {item.year}
+                        </span>
+                        {item.session && (
+                          <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5">
+                            {item.session}
+                          </span>
+                        )}
+                        {item.shiftLabel && (
+                          <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 truncate max-w-[140px]">
+                            {item.shiftLabel}
+                          </span>
+                        )}
+                        {item.questionCount > 0 && (
+                          <span className="font-mono">{item.questionCount} Qs</span>
+                        )}
+                        <span className="font-mono text-[#64748B]">
+                          {formatFileSizeCompact(item.fileSizeBytes)}
+                        </span>
+                        {item.willChunk && (
+                          <span className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-1.5 py-0.5 font-bold text-[#B45309]">
+                            Auto-chunked ({item.estChunks})
+                          </span>
+                        )}
+                      </div>
+
+                      {item.status === 'error' && item.error && (
+                        <p className="break-words text-[10px] font-medium text-[#DC2626]">
+                          Error: {item.error}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -491,20 +900,29 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               onChange={(e) => setAlsoNotify(e.target.checked)}
               className="h-4 w-4 rounded border-[#CBD5E1] accent-[#2563EB]"
             />
-            Also post a Developer Notification
+            <span>
+              Also post a Developer Notification
+              {isBulkMode ? ' (1 per published paper)' : ''}
+            </span>
           </label>
 
           <button
             type="submit"
-            disabled={busy || !parsedPaper || !emailVerified}
+            disabled={
+              busy ||
+              !emailVerified ||
+              (isBulkMode ? readyBulkItems.length === 0 : !parsedPaper)
+            }
             className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             {progressLabel
               ? progressLabel
-              : category === 'pyq'
-                ? 'Publish to Tests → PYQs'
-                : 'Publish to Public Papers'}
+              : isBulkMode
+                ? `Publish All (${readyBulkItems.length})`
+                : category === 'pyq'
+                  ? 'Publish to Tests → PYQs'
+                  : 'Publish to Public Papers'}
           </button>
         </form>
       )}

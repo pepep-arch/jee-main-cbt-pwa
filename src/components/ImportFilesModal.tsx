@@ -17,7 +17,18 @@ import {
   type OfflineValidationResult,
   type PaperValidationResult,
 } from '../utils/paperValidator';
+import { formatFileSizeCompact } from '../utils/bulkPaperMeta';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+
+interface BatchImportRow {
+  id: string;
+  filename: string;
+  fileSizeBytes: number;
+  title: string;
+  meta: string;
+  status: 'validating' | 'importing' | 'imported' | 'error';
+  error?: string;
+}
 
 export interface ImportActionResult {
   ok: boolean;
@@ -53,6 +64,19 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [paperCheck, setPaperCheck] = useState<PaperValidationResult | null>(null);
   const [offlineCheck, setOfflineCheck] = useState<OfflineValidationResult | null>(null);
+  const [batchRows, setBatchRows] = useState<BatchImportRow[]>([]);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    imported: number;
+    failed: number;
+    activeFile: string;
+  } | null>(null);
+  const [batchSummary, setBatchSummary] = useState<{
+    imported: number;
+    total: number;
+    failed: number;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   useBodyScrollLock(true);
 
@@ -74,36 +98,199 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
     setStagedFile(null);
     setPaperCheck(null);
     setOfflineCheck(null);
+    setBatchRows([]);
+    setBatchProgress(null);
+    setBatchSummary(null);
     setLocalError(null);
   };
 
-  const handleFileSelected = async (file: File | undefined) => {
-    if (!file) return;
-    setLocalError(null);
+  const handleFilesSelected = async (fileList: FileList | File[] | null | undefined) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
+
+    // Single file: preserve existing live validation preview + Confirm & Import flow
+    if (files.length === 1) {
+      const file = files[0];
+      setBatchRows([]);
+      setBatchProgress(null);
+      setBatchSummary(null);
+      setLocalError(null);
+      setPaperCheck(null);
+      setOfflineCheck(null);
+      setStagedFile(file);
+      setBusy(true);
+      const sizeMb = file.size / (1024 * 1024);
+      setBusyLabel(
+        sizeMb >= 0.4
+          ? `Validating ${file.name} (${sizeMb.toFixed(1)} MB)...`
+          : 'Validating JSON...'
+      );
+      try {
+        const text = await file.text();
+        if (mode === 'paper') {
+          setPaperCheck(inspectTestPaperJson(text, file.size));
+        } else {
+          setOfflineCheck(inspectOfflineAnalysisJson(text, file.size));
+        }
+      } catch (err) {
+        setLocalError(
+          err instanceof Error ? err.message : 'Could not read or parse the selected JSON file.'
+        );
+        setStagedFile(null);
+      } finally {
+        setBusy(false);
+        setBusyLabel('Validating...');
+      }
+      return;
+    }
+
+    // Batch (2+ files): validate and import all selected .json files sequentially
+    setStagedFile(null);
     setPaperCheck(null);
     setOfflineCheck(null);
-    setStagedFile(file);
+    setLocalError(null);
+    setBatchSummary(null);
+
+    const initialRows: BatchImportRow[] = files.map((f, idx) => ({
+      id: `${f.name}-${f.size}-${idx}-${Date.now()}`,
+      filename: f.name,
+      fileSizeBytes: f.size,
+      title: f.name.replace(/\.json$/i, ''),
+      meta: '',
+      status: 'validating',
+    }));
+    setBatchRows(initialRows);
     setBusy(true);
-    const sizeMb = file.size / (1024 * 1024);
-    setBusyLabel(
-      sizeMb >= 0.4 ? `Validating ${file.name} (${sizeMb.toFixed(1)} MB)...` : 'Validating JSON...'
-    );
-    try {
-      const text = await file.text();
-      if (mode === 'paper') {
-        setPaperCheck(inspectTestPaperJson(text, file.size));
-      } else {
-        setOfflineCheck(inspectOfflineAnalysisJson(text, file.size));
+
+    let importedCount = 0;
+    let failedCount = 0;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const rowId = initialRows[i].id;
+      const unitLabel = mode === 'paper' ? 'papers' : 'analyses';
+      setBusyLabel(`Importing ${i + 1} / ${files.length} ${unitLabel}...`);
+      setBatchProgress({
+        current: i + 1,
+        total: files.length,
+        imported: importedCount,
+        failed: failedCount,
+        activeFile: file.name,
+      });
+
+      try {
+        const text = await file.text();
+        if (mode === 'paper') {
+          const check = inspectTestPaperJson(text, file.size);
+          if (!check.ok || !check.preview) {
+            failedCount += 1;
+            const firstErr = check.errors[0];
+            const errMsg = firstErr
+              ? `${firstErr.location}: ${firstErr.message}`
+              : 'Invalid test paper JSON.';
+            setBatchRows((prev) =>
+              prev.map((row) =>
+                row.id === rowId ? { ...row, status: 'error', error: errMsg } : row
+              )
+            );
+            continue;
+          }
+
+          setBatchRows((prev) =>
+            prev.map((row) =>
+              row.id === rowId
+                ? {
+                    ...row,
+                    title: check.preview?.title || row.title,
+                    meta: `${check.preview?.questionCount ?? 0} Qs`,
+                    status: 'importing',
+                  }
+                : row
+            )
+          );
+
+          const result = await onImportTestPaper(file);
+          if (result && result.ok === false) {
+            failedCount += 1;
+            setBatchRows((prev) =>
+              prev.map((row) =>
+                row.id === rowId
+                  ? { ...row, status: 'error', error: result.error || 'Import failed.' }
+                  : row
+              )
+            );
+          } else {
+            importedCount += 1;
+            setBatchRows((prev) =>
+              prev.map((row) => (row.id === rowId ? { ...row, status: 'imported' } : row))
+            );
+          }
+        } else {
+          const check = inspectOfflineAnalysisJson(text, file.size);
+          if (!check.ok || !check.preview) {
+            failedCount += 1;
+            const firstErr = check.errors[0];
+            const errMsg = firstErr
+              ? `${firstErr.location}: ${firstErr.message}`
+              : 'Invalid offline analysis JSON.';
+            setBatchRows((prev) =>
+              prev.map((row) =>
+                row.id === rowId ? { ...row, status: 'error', error: errMsg } : row
+              )
+            );
+            continue;
+          }
+
+          setBatchRows((prev) =>
+            prev.map((row) =>
+              row.id === rowId
+                ? {
+                    ...row,
+                    title: check.preview?.title || row.title,
+                    meta: `${check.preview?.totalScore ?? 0}/${check.preview?.maxMarks ?? 0}`,
+                    status: 'importing',
+                  }
+                : row
+            )
+          );
+
+          const result = await onImportOfflineAnalysis(file);
+          if (result && result.ok === false) {
+            failedCount += 1;
+            setBatchRows((prev) =>
+              prev.map((row) =>
+                row.id === rowId
+                  ? { ...row, status: 'error', error: result.error || 'Import failed.' }
+                  : row
+              )
+            );
+          } else {
+            importedCount += 1;
+            setBatchRows((prev) =>
+              prev.map((row) => (row.id === rowId ? { ...row, status: 'imported' } : row))
+            );
+          }
+        }
+      } catch (err) {
+        failedCount += 1;
+        setBatchRows((prev) =>
+          prev.map((row) =>
+            row.id === rowId
+              ? {
+                  ...row,
+                  status: 'error',
+                  error: err instanceof Error ? err.message : 'Failed to import file.',
+                }
+              : row
+          )
+        );
       }
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'Could not read or parse the selected JSON file.'
-      );
-      setStagedFile(null);
-    } finally {
-      setBusy(false);
-      setBusyLabel('Validating...');
     }
+
+    setBatchSummary({ imported: importedCount, total: files.length, failed: failedCount });
+    setBatchProgress(null);
+    setBusy(false);
+    setBusyLabel('Validating...');
   };
 
   const handleConfirmImport = async () => {
@@ -154,16 +341,19 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
         <input
           ref={fileInputRef}
           type="file"
+          multiple
           accept=".json,application/json,text/json"
           className="hidden"
           aria-label={
-            mode === 'paper' ? 'Choose test paper JSON file' : 'Choose offline analysis JSON file'
+            mode === 'paper'
+              ? 'Choose test paper JSON file or files'
+              : 'Choose offline analysis JSON file or files'
           }
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
-            const f = e.target.files?.[0];
+            const files = e.target.files ? Array.from(e.target.files) : [];
             e.target.value = '';
-            void handleFileSelected(f);
+            void handleFilesSelected(files);
           }}
         />
 
@@ -231,8 +421,114 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
             </button>
           </div>
 
-          {/* Live Validation Preview when a file is selected */}
-          {activeCheck ? (
+          {/* Batch Import Results View when 2+ files are selected/dropped */}
+          {batchRows.length > 0 ? (
+            <div className="mt-4 space-y-3">
+              {/* Progress Bar during sequential batch import */}
+              {batchProgress && (
+                <div className="space-y-2 rounded-2xl border border-[#BFDBFE] bg-[#F8FBFF] p-3.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#1E3A8A]">
+                    <span className="truncate">
+                      Importing {batchProgress.current} / {batchProgress.total}{' '}
+                      {mode === 'paper' ? 'papers' : 'analyses'}…
+                    </span>
+                    <span className="shrink-0 font-mono tabular-nums">
+                      {Math.round((batchProgress.current / batchProgress.total) * 100)}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                    <div
+                      className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                      style={{
+                        width: `${Math.min(100, Math.round((batchProgress.current / batchProgress.total) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="truncate text-[11px] text-[#64748B]">{batchProgress.activeFile}</p>
+                </div>
+              )}
+
+              {/* Completion Summary Banner */}
+              {batchSummary && !batchProgress && (
+                <div
+                  role="status"
+                  className={`flex items-start gap-2.5 rounded-2xl border p-4 ${
+                    batchSummary.failed > 0 && batchSummary.imported === 0
+                      ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+                      : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+                  }`}
+                >
+                  {batchSummary.failed > 0 && batchSummary.imported === 0 ? (
+                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#059669]" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold">
+                      Imported {batchSummary.imported} / {batchSummary.total}{' '}
+                      {mode === 'paper' ? 'papers' : 'analyses'}
+                    </p>
+                    <p className="text-xs opacity-85">
+                      {batchSummary.failed > 0
+                        ? `${batchSummary.failed} failed validation or import. Review errors below.`
+                        : 'All selected files were validated and saved locally.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Per-File Status Rows */}
+              <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+                {batchRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="min-w-0 rounded-xl border border-[#E6ECF5] bg-white px-3 py-2 space-y-0.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-[#0F172A]">{row.title}</p>
+                        <p className="truncate text-[10px] text-[#64748B]">
+                          {row.filename}
+                          {row.meta ? ` · ${row.meta}` : ''} ·{' '}
+                          {formatFileSizeCompact(row.fileSizeBytes)}
+                        </p>
+                      </div>
+                      <span className="shrink-0">
+                        {row.status === 'validating' && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10px] font-bold text-[#475569]">
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                            Checking
+                          </span>
+                        )}
+                        {row.status === 'importing' && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#B45309]">
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                            Importing
+                          </span>
+                        )}
+                        {row.status === 'imported' && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-bold text-[#047857]">
+                            <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                            Imported
+                          </span>
+                        )}
+                        {row.status === 'error' && (
+                          <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-bold text-[#DC2626]">
+                            Error
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {row.status === 'error' && row.error && (
+                      <p className="break-words text-[10px] font-medium text-[#DC2626]">
+                        {row.error}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : activeCheck ? (
             <div className="mt-4 space-y-3">
               <div
                 className={`rounded-2xl border p-4 ${
@@ -434,8 +730,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                 e.preventDefault();
                 setIsDragging(false);
                 if (busy) return;
-                const f = e.dataTransfer.files?.[0];
-                void handleFileSelected(f);
+                void handleFilesSelected(e.dataTransfer.files);
               }}
               className={`mt-5 flex flex-col items-center rounded-3xl border-2 border-dashed px-5 py-8 text-center transition-colors ${
                 isDragging
@@ -454,13 +749,13 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                 {busy
                   ? 'Validating JSON schema...'
                   : mode === 'paper'
-                    ? 'Select Test Paper (.json)'
+                    ? 'Select Test Paper(s) (.json)'
                     : 'Select Offline Analysis (.json)'}
               </h3>
               <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-[#64748B]">
                 {mode === 'paper'
-                  ? 'Preview question count, subjects, marks, percentile table, and schema warnings before importing.'
-                  : 'Validate coaching or pen-and-paper test JSON before adding it to your charts.'}
+                  ? 'Pick 1 file to preview schema details, or select multiple .json files to validate & import them in one batch.'
+                  : 'Validate coaching or pen-and-paper test JSON (supports single or multi-file batch import).'}
               </p>
 
               <button
@@ -478,7 +773,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                 ) : (
                   <FileJson2 className="h-4 w-4" aria-hidden="true" />
                 )}
-                {busy ? busyLabel : 'Choose .json File'}
+                {busy ? busyLabel : 'Choose .json File(s)'}
               </button>
             </div>
           )}
@@ -494,7 +789,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           )}
 
           {/* One-Time-Only First-Time Guide Sample Templates Banner */}
-          {showSampleTemplatesBanner && !activeCheck && (
+          {showSampleTemplatesBanner && !activeCheck && batchRows.length === 0 && (
             <div className="mt-4 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] p-4">
               <div className="flex items-start justify-between gap-2">
                 <span className="rounded-md bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-bold tracking-wide text-[#B45309]">
@@ -544,7 +839,36 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
 
         {/* Sticky Action Footer */}
         <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-          {canConfirmImport ? (
+          {batchRows.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  clearPreview();
+                  fileInputRef.current?.click();
+                }}
+                className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[#DCE5F2] bg-white px-4 py-2.5 text-sm font-semibold text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:opacity-60"
+              >
+                Import More
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onClose}
+                className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_-6px_rgba(37,99,235,0.55)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-65"
+              >
+                {busy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    {busyLabel}
+                  </>
+                ) : (
+                  'Done'
+                )}
+              </button>
+            </div>
+          ) : canConfirmImport ? (
             <button
               type="button"
               disabled={busy}
@@ -578,7 +902,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
               ) : (
                 <FileJson2 className="h-4 w-4" aria-hidden="true" />
               )}
-              {busy ? busyLabel : 'Choose .json File'}
+              {busy ? busyLabel : 'Choose .json File(s)'}
             </button>
           )}
         </div>
