@@ -306,10 +306,10 @@ export const TestsView: React.FC<TestsViewProps> = ({
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
             {pyqCatalogIsLive
-              ? 'Official shift papers synced live + cached offline'
+              ? 'Official previous year papers, available offline'
               : hasAnyPyqs
-                ? 'Official shift papers ready to open & cache offline'
-                : 'No live papers synced yet'}
+                ? 'Official previous year papers, available offline'
+                : 'No live papers available yet'}
           </p>
         </div>
 
@@ -594,7 +594,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
           </h2>
           <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[#64748B]">
             {cloudSignedIn
-              ? `Synced as ${cloudEmail ?? 'your account'}. Your papers, attempts, starred notes, and offline analyses stay backed up in Firestore.`
+              ? `Synced as ${cloudEmail ?? 'your account'}. Your papers, attempts, starred notes, and offline analyses stay backed up in cloud backup.`
               : 'Optional: sign in inside Profile with Email & Password or Google to back up your personal papers and attempts across devices.'}
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">

@@ -379,7 +379,7 @@ export default function App() {
         if (mounted) {
           setFeedback({
             type: 'error',
-            text: err instanceof Error ? err.message : 'Failed to initialize IndexedDB storage.',
+            text: err instanceof Error ? err.message : "Couldn't open storage on this device. Please refresh and try again.",
           });
         }
       } finally {
@@ -552,7 +552,7 @@ export default function App() {
             : '';
         setFeedback({
           type: pushRes.skippedOversized.length > 0 ? 'warning' : 'success',
-          text: `Synced with Firebase: ${pushRes.papersSynced} papers, ${pushRes.attemptsSynced} attempts, ${pushRes.offlineAnalysesSynced} offline tests pushed; ${merged.papersAdded + merged.attemptsAdded + merged.offlineAnalysesAdded} new pulled${skippedNote}.`,
+          text: `Cloud backup synced: ${pushRes.papersSynced} papers, ${pushRes.attemptsSynced} attempts, ${pushRes.offlineAnalysesSynced} offline tests saved; ${merged.papersAdded + merged.attemptsAdded + merged.offlineAnalysesAdded} new pulled${skippedNote}.`,
         });
       } catch (err) {
         setFeedback({
@@ -689,7 +689,7 @@ export default function App() {
 
   const handleSyncCloudNow = useCallback(async () => {
     if (!authUser) {
-      setFeedback({ type: 'warning', text: 'Sign in on the Profile tab to sync with Firebase.' });
+      setFeedback({ type: 'warning', text: 'Sign in on Profile to back up your data.' });
       return;
     }
     await syncWithFirebase(authUser, { storageMode: 'cloud' });
@@ -743,7 +743,7 @@ export default function App() {
       }
       setFeedback({
         type: 'success',
-        text: `Published "${entry.title}" to ${entry.category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud'}${entry.isChunked ? ` (${entry.chunkCount} chunks)` : ''}.`,
+        text: `Published "${entry.title}" to ${entry.category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud'}${entry.isChunked ? ` (${entry.chunkCount} parts)` : ''}.`,
       });
     },
     [authUser]
@@ -770,7 +770,7 @@ export default function App() {
   const handleDeletePyq = useCallback(async (pyqId: string) => {
     await deletePublicPyq(pyqId);
     setPyqCatalog((prev) => prev.filter((item) => item.id !== pyqId));
-    setFeedback({ type: 'success', text: 'Deleted PYQ from live Firestore catalog.' });
+    setFeedback({ type: 'success', text: 'Paper removed.' });
   }, []);
 
   const handlePublishNotification = useCallback(
@@ -787,7 +787,7 @@ export default function App() {
   const handleDeleteNotification = useCallback(async (notifId: string) => {
     await deleteDeveloperNotification(notifId);
     setNotifications((prev) => prev.filter((n) => n.id !== notifId));
-    setFeedback({ type: 'success', text: 'Removed developer notification.' });
+    setFeedback({ type: 'success', text: 'Announcement removed.' });
   }, []);
 
   const handleSubmitUserRequest = useCallback(
@@ -847,7 +847,7 @@ export default function App() {
       });
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Invalid JSON file.';
+      const msg = err instanceof Error ? err.message : 'Invalid paper file.';
       setFeedback({
         type: 'error',
         text: `Import failed: ${msg}`,
@@ -870,7 +870,7 @@ export default function App() {
       });
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Invalid JSON file.';
+      const msg = err instanceof Error ? err.message : 'Invalid analysis file.';
       setFeedback({
         type: 'error',
         text: `Offline analysis import failed: ${msg}`,
@@ -1171,7 +1171,7 @@ export default function App() {
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: `Analysis import failed: ${err instanceof Error ? err.message : 'Invalid JSON.'}`,
+        text: `Analysis import failed: ${err instanceof Error ? err.message : 'Invalid file.'}`,
       });
     }
   };

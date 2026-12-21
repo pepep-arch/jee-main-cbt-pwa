@@ -400,7 +400,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             <h2 className="text-base font-bold text-slate-900">2. Timer Mode</h2>
           </div>
           <p className="mt-1.5 text-sm text-slate-600">
-            Use the duration specified in the JSON file or override it for focused practice.
+            Use the duration set in the paper or override it for focused practice.
           </p>
 
           <div
@@ -419,7 +419,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                   : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="text-sm font-bold text-slate-900">Use JSON Default</span>
+              <span className="text-sm font-bold text-slate-900">Use Paper Default</span>
               <span className="mt-1 text-xs text-slate-600">
                 {defaultIsUntimed
                   ? 'Untimed stopwatch mode from test file.'
@@ -665,7 +665,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             </h2>
           </div>
           <p className="mt-1.5 text-sm text-slate-600">
-            Select an exam integrity mode before proceeding. Both modes save your answers and telemetry continuously to IndexedDB.
+            Select an exam integrity mode before proceeding. Both modes save your answers and progress continuously on this device.
           </p>
 
           <div

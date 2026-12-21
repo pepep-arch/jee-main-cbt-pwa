@@ -72,7 +72,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
 
       {points.length === 0 ? (
         <div className="flex h-44 items-center justify-center rounded-2xl bg-[#F8FAFC] px-4 text-center text-xs text-[#64748B]">
-          No tests match this filter yet. Take a CBT mock or import an Offline Analysis JSON.
+          No tests match this filter yet. Take a CBT mock or import an Offline Analysis file.
         </div>
       ) : (
         <div className="space-y-1.5">

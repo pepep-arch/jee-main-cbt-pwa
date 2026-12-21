@@ -122,8 +122,8 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
       const sizeMb = file.size / (1024 * 1024);
       setBusyLabel(
         sizeMb >= 0.4
-          ? `Validating ${file.name} (${sizeMb.toFixed(1)} MB)...`
-          : 'Validating JSON...'
+          ? `Checking ${file.name} (${sizeMb.toFixed(1)} MB)...`
+          : 'Checking file...'
       );
       try {
         const text = await file.text();
@@ -134,12 +134,12 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
         }
       } catch (err) {
         setLocalError(
-          err instanceof Error ? err.message : 'Could not read or parse the selected JSON file.'
+          err instanceof Error ? err.message : 'Could not read the selected file.'
         );
         setStagedFile(null);
       } finally {
         setBusy(false);
-        setBusyLabel('Validating...');
+        setBusyLabel('Checking...');
       }
       return;
     }
@@ -187,7 +187,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
             const firstErr = check.errors[0];
             const errMsg = firstErr
               ? `${firstErr.location}: ${firstErr.message}`
-              : 'Invalid test paper JSON.';
+              : 'Invalid test paper file.';
             setBatchRows((prev) =>
               prev.map((row) =>
                 row.id === rowId ? { ...row, status: 'error', error: errMsg } : row
@@ -232,7 +232,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
             const firstErr = check.errors[0];
             const errMsg = firstErr
               ? `${firstErr.location}: ${firstErr.message}`
-              : 'Invalid offline analysis JSON.';
+              : 'Invalid offline analysis file.';
             setBatchRows((prev) =>
               prev.map((row) =>
                 row.id === rowId ? { ...row, status: 'error', error: errMsg } : row
@@ -304,13 +304,13 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           ? await onImportTestPaper(stagedFile)
           : await onImportOfflineAnalysis(stagedFile);
       if (result && result.ok === false) {
-        setLocalError(result.error || 'Import failed. Check your JSON file and try again.');
+        setLocalError(result.error || 'Import failed. Check your file and try again.');
         return;
       }
       onClose();
     } catch (err) {
       setLocalError(
-        err instanceof Error ? err.message : 'Could not save the selected JSON file.'
+        err instanceof Error ? err.message : 'Could not save the selected file.'
       );
     } finally {
       setBusy(false);
@@ -346,8 +346,8 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
           className="hidden"
           aria-label={
             mode === 'paper'
-              ? 'Choose test paper JSON file or files'
-              : 'Choose offline analysis JSON file or files'
+              ? 'Choose test paper file or files'
+              : 'Choose offline analysis file or files'
           }
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
@@ -550,7 +550,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                           activeCheck.ok ? 'text-[#065F46]' : 'text-[#991B1B]'
                         }`}
                       >
-                        {activeCheck.ok ? 'Valid JSON — Ready to Import' : 'Validation Failed'}
+                        {activeCheck.ok ? 'Valid File — Ready to Import' : 'Check Failed'}
                       </p>
                       <p className="truncate text-xs text-[#475569]">
                         {stagedFile?.name} · {(activeCheck.fileSizeBytes / 1024).toFixed(1)} KB
@@ -747,15 +747,15 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
               </div>
               <h3 className="mt-3 font-display text-lg font-bold text-[#0F172A]">
                 {busy
-                  ? 'Validating JSON schema...'
+                  ? 'Checking file...'
                   : mode === 'paper'
                     ? 'Select Test Paper(s) (.json)'
                     : 'Select Offline Analysis (.json)'}
               </h3>
               <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-[#64748B]">
                 {mode === 'paper'
-                  ? 'Pick 1 file to preview schema details, or select multiple .json files to validate & import them in one batch.'
-                  : 'Validate coaching or pen-and-paper test JSON (supports single or multi-file batch import).'}
+                  ? 'Choose a file to preview it, or select multiple files to import them all at once.'
+                  : 'Check and import coaching or pen-and-paper test files (single or multiple at once).'}
               </p>
 
               <button

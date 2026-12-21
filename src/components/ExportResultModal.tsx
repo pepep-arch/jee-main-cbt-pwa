@@ -91,8 +91,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
               <strong className="block text-slate-900">
                 Include question text &amp; solutions for AI review
               </strong>
-              Off by default to keep lightweight telemetry exports compact. Enable to export a
-              self-contained JSON file with full question stems, MCQ options, and solutions.
+              Off by default to keep exported files small. Enable to include full question stems, MCQ options, and solutions.
             </span>
           </label>
         </div>
@@ -136,7 +135,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172D6E]"
           >
             <FileDown className="h-3.5 w-3.5" />
-            Download JSON
+            Download File
           </button>
         </div>
       </div>

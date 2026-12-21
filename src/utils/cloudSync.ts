@@ -1235,7 +1235,7 @@ export async function publishPublicPaper(params: {
 
   if (shouldChunk) {
     for (let i = 0; i < chunks.length; i += 1) {
-      onProgress?.(`Uploading chunk ${i + 1}/${chunks.length}...`);
+      onProgress?.(`Uploading part ${i + 1}/${chunks.length}...`);
       const chunkPath = `public_papers/${paperId}/chunks/${i}`;
       try {
         await withWriteTimeout(
@@ -1245,7 +1245,7 @@ export async function publishPublicPaper(params: {
             uploadedBy: user.uid,
             createdAt: serverTimestamp(),
           }),
-          `chunk ${i + 1}/${chunks.length}`
+          `part ${i + 1}/${chunks.length}`
         );
       } catch (error) {
         handleFirestoreError(enrichFirestoreErrorMessage(error), OperationType.CREATE, chunkPath);
@@ -1253,7 +1253,7 @@ export async function publishPublicPaper(params: {
     }
   }
 
-  onProgress?.('Saving paper metadata...');
+  onProgress?.('Saving paper...');
   const metaPath = `public_papers/${paperId}`;
   try {
     await withWriteTimeout(
@@ -1278,7 +1278,7 @@ export async function publishPublicPaper(params: {
         publishedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }),
-      `paper metadata "${cleanTitle}"`
+      `paper "${cleanTitle}"`
     );
   } catch (error) {
     handleFirestoreError(enrichFirestoreErrorMessage(error), OperationType.CREATE, metaPath);

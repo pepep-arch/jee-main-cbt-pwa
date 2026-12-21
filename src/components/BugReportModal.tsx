@@ -18,6 +18,7 @@ import { SUPPORT_EMAIL, buildBugReportMailto } from '../utils/bugReportEmail';
 
 export const BUG_REPORT_CATEGORIES: ReadonlyArray<{
   id: BugReportCategory;
+  label?: string;
   hint: string;
 }> = [
   {
@@ -38,7 +39,8 @@ export const BUG_REPORT_CATEGORIES: ReadonlyArray<{
   },
   {
     id: 'Import / Export JSON',
-    hint: 'Test paper, Result JSON, Analysis JSON, or Backup/Restore issue',
+    label: 'Import / Export Files',
+    hint: 'Test paper, Result file, Analysis file, or Backup/Restore issue',
   },
   {
     id: 'UI / Layout',
@@ -240,7 +242,9 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 sm:text-sm">{cat.id}</p>
+                        <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                          {cat.label ?? cat.id}
+                        </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">{cat.hint}</p>
                       </div>
                       <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
@@ -258,7 +262,8 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                 <div className="min-w-0">
                   <p className="text-[11px] font-medium text-blue-700">Selected Category</p>
                   <p className="truncate text-xs font-bold text-[#1E3A8A] sm:text-sm">
-                    {selectedCategory}
+                    {BUG_REPORT_CATEGORIES.find((c) => c.id === selectedCategory)?.label ??
+                      selectedCategory}
                   </p>
                 </div>
                 <button
@@ -393,9 +398,11 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                   </h3>
                   <p className="mt-0.5 text-xs text-emerald-800">
                     Saved locally under <strong className="font-mono">{savedReport.reportId}</strong> (
-                    {savedReport.category}). Send it to{' '}
+                    {BUG_REPORT_CATEGORIES.find((c) => c.id === savedReport.category)?.label ??
+                      savedReport.category}
+                    ). Send it to{' '}
                     <strong className="font-mono">{SUPPORT_EMAIL}</strong> below, or copy/download the
-                    JSON anytime from Dashboard &rarr; Saved Bug Reports.
+                    report anytime from Dashboard &rarr; Saved Bug Reports.
                   </p>
                 </div>
               </div>
@@ -426,12 +433,12 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                     {copied ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-[#16A34A]" />
-                        Copied JSON
+                        Copied Report
                       </>
                     ) : (
                       <>
                         <Copy className="h-3.5 w-3.5" />
-                        Copy Report JSON
+                        Copy Report
                       </>
                     )}
                   </button>
@@ -441,7 +448,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download Bug Report (.json)
+                    Download Bug Report
                   </button>
                 </div>
               </div>

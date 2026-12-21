@@ -462,7 +462,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         type="file"
         accept=".json,application/json"
         className="hidden"
-        aria-label="Import external analysis JSON file"
+        aria-label="Import saved analysis file"
         onChange={async (e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
@@ -477,7 +477,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         type="file"
         accept=".json,application/json"
         className="hidden"
-        aria-label="Restore backup JSON archive"
+        aria-label="Restore backup file"
         onChange={async (e) => {
           const file = e.target.files?.[0];
           e.target.value = '';

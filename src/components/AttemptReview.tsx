@@ -478,7 +478,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         type="file"
         accept=".json,application/json"
         className="hidden"
-        aria-label="Import Analysis JSON"
+        aria-label="Import saved analysis file"
         onChange={async (e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
@@ -572,7 +572,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
             >
               <FileDown className="h-3.5 w-3.5" />
-              Export Result JSON
+              Export Result
             </button>
           </div>
         </div>
@@ -1768,8 +1768,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     External Analysis Reports (Optional)
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    Attach an external <code className="font-mono text-xs">Analysis_*.json</code> file
-                    for percentile estimates or custom action plans.
+                    Attach a saved analysis file for percentile estimates or custom action plans.
                   </p>
                   <button
                     type="button"
@@ -1777,7 +1776,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     className="mt-3 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     <FileUp className="h-4 w-4" />
-                    Import Analysis JSON
+                    Import Analysis File
                   </button>
                 </div>
               ) : (

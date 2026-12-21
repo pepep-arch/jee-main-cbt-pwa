@@ -217,7 +217,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
         <div className="app-card rounded-3xl p-8 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">No subject breakdown yet</p>
           <p className="mt-1 text-xs text-[#64748B]">
-            Take a CBT mock or import an Offline Analysis JSON to view subject accuracy, chapter mastery, and weak topics.
+            Take a CBT mock or import an Offline Analysis file to view subject accuracy, chapter mastery, and weak topics.
           </p>
         </div>
       ) : (
@@ -411,7 +411,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
 
             {rows.length === 0 ? (
               <p className="mt-4 text-xs text-[#64748B]">
-                No chapter or topic metadata recorded for {active.subject} yet.
+                No chapter or topic details recorded for {active.subject} yet.
               </p>
             ) : (
               <div className="mt-4 space-y-2">

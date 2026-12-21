@@ -220,7 +220,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
           setPaperTitle(normalized.title || `JEE Main ${year} — ${shiftLabel}`);
         }
       } catch (err) {
-        setFileError(err instanceof Error ? err.message : 'Invalid test JSON file.');
+        setFileError(err instanceof Error ? err.message : 'Invalid test paper file.');
       }
       return;
     }
@@ -242,7 +242,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
           const firstErr = check.errors[0];
           const errMsg = firstErr
             ? `${firstErr.location}: ${firstErr.message}`
-            : 'Invalid test paper JSON.';
+            : 'Invalid test paper file.';
           items.push({
             id: `${file.name}-${file.size}-${i}-${Date.now()}`,
             filename: file.name,
@@ -432,7 +432,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
       });
       setStatus({
         type: 'success',
-        text: `Published "${paperTitle.trim()}" to ${category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud (Public Papers)'}${willChunk ? ' (auto-chunked)' : ''}.`,
+        text: `Published "${paperTitle.trim()}" to ${category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud (Public Papers)'}${willChunk ? ' (split into parts)' : ''}.`,
       });
       setParsedPaper(null);
       setParsedBytes(0);
@@ -576,7 +576,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" aria-hidden="true" />
             <span>
-              Verify your email to enable live admin publishing (required by Firestore security rules).
+              Verify your email to enable live admin publishing (required by cloud security rules).
             </span>
           </div>
           <button
@@ -784,7 +784,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                     : 'Choose or Drop 1 or Multiple Papers (.json)'}
               </span>
               <span className="text-[10px] font-medium text-[#64748B]">
-                Select 2+ files to open the Bulk Publish Queue with auto-detected metadata
+                Select 2+ files to open the Bulk Publish Queue with auto-filled details
               </span>
             </button>
 
@@ -798,7 +798,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                   Ready: {parsedPaper.questions.length} Qs ·{' '}
                   {parsedPaper.durationMinutes ? `${parsedPaper.durationMinutes} min` : 'Untimed'} ·{' '}
                   {parsedPaper.totalMarks} marks · {formatFileSizeCompact(parsedBytes)}
-                  {willChunk ? ` · Auto-chunked (${estChunks} parts)` : ''}
+                  {willChunk ? ` · split into ${estChunks} parts` : ''}
                 </span>
               </div>
             )}
@@ -946,7 +946,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                         </span>
                         {item.willChunk && (
                           <span className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-1.5 py-0.5 font-bold text-[#B45309]">
-                            Auto-chunked ({item.estChunks})
+                            Split into {item.estChunks} parts
                           </span>
                         )}
                       </div>
@@ -1123,7 +1123,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             )}
             {publicPapers.length === 0 ? (
               <p className="rounded-2xl bg-[#F8FAFC] p-3 text-xs text-[#64748B]">
-                No papers published to public_papers yet.
+                No published papers yet.
               </p>
             ) : (
               <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
@@ -1146,7 +1146,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                       <p className="text-[11px] text-[#64748B]">
                         {entry.category === 'pyq' ? `PYQ ${entry.year}` : 'Public Mock'} ·{' '}
                         {entry.questionCount} Qs
-                        {entry.isChunked ? ` · ${entry.chunkCount} chunks` : ''}
+                        {entry.isChunked ? ` · ${entry.chunkCount} parts` : ''}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -1282,7 +1282,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             </div>
             {!notificationsAreLive || notifications.length === 0 ? (
               <p className="rounded-2xl bg-[#F8FAFC] p-3 text-xs text-[#64748B]">
-                No live notifications posted to Firestore yet.
+                No live announcements posted yet.
               </p>
             ) : (
               <div className="max-h-48 space-y-2 overflow-y-auto pr-1">

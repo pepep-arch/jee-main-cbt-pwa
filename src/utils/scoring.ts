@@ -5,7 +5,6 @@ import type {
   ExamAttempt,
   FocusExitEvent,
   InProgressExam,
-  MarkingRule,
   PaletteStatus,
   Question,
   QuestionResultStatus,

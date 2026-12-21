@@ -218,7 +218,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          Copy JSON
+                          Copy Report
                         </>
                       )}
                     </button>
@@ -228,7 +228,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
                       className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50"
                     >
                       <Download className="h-3 w-3" />
-                      Download .json
+                      Download File
                     </button>
                   </div>
                 </article>

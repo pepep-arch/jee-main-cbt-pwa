@@ -490,8 +490,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {isSignedIn && prefs.storageMode === 'cloud'
             ? 'Auto-syncs silently in the background after exam submissions, imports, and mistake edits while staying instant offline.'
             : isSignedIn
-              ? 'Signed in, currently saving to Local Device only. Switch to Cloud Sync anytime to push & pull with Firestore.'
-              : '100% offline IndexedDB mode — no login required. Sign in anytime to sync across devices with Firebase.'}
+              ? 'Signed in — saving on this device only. Turn on Cloud Backup anytime to sync across devices.'
+              : 'Works completely offline — no login required. Sign in anytime to back up your progress across devices.'}
         </p>
 
         {isSignedIn ? (
@@ -507,7 +507,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {syncingCloud ? 'Syncing with Firebase...' : 'Sync Now'}
+              {syncingCloud ? 'Syncing...' : 'Sync Now'}
             </button>
           </div>
         ) : (
@@ -874,9 +874,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           >
             <FileJson2 className="h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-[#0F172A]">Download JSON Formats</p>
+              <p className="text-sm font-medium text-[#0F172A]">Download Sample Files</p>
               <p className="text-xs text-[#64748B]">
-                Templates for Test Import, Analysis &amp; Percentile maps
+                Templates for Test Papers, Analyses &amp; Percentile Charts
               </p>
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
@@ -934,7 +934,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {sheet === 'target_exam' && 'Target Exam & Score'}
                   {sheet === 'edit_profile' && 'Edit Profile'}
                   {sheet === 'request_sheet' && 'Request QP or Feature'}
-                  {sheet === 'formats_sheet' && 'Download JSON Formats'}
+                  {sheet === 'formats_sheet' && 'Download Sample Files'}
                   {sheet === 'cloud_auth' &&
                     (authMode === 'signup' ? 'Create Cloud Account' : 'Sign In to Cloud')}
                 </h3>
@@ -1137,7 +1137,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     )}
 
                     <p className="text-center text-[11px] leading-relaxed text-[#64748B]">
-                      Powered by Firebase Auth &amp; Firestore. Local offline mode always stays available.
+                      Encrypted cloud backup. Saving on this device always stays available.
                     </p>
                   </form>
                 )}
@@ -1328,34 +1328,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {sheet === 'formats_sheet' && (
                   <div className="space-y-3">
                     <p className="text-xs leading-relaxed text-[#64748B]">
-                      Download ready-to-edit sample schemas matching the app&apos;s parsers. Include{' '}
+                      Download ready-to-use sample files you can edit and import. Include{' '}
                       <span className="font-mono font-semibold text-[#0F172A]">percentileData</span>{' '}
                       or{' '}
                       <span className="font-mono font-semibold text-[#0F172A]">marksVsPercentile</span>{' '}
-                      in any paper JSON to show percentiles in Review and Compare.
+                      in any paper file to show percentiles in Review and Compare.
                     </p>
                     <div className="space-y-2.5">
                       {[
                         {
-                          title: 'Test Paper Format (.json)',
+                          title: 'Sample Test Paper',
                           subtitle: 'MCQ, MSQ, Numerical + optional marks-vs-percentile',
                           filename: 'Test_Import_Format.json',
                           payload: TEST_IMPORT_FORMAT_TEMPLATE,
                         },
                         {
-                          title: 'Percentile Map Example (.json)',
-                          subtitle: 'Alternative { "marks": percentile } format',
+                          title: 'Sample Percentile Chart',
+                          subtitle: 'Alternative { "marks": percentile } example',
                           filename: 'Percentile_Map_Example.json',
                           payload: PERCENTILE_MAP_FORMAT_EXAMPLE,
                         },
                         {
-                          title: 'Offline Analysis Format (.json)',
+                          title: 'Sample Offline Analysis',
                           subtitle: 'Coaching / OMR test summary for Analysis',
                           filename: 'Offline_Analysis_Format.json',
                           payload: OFFLINE_ANALYSIS_FORMAT_TEMPLATE,
                         },
                         {
-                          title: 'Post-Attempt Analysis Format (.json)',
+                          title: 'Sample Attempt Analysis',
                           subtitle: 'Mentor/external insights for Attempt Review',
                           filename: 'Attempt_Analysis_Format.json',
                           payload: ATTEMPT_ANALYSIS_FORMAT_TEMPLATE,
