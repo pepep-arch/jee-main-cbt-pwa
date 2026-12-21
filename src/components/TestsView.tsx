@@ -155,12 +155,26 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
   const yearPyqs = useMemo(() => {
     const seenIds = new Set<string>();
-    const registerKeys = (id: string, testId?: string) => {
+    const seenTitles = new Set<string>();
+    const normalizeTitle = (rawTitle: string): string =>
+      rawTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const registerKeys = (id: string, title: string, testId?: string) => {
       if (id) seenIds.add(id.toLowerCase());
       if (testId) seenIds.add(testId.toLowerCase());
+      const normTitle = normalizeTitle(title);
+      if (normTitle) seenTitles.add(normTitle);
     };
-    const isSeen = (id: string, testId?: string) =>
-      (id && seenIds.has(id.toLowerCase())) || (testId && seenIds.has(testId.toLowerCase()));
+    const isSeen = (id: string, title: string, testId?: string) => {
+      if (id && seenIds.has(id.toLowerCase())) return true;
+      if (testId && seenIds.has(testId.toLowerCase())) return true;
+      const normTitle = normalizeTitle(title);
+      return Boolean(normTitle && seenTitles.has(normTitle));
+    };
 
     const merged: Array<{
       id: string;
@@ -177,11 +191,31 @@ export const TestsView: React.FC<TestsViewProps> = ({
       paper?: TestPaper;
     }> = [];
 
-    // 1. Live Firestore public_papers (highest priority)
+    // 1. Static bundled /pyqs/index.json (highest priority — preferred over older Firestore duplicates)
+    for (const entry of staticPyqCatalog) {
+      if (entry.year !== selectedYear) continue;
+      if (isSeen(entry.id, entry.title, entry.paper?.testId)) continue;
+      registerKeys(entry.id, entry.title, entry.paper?.testId);
+      merged.push({
+        id: entry.id,
+        year: entry.year,
+        session: inferSessionLabel(entry),
+        shiftLabel: entry.shiftLabel,
+        title: entry.title,
+        badge: entry.badge,
+        questionCount: entry.questionCount,
+        durationMinutes: entry.durationMinutes,
+        markingLabel: entry.markingLabel,
+        catalogEntry: entry,
+        paper: entry.paper,
+      });
+    }
+
+    // 2. Live Firestore public_papers (deduped by id/testId & normalized title)
     for (const pub of visiblePublicPyqs) {
       if (pub.year !== selectedYear) continue;
-      if (isSeen(pub.id, pub.paper?.testId)) continue;
-      registerKeys(pub.id, pub.paper?.testId);
+      if (isSeen(pub.id, pub.title, pub.paper?.testId)) continue;
+      registerKeys(pub.id, pub.title, pub.paper?.testId);
       merged.push({
         id: pub.id,
         year: pub.year,
@@ -201,31 +235,11 @@ export const TestsView: React.FC<TestsViewProps> = ({
       });
     }
 
-    // 2. Legacy Firestore public_pyqs
+    // 3. Legacy Firestore public_pyqs (deduped by id/testId & normalized title)
     for (const entry of pyqCatalog) {
       if (entry.year !== selectedYear) continue;
-      if (isSeen(entry.id, entry.paper?.testId)) continue;
-      registerKeys(entry.id, entry.paper?.testId);
-      merged.push({
-        id: entry.id,
-        year: entry.year,
-        session: inferSessionLabel(entry),
-        shiftLabel: entry.shiftLabel,
-        title: entry.title,
-        badge: entry.badge,
-        questionCount: entry.questionCount,
-        durationMinutes: entry.durationMinutes,
-        markingLabel: entry.markingLabel,
-        catalogEntry: entry,
-        paper: entry.paper,
-      });
-    }
-
-    // 3. Static bundled /pyqs/index.json (deduped by id / testId)
-    for (const entry of staticPyqCatalog) {
-      if (entry.year !== selectedYear) continue;
-      if (isSeen(entry.id, entry.paper?.testId)) continue;
-      registerKeys(entry.id, entry.paper?.testId);
+      if (isSeen(entry.id, entry.title, entry.paper?.testId)) continue;
+      registerKeys(entry.id, entry.title, entry.paper?.testId);
       merged.push({
         id: entry.id,
         year: entry.year,

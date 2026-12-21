@@ -7,7 +7,7 @@ const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     experimentalLongPollingOptions: {
       timeoutSeconds: 20,
     },

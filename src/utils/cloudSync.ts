@@ -1160,6 +1160,39 @@ export async function loadFullPublicPaper(entry: PublicPaperEntry): Promise<Test
   };
 }
 
+const PUBLISH_TIMEOUT_MS = 25_000;
+
+function withWriteTimeout<T>(promise: Promise<T>, label: string, timeoutMs = PUBLISH_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(
+        `Write timed out after ${Math.round(timeoutMs / 1000)}s while saving ${label}. Check connection or Firestore rules.`
+      ) as Error & { code?: string };
+      err.code = 'deadline-exceeded';
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function enrichFirestoreErrorMessage(error: unknown): Error {
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : undefined;
+  const baseMessage = error instanceof Error ? error.message : String(error);
+  const formatted =
+    code && !baseMessage.toLowerCase().includes(code.toLowerCase())
+      ? `[${code}] ${baseMessage}`
+      : baseMessage;
+  const wrapped = new Error(formatted) as Error & { code?: string };
+  if (code) wrapped.code = code;
+  return wrapped;
+}
+
 export async function publishPublicPaper(params: {
   user: User;
   category: PublicPaperCategory;
@@ -1205,14 +1238,17 @@ export async function publishPublicPaper(params: {
       onProgress?.(`Uploading chunk ${i + 1}/${chunks.length}...`);
       const chunkPath = `public_papers/${paperId}/chunks/${i}`;
       try {
-        await setDoc(doc(db, 'public_papers', paperId, 'chunks', String(i)), {
-          index: i,
-          data: chunks[i],
-          uploadedBy: user.uid,
-          createdAt: serverTimestamp(),
-        });
+        await withWriteTimeout(
+          setDoc(doc(db, 'public_papers', paperId, 'chunks', String(i)), {
+            index: i,
+            data: chunks[i],
+            uploadedBy: user.uid,
+            createdAt: serverTimestamp(),
+          }),
+          `chunk ${i + 1}/${chunks.length}`
+        );
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, chunkPath);
+        handleFirestoreError(enrichFirestoreErrorMessage(error), OperationType.CREATE, chunkPath);
       }
     }
   }
@@ -1220,29 +1256,32 @@ export async function publishPublicPaper(params: {
   onProgress?.('Saving paper metadata...');
   const metaPath = `public_papers/${paperId}`;
   try {
-    await setDoc(doc(db, 'public_papers', paperId), {
-      paperId,
-      category,
-      year: Math.max(2000, Math.min(2035, Math.round(year))),
-      shiftLabel: cleanShift,
-      title: cleanTitle,
-      badge: cleanBadge,
-      questionCount,
-      durationMinutes,
-      markingLabel,
-      maxMarks: cleanPaper.maxMarks ?? cleanPaper.totalMarks ?? 0,
-      subjects,
-      isHidden: false,
-      isChunked: shouldChunk,
-      chunkCount: chunks.length,
-      sizeBytes,
-      ...(!shouldChunk ? { paperJson: cleanPaper } : {}),
-      publishedBy: user.uid,
-      publishedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await withWriteTimeout(
+      setDoc(doc(db, 'public_papers', paperId), {
+        paperId,
+        category,
+        year: Math.max(2000, Math.min(2035, Math.round(year))),
+        shiftLabel: cleanShift,
+        title: cleanTitle,
+        badge: cleanBadge,
+        questionCount,
+        durationMinutes,
+        markingLabel,
+        maxMarks: cleanPaper.maxMarks ?? cleanPaper.totalMarks ?? 0,
+        subjects,
+        isHidden: false,
+        isChunked: shouldChunk,
+        chunkCount: chunks.length,
+        sizeBytes,
+        ...(!shouldChunk ? { paperJson: cleanPaper } : {}),
+        publishedBy: user.uid,
+        publishedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      `paper metadata "${cleanTitle}"`
+    );
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, metaPath);
+    handleFirestoreError(enrichFirestoreErrorMessage(error), OperationType.CREATE, metaPath);
   }
 
   return {

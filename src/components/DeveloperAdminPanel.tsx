@@ -314,6 +314,27 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     setProgressLabel(null);
   };
 
+  const formatPublishError = (err: unknown): string => {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : undefined;
+    try {
+      const parsed = JSON.parse(rawMsg) as { error?: string; operationType?: string; path?: string };
+      if (parsed && typeof parsed === 'object' && typeof parsed.error === 'string') {
+        const opCtx = parsed.operationType && parsed.path ? ` (${parsed.operationType} ${parsed.path})` : '';
+        return `${parsed.error}${opCtx}`;
+      }
+    } catch {
+      // Not a JSON-wrapped FirestoreErrorInfo
+    }
+    if (code && !rawMsg.toLowerCase().includes(code.toLowerCase())) {
+      return `[${code}] ${rawMsg}`;
+    }
+    return rawMsg || 'Failed to publish paper.';
+  };
+
   const handleBulkPublish = async () => {
     const queueSnapshot = bulkQueue;
     const toPublish = queueSnapshot.filter((item) => item.status === 'ready' && item.paper);
@@ -325,6 +346,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
 
     let publishedCount = queueSnapshot.filter((item) => item.status === 'published').length;
     let failedCount = queueSnapshot.filter((item) => item.status === 'error').length;
+    let lastError = '';
 
     for (let i = 0; i < toPublish.length; i++) {
       const item = toPublish[i];
@@ -358,7 +380,8 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         );
       } catch (err) {
         failedCount += 1;
-        const msg = err instanceof Error ? err.message : 'Upload failed.';
+        const msg = formatPublishError(err);
+        lastError = msg;
         setBulkQueue((prev) =>
           prev.map((row) => (row.id === item.id ? { ...row, status: 'error', error: msg } : row))
         );
@@ -368,10 +391,10 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     const total = queueSnapshot.length;
     setBulkSummary({ published: publishedCount, total, failed: failedCount });
     setStatus({
-      type: failedCount > 0 && publishedCount === 0 ? 'error' : 'success',
+      type: failedCount > 0 ? 'error' : 'success',
       text:
         failedCount > 0
-          ? `Published ${publishedCount} of ${total} papers (${failedCount} failed).`
+          ? `Published ${publishedCount} of ${total} papers (${failedCount} failed). ${lastError}`
           : `Published ${publishedCount} of ${total} papers to ${category === 'pyq' ? 'Tests → PYQs' : 'Tests → Cloud'}.`,
     });
     setBulkProgress(null);
@@ -417,7 +440,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     } catch (err) {
       setStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to publish paper.',
+        text: formatPublishError(err),
       });
     } finally {
       setBusy(false);
