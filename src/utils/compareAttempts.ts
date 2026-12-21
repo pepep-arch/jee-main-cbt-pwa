@@ -1,5 +1,5 @@
 import type { ExamAttempt } from '../types/exam';
-import { estimateJeeMainPercentile } from './percentile';
+import { lookupPercentileFromPaperData } from './percentile';
 import { resolveAttemptBehaviorSummary } from './telemetry';
 
 export interface SubjectComparisonRow {
@@ -97,7 +97,10 @@ function summarizeAttempt(attempt: ExamAttempt) {
     attempt.totalActiveQuestionTimeSeconds && attempt.totalActiveQuestionTimeSeconds > 0
       ? attempt.totalActiveQuestionTimeSeconds
       : attempt.totalTimeSeconds;
-  const est = estimateJeeMainPercentile(attempt.totalScore, attempt.maxMarks);
+  const pctRes = lookupPercentileFromPaperData(
+    attempt.totalScore,
+    attempt.paperSnapshot?.percentileData
+  );
 
   return {
     attemptId: attempt.attemptId,
@@ -107,7 +110,7 @@ function summarizeAttempt(attempt: ExamAttempt) {
     maxMarks: attempt.maxMarks,
     scorePct: attempt.maxMarks > 0 ? Number(((attempt.totalScore / attempt.maxMarks) * 100).toFixed(1)) : 0,
     accuracy: Number(attempt.accuracy.toFixed(1)),
-    percentile: est ? est.percentile : null,
+    percentile: pctRes ? pctRes.percentile : null,
     correct: attempt.totalCorrect,
     wrong: attempt.totalWrong,
     unattempted: attempt.totalUnattempted,

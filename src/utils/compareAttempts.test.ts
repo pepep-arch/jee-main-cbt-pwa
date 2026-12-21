@@ -103,9 +103,34 @@ test('buildAttemptComparison calculates overall, subject, and leak deltas accura
   assert.equal(cmp.a.negativeLeak, 2);
   assert.equal(cmp.b.negativeLeak, 1);
   assert.equal(cmp.deltas.negativeLeak, -1);
-  assert.ok(cmp.deltas.percentile !== null && cmp.deltas.percentile > 0);
+  assert.equal(cmp.a.percentile, null);
+  assert.equal(cmp.b.percentile, null);
+  assert.equal(cmp.deltas.percentile, null);
   assert.deepEqual(cmp.subjects.map((s) => s.subject), ['Physics', 'Chemistry', 'Mathematics']);
   assert.equal(cmp.subjects[0].scoreDelta, 12);
   assert.ok(cmp.takeaways.some((t) => t.includes('+32')));
   assert.ok(cmp.takeaways.some((t) => t.includes('saving 1 marks')));
+
+  // With embedded paper JSON percentileData on both attempts
+  const pctData = {
+    label: 'Test Shift',
+    points: [
+      { marks: 200, percentile: 99.2 },
+      { marks: 100, percentile: 91.2 },
+    ],
+  };
+  const aWithPct = makeAttempt({
+    attemptId: 'AP',
+    totalScore: 150,
+    paperSnapshot: { ...a.paperSnapshot, percentileData: pctData },
+  });
+  const bWithPct = makeAttempt({
+    attemptId: 'BP',
+    totalScore: 200,
+    paperSnapshot: { ...b.paperSnapshot, percentileData: pctData },
+  });
+  const cmpPct = buildAttemptComparison(aWithPct, bWithPct);
+  assert.equal(cmpPct.a.percentile, 95.2);
+  assert.equal(cmpPct.b.percentile, 99.2);
+  assert.equal(cmpPct.deltas.percentile, 4);
 });

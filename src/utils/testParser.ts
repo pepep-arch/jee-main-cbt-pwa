@@ -13,6 +13,7 @@ import type {
   SectionRule,
   TestPaper,
 } from '../types/exam';
+import { normalizePaperPercentileData } from './percentile';
 
 export const FALLBACK_MARKING_RULE: MarkingRule = {
   correct: 4,
@@ -863,6 +864,9 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
 
   const totalMarks = computePaperMaxMarks(questions, sections, markingScheme);
   const allowCalculator = data.allowCalculator === true;
+  const percentileData = normalizePaperPercentileData(
+    data.percentileData ?? data.marksVsPercentile ?? data.percentileTable ?? data.percentiles
+  );
 
   return {
     testId,
@@ -878,6 +882,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
     ...(passages ? { passages } : {}),
     markingScheme,
     ...(allowCalculator ? { allowCalculator: true } : {}),
+    ...(percentileData ? { percentileData } : {}),
     questions,
     importedAt: Date.now(),
     totalMarks,

@@ -9,6 +9,7 @@ import {
   CloudCog,
   Database,
   Download,
+  FileJson2,
   Loader2,
   LogOut,
   Mail,
@@ -48,6 +49,12 @@ import {
 import { friendlyAuthError } from '../utils/cloudSync';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { scrollFieldIntoViewOnFocus, useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import {
+  ATTEMPT_ANALYSIS_FORMAT_TEMPLATE,
+  OFFLINE_ANALYSIS_FORMAT_TEMPLATE,
+  PERCENTILE_MAP_FORMAT_EXAMPLE,
+  TEST_IMPORT_FORMAT_TEMPLATE,
+} from '../utils/jsonTemplates';
 import { DeveloperAdminPanel } from './DeveloperAdminPanel';
 
 interface ProfileViewProps {
@@ -112,7 +119,26 @@ interface ProfileViewProps {
   onDeleteUserRequest: (requestId: string) => Promise<void>;
 }
 
-type ActiveSheet = null | 'target_exam' | 'edit_profile' | 'cloud_auth' | 'request_sheet';
+type ActiveSheet =
+  | null
+  | 'target_exam'
+  | 'edit_profile'
+  | 'cloud_auth'
+  | 'request_sheet'
+  | 'formats_sheet';
+
+function downloadJsonFile(filename: string, payload: unknown): void {
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 const USER_REQUEST_BADGE: Record<UserRequestStatus, { label: string; className: string }> = {
   open: { label: 'Open', className: 'bg-[#FFFBEB] text-[#B45309]' },
@@ -796,6 +822,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setSheet('formats_sheet')}
+            className="flex min-h-[58px] w-full items-center gap-3.5 px-5 py-3 text-left transition-colors hover:bg-[#F8FAFC]"
+          >
+            <FileJson2 className="h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-[#0F172A]">Download JSON Formats</p>
+              <p className="text-xs text-[#64748B]">
+                Templates for Test Import, Analysis &amp; Percentile maps
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenBugReports}
             className="flex min-h-[56px] w-full items-center gap-3.5 px-5 py-3 text-left transition-colors hover:bg-[#F8FAFC]"
           >
@@ -846,6 +887,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {sheet === 'target_exam' && 'Target Exam & Score'}
                   {sheet === 'edit_profile' && 'Edit Profile'}
                   {sheet === 'request_sheet' && 'Request QP or Feature'}
+                  {sheet === 'formats_sheet' && 'Download JSON Formats'}
                   {sheet === 'cloud_auth' &&
                     (authMode === 'signup' ? 'Create Cloud Account' : 'Sign In to Cloud')}
                 </h3>
@@ -1235,6 +1277,64 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     )}
                   </div>
                 )}
+
+                {sheet === 'formats_sheet' && (
+                  <div className="space-y-3">
+                    <p className="text-xs leading-relaxed text-[#64748B]">
+                      Download ready-to-edit sample schemas matching the app&apos;s parsers. Include{' '}
+                      <span className="font-mono font-semibold text-[#0F172A]">percentileData</span>{' '}
+                      or{' '}
+                      <span className="font-mono font-semibold text-[#0F172A]">marksVsPercentile</span>{' '}
+                      in any paper JSON to show percentiles in Review and Compare.
+                    </p>
+                    <div className="space-y-2.5">
+                      {[
+                        {
+                          title: 'Test Paper Format (.json)',
+                          subtitle: 'MCQ, MSQ, Numerical + optional marks-vs-percentile',
+                          filename: 'Test_Import_Format.json',
+                          payload: TEST_IMPORT_FORMAT_TEMPLATE,
+                        },
+                        {
+                          title: 'Percentile Map Example (.json)',
+                          subtitle: 'Alternative { "marks": percentile } format',
+                          filename: 'Percentile_Map_Example.json',
+                          payload: PERCENTILE_MAP_FORMAT_EXAMPLE,
+                        },
+                        {
+                          title: 'Offline Analysis Format (.json)',
+                          subtitle: 'Coaching / OMR test summary for Analysis',
+                          filename: 'Offline_Analysis_Format.json',
+                          payload: OFFLINE_ANALYSIS_FORMAT_TEMPLATE,
+                        },
+                        {
+                          title: 'Post-Attempt Analysis Format (.json)',
+                          subtitle: 'Mentor/external insights for Attempt Review',
+                          filename: 'Attempt_Analysis_Format.json',
+                          payload: ATTEMPT_ANALYSIS_FORMAT_TEMPLATE,
+                        },
+                      ].map((item) => (
+                        <button
+                          key={item.filename}
+                          type="button"
+                          onClick={() => downloadJsonFile(item.filename, item.payload)}
+                          className="flex min-h-[62px] w-full items-center gap-3 rounded-2xl border border-[#DCE5F2] bg-[#F8FBFF] px-3.5 py-3 text-left transition-colors hover:border-[#93C5FD] hover:bg-[#EFF6FF]"
+                        >
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#2563EB] shadow-2xs">
+                            <FileJson2 className="h-4.5 w-4.5" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-[#0F172A]">{item.title}</p>
+                            <p className="text-[11px] leading-snug text-[#64748B]">
+                              {item.subtitle}
+                            </p>
+                          </div>
+                          <Download className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 3. Sticky Action Footer */}
@@ -1320,6 +1420,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       Sign In to Send Directly
                     </button>
                   )
+                )}
+
+                {sheet === 'formats_sheet' && (
+                  <button
+                    type="button"
+                    onClick={() => setSheet(null)}
+                    className="min-h-[46px] w-full rounded-2xl bg-[#2563EB] text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                  >
+                    Done
+                  </button>
                 )}
               </div>
             </div>

@@ -221,18 +221,20 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold text-[#64748B]">Est. %ile</span>
-                    <DeltaPill delta={cmp.deltas.percentile} />
+                {(cmp.a.percentile !== null || cmp.b.percentile !== null) && (
+                  <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-semibold text-[#64748B]">Percentile</span>
+                      {cmp.deltas.percentile !== null && <DeltaPill delta={cmp.deltas.percentile} />}
+                    </div>
+                    <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
+                      A: <strong className="text-[#0F172A]">{cmp.a.percentile !== null ? cmp.a.percentile.toFixed(2) : '—'}</strong>
+                    </p>
+                    <p className="font-mono text-sm font-bold text-[#2563EB] tabular-nums">
+                      B: {cmp.b.percentile !== null ? cmp.b.percentile.toFixed(2) : '—'}
+                    </p>
                   </div>
-                  <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
-                    A: <strong className="text-[#0F172A]">{cmp.a.percentile?.toFixed(2) ?? '—'}</strong>
-                  </p>
-                  <p className="font-mono text-sm font-bold text-[#2563EB] tabular-nums">
-                    B: {cmp.b.percentile?.toFixed(2) ?? '—'}
-                  </p>
-                </div>
+                )}
 
                 <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
                   <div className="flex items-center justify-between gap-1">

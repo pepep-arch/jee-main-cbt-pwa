@@ -40,7 +40,7 @@ import {
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
 import { buildMistakeMetaId } from '../utils/mistakeNotebook';
 import { exportAttemptPdfReport } from '../utils/pdfReport';
-import { estimateJeeMainPercentile } from '../utils/percentile';
+import { lookupPercentileFromPaperData } from '../utils/percentile';
 import { ExportResultModal } from './ExportResultModal';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
@@ -214,9 +214,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
   const scorePercent =
     attempt.maxMarks > 0 ? ((attempt.totalScore / attempt.maxMarks) * 100).toFixed(1) : '0.0';
-  const percentileEstimate = useMemo(
-    () => estimateJeeMainPercentile(attempt.totalScore, attempt.maxMarks),
-    [attempt.maxMarks, attempt.totalScore]
+  const percentileResult = useMemo(
+    () => lookupPercentileFromPaperData(attempt.totalScore, attempt.paperSnapshot?.percentileData),
+    [attempt.paperSnapshot?.percentileData, attempt.totalScore]
   );
 
   const resolvedExamType = attempt.examType ?? attempt.paperSnapshot?.examType;
@@ -587,7 +587,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
-              {percentileEstimate && (
+              {percentileResult && (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB]/10 text-[#2563EB]">
@@ -595,25 +595,26 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     </span>
                     <div className="min-w-0">
                       <p className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">
-                        Estimated JEE Main Percentile &amp; Rank
+                        Percentile{percentileResult.rankLabel ? ' & Rank' : ''}
                       </p>
                       <p className="text-[11px] text-[#475569]">
-                        {percentileEstimate.bandLabel}
-                        {percentileEstimate.isScaled
-                          ? ` · Scaled to ${percentileEstimate.scaledScore300}/300`
-                          : ''}
+                        {percentileResult.sourceLabel
+                          ? `${percentileResult.sourceLabel} · ${percentileResult.bandLabel}`
+                          : percentileResult.bandLabel}
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
                     <div>
                       <span className="text-lg font-bold text-[#1E3A8A]">
-                        {percentileEstimate.percentileLabel}
+                        {percentileResult.percentileLabel}
                       </span>
                     </div>
-                    <div className="text-xs font-semibold text-[#334155]">
-                      AIR <span className="text-[#0F172A]">{percentileEstimate.rankLabel}</span>
-                    </div>
+                    {percentileResult.rankLabel && (
+                      <div className="text-xs font-semibold text-[#334155]">
+                        AIR <span className="text-[#0F172A]">{percentileResult.rankLabel}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

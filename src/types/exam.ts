@@ -114,6 +114,20 @@ export type RawPassageEntry =
       html: string;
     };
 
+export interface PercentileAnchorPoint {
+  marks: number;
+  percentile: number;
+  rank?: number;
+  rankLow?: number;
+  rankHigh?: number;
+}
+
+export interface PaperPercentileData {
+  label?: string;
+  totalCandidates?: number;
+  points: PercentileAnchorPoint[];
+}
+
 export interface RawTestPaper {
   testId?: string;
   title: string;
@@ -134,6 +148,11 @@ export interface RawTestPaper {
     default?: Partial<MarkingRule>;
   };
   allowCalculator?: boolean;
+  /** Optional marks-vs-percentile mapping (array, map, or wrapper object) */
+  percentileData?: unknown;
+  marksVsPercentile?: unknown;
+  percentileTable?: unknown;
+  percentiles?: unknown;
   questions: RawQuestion[];
 }
 
@@ -151,6 +170,8 @@ export interface TestPaper {
   passages?: Record<string, PassageItem>;
   markingScheme: MarkingScheme;
   allowCalculator?: boolean;
+  /** Normalized marks-vs-percentile data present only when provided in paper JSON */
+  percentileData?: PaperPercentileData;
   questions: Question[];
   importedAt: number;
   totalMarks: number;
