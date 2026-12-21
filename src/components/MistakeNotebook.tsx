@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Flame,
   NotebookPen,
   Play,
   Search,
@@ -15,6 +16,7 @@ import type { ExamAttempt, MistakeMeta, TestPaper } from '../types/exam';
 import {
   buildMistakeNotebook,
   buildReattemptPaper,
+  computeDailyDrillQueue,
   computeMistakeSummary,
   filterMistakeItems,
   type MistakeNotebookItem,
@@ -22,6 +24,7 @@ import {
 import { formatDurationShort } from '../utils/scoring';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { MarkdownNoteEditor, MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 
 interface MistakeNotebookProps {
@@ -29,6 +32,7 @@ interface MistakeNotebookProps {
   mistakeMeta: MistakeMeta[];
   initialSubject?: string;
   initialChapter?: string;
+  initialStatus?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
   initialSearch?: string;
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
@@ -53,13 +57,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   mistakeMeta,
   initialSubject = 'All',
   initialChapter = 'All',
+  initialStatus = 'all',
   initialSearch = '',
   onSaveMeta,
   onLaunchReattempt,
 }) => {
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered'
-  >('all');
+  >(initialStatus);
   const [subjectFilter, setSubjectFilter] = useState<string>(initialSubject);
   const [chapterFilter, setChapterFilter] = useState<string>(initialChapter);
   const [search, setSearch] = useState<string>(initialSearch);
@@ -69,6 +74,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [draftNote, setDraftNote] = useState('');
   const [reattemptTimed, setReattemptTimed] = useState(false);
+  const [dailyDrillSize, setDailyDrillSize] = useState<5 | 10 | 15>(10);
 
   // Custom Mini-Test Generator Modal
   const [miniOpen, setMiniOpen] = useState(false);
@@ -86,6 +92,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   useEffect(() => {
     setChapterFilter(initialChapter);
   }, [initialChapter]);
+
+  useEffect(() => {
+    setStatusFilter(initialStatus);
+  }, [initialStatus]);
 
   useEffect(() => {
     if (initialSearch) setSearch(initialSearch);
@@ -110,6 +120,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   );
 
   const summary = useMemo(() => computeMistakeSummary(allItems), [allItems]);
+  const dailyQueue = useMemo(
+    () => computeDailyDrillQueue(allItems, { maxItems: dailyDrillSize }),
+    [allItems, dailyDrillSize]
+  );
 
   // Subject pills with live counts (respecting status + hideMastered so pills feel responsive)
   const subjectCounts = useMemo(() => {
@@ -329,6 +343,87 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   return (
     <div className="space-y-4 ui-fade-in">
+      {/* Daily Spaced-Repetition Drill Queue Card */}
+      {dailyQueue.totalUnmastered > 0 && (
+        <section className="app-card rounded-3xl border-[#BFDBFE] bg-[#F8FBFF] p-5 space-y-3.5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                <Flame className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-bold text-[#0F172A]">
+                  Daily Drill Queue
+                </h2>
+                <p className="text-xs text-[#64748B] font-mono tabular-nums">
+                  {dailyQueue.totalUnmastered} active
+                  {dailyQueue.repeatMissCount > 0
+                    ? ` · ${dailyQueue.repeatMissCount} repeat miss${dailyQueue.repeatMissCount === 1 ? '' : 'es'}`
+                    : ''}
+                  {dailyQueue.starredDueCount > 0
+                    ? ` · ${dailyQueue.starredDueCount} starred`
+                    : ''}
+                  {dailyQueue.overdueCount > 0 ? ` · ${dailyQueue.overdueCount} due` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="inline-flex rounded-xl bg-[#EEF2F8] p-0.5"
+                role="group"
+                aria-label="Daily drill size"
+              >
+                {([5, 10, 15] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    aria-pressed={dailyDrillSize === sz}
+                    onClick={() => setDailyDrillSize(sz)}
+                    className={`min-h-[32px] rounded-lg px-2.5 font-mono text-[11px] font-bold transition-colors ${
+                      dailyDrillSize === sz
+                        ? 'bg-white text-[#2563EB] shadow-2xs'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
+                    }`}
+                  >
+                    {sz}Q
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  startDrill(
+                    dailyQueue.dueItems.map((d) => d.item),
+                    `Daily Drill (${dailyQueue.dueItems.length} Qs)`
+                  )
+                }
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                Start Today&apos;s Drill ({dailyQueue.dueItems.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {dailyQueue.dueItems.slice(0, 4).map((entry) => (
+              <span
+                key={entry.item.metaId}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] text-[#334155]"
+              >
+                <span className="font-mono font-bold text-[#0F172A]">Q.{entry.item.qNo}</span>
+                <span className="truncate max-w-[110px]">
+                  {entry.item.chapter || entry.item.subject}
+                </span>
+                <span className="font-semibold text-[#2563EB]">· {entry.reason}</span>
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Top Action & Summary Card */}
       <section className="app-card rounded-3xl p-5 space-y-4">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -422,7 +517,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
         {/* Status Chips + Search Row */}
         <div className="flex flex-col gap-3 border-t border-[#EEF2F8] pt-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-1 overflow-x-auto rounded-xl bg-[#EEF2F8] p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#EEF2F8] p-1">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -437,7 +532,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => setStatusFilter(opt.id)}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   statusFilter === opt.id
                     ? 'bg-white text-[#2563EB] shadow-2xs'
                     : 'text-[#64748B] hover:text-[#0F172A]'
@@ -447,6 +542,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden="true" />
                 )}
                 {opt.label}
+                {opt.id === 'bookmarked' && summary.bookmarkedCount > 0 ? ` (${summary.bookmarkedCount})` : ''}
               </button>
             ))}
           </div>
@@ -463,7 +559,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search chapter, note..."
                 aria-label="Search mistakes"
-                className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-base sm:text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
@@ -602,9 +698,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                 {formatDurationShort(item.avgTimeSeconds)}
                               </p>
                               {item.note && !isEditingNote && (
-                                <p className="mt-1.5 rounded-xl bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-                                  {item.note}
-                                </p>
+                                <div className="mt-1.5 rounded-xl border border-amber-200/80 bg-[#FFFBEB] px-3 py-2">
+                                  <MarkdownNoteView note={item.note} />
+                                </div>
                               )}
                             </div>
 
@@ -676,31 +772,15 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                           </div>
 
                           {isEditingNote && (
-                            <div className="mt-3 flex flex-col gap-2 border-t border-[#EEF2F8] pt-3 sm:flex-row">
-                              <textarea
-                                rows={2}
+                            <div className="mt-3 border-t border-[#EEF2F8] pt-3">
+                              <MarkdownNoteEditor
                                 value={draftNote}
-                                onChange={(e) => setDraftNote(e.target.value)}
-                                placeholder="Write why you missed this (e.g., sign error, forgot formula)..."
-                                aria-label={`Mistake note for Question ${item.qNo}`}
-                                className="flex-1 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                                onChange={setDraftNote}
+                                onSave={() => handleSaveNote(item)}
+                                onCancel={() => setEditingNoteId(null)}
+                                placeholder="Write study notes (supports **bold**, *italic*, lists, `code`, and $LaTeX$)..."
+                                ariaLabel={`Study note for Question ${item.qNo}`}
                               />
-                              <div className="flex items-end gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSaveNote(item)}
-                                  className="rounded-xl bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A]"
-                                >
-                                  Save Note
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingNoteId(null)}
-                                  className="rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
                             </div>
                           )}
 

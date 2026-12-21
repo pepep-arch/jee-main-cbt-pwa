@@ -5,6 +5,7 @@ import {
   buildMistakeMetaId,
   buildMistakeNotebook,
   buildReattemptPaper,
+  computeDailyDrillQueue,
   computeMistakeSummary,
   filterMistakeItems,
 } from './mistakeNotebook';
@@ -193,3 +194,41 @@ test('buildReattemptPaper builds a valid runnable TestPaper preserving counts an
   assert.equal(drill.examType, 'Re-attempt');
   assert.ok(drill.totalMarks > 0);
 });
+
+test('computeDailyDrillQueue prioritizes repeat misses, starred, and overdue unmastered questions', () => {
+  const DAY = 86_400_000;
+  const now = 10 * DAY;
+  const attOld = makeAttempt('a1', 1 * DAY, ['wrong', 'unattempted', 'wrong']);
+  const attNew = makeAttempt('a2', 9 * DAY, ['wrong', 'correct', 'correct']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q3'),
+      testId: 'T-01',
+      questionId: 'q3',
+      bookmarked: false,
+      mastered: true,
+      note: '',
+      updatedAt: 9 * DAY,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q2'),
+      testId: 'T-01',
+      questionId: 'q2',
+      bookmarked: true,
+      mastered: false,
+      note: '',
+      updatedAt: 9 * DAY,
+    },
+  ];
+  const items = buildMistakeNotebook([attOld, attNew], meta);
+  const queue = computeDailyDrillQueue(items, { maxItems: 5, nowMs: now });
+
+  assert.equal(queue.totalUnmastered, 2); // q3 is mastered -> excluded
+  assert.equal(queue.repeatMissCount, 1); // q1 missed twice
+  assert.equal(queue.starredDueCount, 1); // q2 starred
+  assert.equal(queue.dueItems[0].item.questionId, 'q1');
+  assert.equal(queue.dueItems[0].reason, 'Repeat miss');
+  assert.equal(queue.dueItems[1].item.questionId, 'q2');
+  assert.equal(queue.dueItems[1].reason, 'Starred');
+});
+

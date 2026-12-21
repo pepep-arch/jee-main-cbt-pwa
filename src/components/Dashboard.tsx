@@ -23,6 +23,7 @@ import {
   RotateCcw,
   Settings,
   Smartphone,
+  Sparkles,
   Trash2,
   TrendingDown,
   Upload,
@@ -67,6 +68,7 @@ import {
 import {
   type AnalysisTimeWindow,
   computeCrossAttemptAnalytics,
+  computeFocusRecommendations,
   filterCombinedByTimeWindow,
 } from '../utils/analytics';
 import { exportAnalyticsSummaryPdfReport } from '../utils/pdfReport';
@@ -79,7 +81,9 @@ import {
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import { BugReportsDrawer } from './BugReportsDrawer';
+import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
+import { CustomQuizBuilderModal } from './CustomQuizBuilderModal';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
 import { ExportResultModal } from './ExportResultModal';
 import { ImportFilesModal, type ImportActionResult } from './ImportFilesModal';
@@ -184,7 +188,7 @@ interface DashboardProps {
 }
 
 type BottomTab = 'tests' | 'analysis' | 'profile';
-type AnalysisSubView = 'overall' | 'subject' | 'mistakes';
+type AnalysisSubView = 'overall' | 'chapters' | 'subject' | 'mistakes';
 
 export const Dashboard: React.FC<DashboardProps> = ({
   papers,
@@ -259,6 +263,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [timeWindow, setTimeWindow] = useState<AnalysisTimeWindow>('all');
   const [trendFilter, setTrendFilter] = useState<'all' | 'cbt' | 'offline'>('all');
   const [mistakePrefilter, setMistakePrefilter] = useState<string>('All');
+  const [mistakeChapterPrefilter, setMistakeChapterPrefilter] = useState<string>('All');
+  const [mistakeStatusPrefilter, setMistakeStatusPrefilter] = useState<
+    'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered'
+  >('all');
   const [expandedOfflineId, setExpandedOfflineId] = useState<string | null>(null);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -274,6 +282,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
+  const [customQuizOpen, setCustomQuizOpen] = useState(false);
 
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
@@ -339,6 +348,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
     () => computeSubjectOrderInsights(windowedAttempts),
     [windowedAttempts]
   );
+
+  const focusRecommendations = useMemo(
+    () => computeFocusRecommendations(crossAnalytics, { maxChapters: 3, maxTopics: 4 }),
+    [crossAnalytics]
+  );
+
+  const bookmarkedCount = useMemo(
+    () => mistakeMeta.filter((m) => m.bookmarked).length,
+    [mistakeMeta]
+  );
+
+  const openMistakeLibrary = (opts?: {
+    subject?: string;
+    chapter?: string;
+    status?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
+  }) => {
+    setMistakePrefilter(opts?.subject ?? 'All');
+    setMistakeChapterPrefilter(opts?.chapter ?? 'All');
+    setMistakeStatusPrefilter(opts?.status ?? 'all');
+    setBottomTab('analysis');
+    setAnalysisView('mistakes');
+  };
 
   const handleExportSummaryPdf = async () => {
     if (exportingPdf) return;
@@ -608,6 +639,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               setImportInitialMode('paper');
               setImportModalOpen(true);
             }}
+            onOpenCustomQuiz={() => setCustomQuizOpen(true)}
+            bookmarkedCount={bookmarkedCount}
+            onOpenBookmarked={() => openMistakeLibrary({ status: 'bookmarked' })}
             onOpenProfileCloud={() => setBottomTab('profile')}
             onSyncCloudNow={() => void onSyncCloudNow()}
           />
@@ -754,7 +788,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <p className="mt-0.5 text-xs text-[#64748B]">Score &amp; Accuracy Trend</p>
                 </div>
 
-                {/* Segmented Toggle: Overall | Subject-wise */}
+                {/* Segmented Toggle: Overall | Chapters | Subject-wise */}
                 <div
                   className="inline-flex w-fit items-center rounded-full bg-[#EEF2F8] p-1"
                   role="tablist"
@@ -764,7 +798,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={true}
-                    className="min-h-[36px] rounded-full bg-[#2563EB] px-4 text-xs font-semibold text-white shadow-xs whitespace-nowrap"
+                    className="min-h-[36px] rounded-full bg-[#2563EB] px-3.5 text-xs font-semibold text-white shadow-xs whitespace-nowrap"
                   >
                     Overall
                   </button>
@@ -772,8 +806,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={false}
+                    onClick={() => setAnalysisView('chapters')}
+                    className="min-h-[36px] rounded-full px-3.5 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap"
+                  >
+                    Chapters
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
                     onClick={() => setAnalysisView('subject')}
-                    className="min-h-[36px] rounded-full px-4 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap"
+                    className="min-h-[36px] rounded-full px-3.5 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap"
                   >
                     Subject-wise
                   </button>
@@ -890,6 +933,88 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </motion.section>
             )}
+
+            {/* Weak Areas & Recommended Focus Topics Spotlight */}
+            {windowedAttempts.length > 0 &&
+              (focusRecommendations.weakChapters.length > 0 ||
+                focusRecommendations.focusTopics.length > 0) && (
+                <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                        <Sparkles className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                          Weak Areas &amp; Focus Topics
+                        </h2>
+                        <p className="text-xs text-[#64748B]">
+                          Aggregated by chapter accuracy and time spent
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAnalysisView('chapters')}
+                      className="rounded-full bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE] whitespace-nowrap"
+                    >
+                      View All Chapters
+                    </button>
+                  </div>
+
+                  {focusRecommendations.weakChapters.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {focusRecommendations.weakChapters.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => openMistakeLibrary({ subject: item.subject, chapter: item.chapter })}
+                          className="rounded-2xl border border-[#EEF2F8] bg-[#F8FAFC] p-3.5 text-left transition-all hover:border-[#BFDBFE] hover:bg-[#F4F8FF]"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="truncate font-display text-sm font-bold text-[#0F172A]">
+                              {item.chapter}
+                            </span>
+                            <span className="shrink-0 font-mono text-xs font-bold text-[#DC2626] tabular-nums">
+                              {item.accuracy.toFixed(0)}%
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] font-mono text-[#64748B] tabular-nums">
+                            {item.subject} · {formatDurationShort(item.activeTimeSeconds)} spent
+                          </p>
+                          <p className="mt-1.5 text-[11px] font-semibold text-[#2563EB]">
+                            {item.reasonLabel} · Tap to revise
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {focusRecommendations.focusTopics.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <span className="text-[11px] font-semibold text-[#64748B]">Focus topics:</span>
+                      {focusRecommendations.focusTopics.map((tp) => (
+                        <button
+                          key={tp.id}
+                          type="button"
+                          onClick={() =>
+                            openMistakeLibrary({
+                              subject: tp.subject,
+                              chapter: tp.chapter || undefined,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334155] hover:border-[#BFDBFE] hover:text-[#1E3A8A]"
+                        >
+                          <span>{tp.topic}</span>
+                          <span className="font-mono text-[#DC2626] tabular-nums">
+                            {tp.accuracy.toFixed(0)}%
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
 
             {/* Negative-Marking Leak & Speed-vs-Accuracy Quadrant */}
             {windowedAttempts.length > 0 && (
@@ -1239,10 +1364,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setMistakePrefilter('All');
-                      setAnalysisView('mistakes');
-                    }}
+                    onClick={() => openMistakeLibrary({ subject: 'All', chapter: 'All', status: 'all' })}
                     className="text-xs font-semibold text-[#2563EB] hover:underline"
                   >
                     Mistake Notebook
@@ -1455,6 +1577,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </MotionConfig>
         )}
 
+        {/* TAB: ANALYSIS — CHAPTERS & FOCUS TOPICS */}
+        {bottomTab === 'analysis' && analysisView === 'chapters' && (
+          <ChapterTopicAnalyticsView
+            attempts={windowedAttempts}
+            timeWindow={timeWindow}
+            onTimeWindowChange={setTimeWindow}
+            onSwitchToOverall={() => setAnalysisView('overall')}
+            onSwitchToSubject={() => setAnalysisView('subject')}
+            onPracticeWeak={(subject, chapter) =>
+              openMistakeLibrary({ subject, chapter: chapter ?? 'All', status: 'all' })
+            }
+            onOpenCustomQuiz={() => setCustomQuizOpen(true)}
+          />
+        )}
+
         {/* TAB: ANALYSIS — SUBJECT-WISE DRILLDOWN (Ref: Screen 4) */}
         {bottomTab === 'analysis' && analysisView === 'subject' && (
           <SubjectAnalysisView
@@ -1463,10 +1600,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             timeWindow={timeWindow}
             onTimeWindowChange={setTimeWindow}
             onSwitchToOverall={() => setAnalysisView('overall')}
-            onOpenMistakeNotebook={(subject) => {
-              setMistakePrefilter(subject);
-              setAnalysisView('mistakes');
-            }}
+            onSwitchToChapters={() => setAnalysisView('chapters')}
+            onOpenMistakeNotebook={(subject) =>
+              openMistakeLibrary({ subject, chapter: 'All', status: 'all' })
+            }
             onReviewAttempt={onReviewAttempt}
           />
         )}
@@ -1491,7 +1628,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
               attempts={analysisAttempts}
               mistakeMeta={mistakeMeta}
               initialSubject={mistakePrefilter}
-              initialChapter="All"
+              initialChapter={mistakeChapterPrefilter}
+              initialStatus={mistakeStatusPrefilter}
               onSaveMeta={onSaveMistakeMeta}
               onLaunchReattempt={onLaunchReattempt}
             />
@@ -1786,6 +1924,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onDownloadSampleTest={onDownloadSampleTest}
           onDownloadSampleAnalysis={onDownloadSampleAnalysis}
           onConsumeSampleTemplates={() => onUpdatePrefs({ hasUsedSampleTemplates: true })}
+        />
+      )}
+
+      {/* Custom Chapter & Weak-Topic Quiz Builder */}
+      {customQuizOpen && (
+        <CustomQuizBuilderModal
+          papers={papers}
+          attempts={attempts}
+          onClose={() => setCustomQuizOpen(false)}
+          onStartQuizPaper={onStartPaper}
         />
       )}
 

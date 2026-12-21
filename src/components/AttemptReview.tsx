@@ -13,13 +13,16 @@ import {
   FileText,
   FileUp,
   Loader2,
+  NotebookPen,
   Share2,
   ShieldAlert,
   Star,
   TrendingUp,
 } from 'lucide-react';
-import type {
-  ExamAttempt,
+import {
+  ATTEMPT_ERROR_TAGS,
+  type AttemptErrorTag,
+  type ExamAttempt,
   ImportedAnalysis,
   MistakeMeta,
   Question,
@@ -42,6 +45,7 @@ import { buildMistakeMetaId } from '../utils/mistakeNotebook';
 import { exportAttemptPdfReport } from '../utils/pdfReport';
 import { lookupPercentileFromPaperData } from '../utils/percentile';
 import { ExportResultModal } from './ExportResultModal';
+import { MarkdownNoteEditor, MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
 import { ShareScorecardModal } from './ShareScorecardModal';
@@ -67,6 +71,10 @@ interface AttemptReviewProps {
   analyses: ImportedAnalysis[];
   mistakeMeta?: MistakeMeta[];
   onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
+  onUpdateReflection?: (
+    attemptId: string,
+    patch: { reflectionNote: string; errorTags: AttemptErrorTag[] }
+  ) => Promise<void>;
   onBackToDashboard: () => void;
   onExportResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
   onImportAnalysis: (attemptId: string, file: File) => Promise<void>;
@@ -85,6 +93,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   analyses,
   mistakeMeta = [],
   onSaveMistakeMeta,
+  onUpdateReflection,
   onBackToDashboard,
   onExportResult,
   onImportAnalysis,
@@ -98,8 +107,11 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const [focusLogExpanded, setFocusLogExpanded] = useState(attempt.focusExitCount > 0);
   const [breakdownTab, setBreakdownTab] = useState<'chapters' | 'topics' | 'sections'>('chapters');
   const [subjectFilter, setSubjectFilter] = useState<'All' | SubjectName>('All');
-  const [statusFilter, setStatusFilter] = useState<'All' | QuestionResultStatus>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'starred' | QuestionResultStatus>('All');
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(new Set());
+  const [editingNoteQId, setEditingNoteQId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteSaving, setNoteSaving] = useState(false);
   const [lastExpandedQuestion, setLastExpandedQuestion] = useState<{
     qNo: number;
     questionId: string;
@@ -111,6 +123,13 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const [timeSortOrder, setTimeSortOrder] = useState<'longest' | 'qno' | 'fastest'>('longest');
   const [timeSubjectFilter, setTimeSubjectFilter] = useState<'All' | SubjectName>('All');
   const [timeStatusFilter, setTimeStatusFilter] = useState<'All' | QuestionResultStatus>('All');
+
+  const [reflectionDraft, setReflectionDraft] = useState(attempt.reflectionNote ?? '');
+  const [selectedErrorTags, setSelectedErrorTags] = useState<AttemptErrorTag[]>(
+    attempt.errorTags ?? []
+  );
+  const [reflectionSaving, setReflectionSaving] = useState(false);
+  const [reflectionSavedAt, setReflectionSavedAt] = useState<number | null>(null);
 
   const paperSubjects = useMemo(
     () =>
@@ -188,13 +207,70 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     });
   }, [attempt.questionTelemetry, timeSubjectFilter, timeStatusFilter, timeSortOrder]);
 
+  const starredQuestionCount = useMemo(() => {
+    let count = 0;
+    for (const row of attempt.questionTelemetry) {
+      const metaId = buildMistakeMetaId(attempt.testId, row.questionId);
+      if (mistakeMetaMap.get(metaId)?.bookmarked) count += 1;
+    }
+    return count;
+  }, [attempt.questionTelemetry, attempt.testId, mistakeMetaMap]);
+
+  const solutionFilterOptions = useMemo(() => {
+    return [
+      ...statusFilterOptions,
+      { id: 'starred' as const, label: starredQuestionCount > 0 ? `Starred (${starredQuestionCount})` : 'Starred' },
+    ];
+  }, [statusFilterOptions, starredQuestionCount]);
+
   const filteredTelemetry = useMemo(() => {
     return attempt.questionTelemetry.filter((row) => {
       if (subjectFilter !== 'All' && row.subject !== subjectFilter) return false;
+      if (statusFilter === 'starred') {
+        const metaId = buildMistakeMetaId(attempt.testId, row.questionId);
+        return Boolean(mistakeMetaMap.get(metaId)?.bookmarked);
+      }
       if (statusFilter !== 'All' && row.status !== statusFilter) return false;
       return true;
     });
-  }, [attempt.questionTelemetry, subjectFilter, statusFilter]);
+  }, [attempt.questionTelemetry, attempt.testId, subjectFilter, statusFilter, mistakeMetaMap]);
+
+  const toggleStarForQuestion = (questionId: string) => {
+    if (!onSaveMistakeMeta) return;
+    const metaId = buildMistakeMetaId(attempt.testId, questionId);
+    const existingMeta = mistakeMetaMap.get(metaId);
+    void onSaveMistakeMeta({
+      metaId,
+      testId: attempt.testId,
+      questionId,
+      bookmarked: !existingMeta?.bookmarked,
+      mastered: existingMeta?.mastered ?? false,
+      note: existingMeta?.note ?? '',
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleSaveQuestionNote = async (questionId: string) => {
+    if (!onSaveMistakeMeta) return;
+    const metaId = buildMistakeMetaId(attempt.testId, questionId);
+    const existingMeta = mistakeMetaMap.get(metaId);
+    setNoteSaving(true);
+    try {
+      await onSaveMistakeMeta({
+        metaId,
+        testId: attempt.testId,
+        questionId,
+        bookmarked: existingMeta?.bookmarked ?? false,
+        mastered: existingMeta?.mastered ?? false,
+        note: noteDraft.trim(),
+        updatedAt: Date.now(),
+      });
+      setEditingNoteQId(null);
+      setNoteDraft('');
+    } finally {
+      setNoteSaving(false);
+    }
+  };
 
   const toggleQuestion = (qId: string) => {
     setExpandedQuestionIds((prev) => {
@@ -315,17 +391,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               return (
                 <button
                   type="button"
-                  onClick={() =>
-                    void onSaveMistakeMeta({
-                      metaId,
-                      testId: attempt.testId,
-                      questionId: fullQ.id,
-                      bookmarked: !isBookmarked,
-                      mastered: existingMeta?.mastered ?? false,
-                      note: existingMeta?.note ?? '',
-                      updatedAt: Date.now(),
-                    })
-                  }
+                  onClick={() => toggleStarForQuestion(fullQ.id)}
                   aria-pressed={isBookmarked}
                   className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                     isBookmarked
@@ -341,6 +407,59 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
           </div>
           <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
         </div>
+
+        {/* Private Markdown / Rich-Text Study Notes */}
+        {onSaveMistakeMeta && (() => {
+          const metaId = buildMistakeMetaId(attempt.testId, fullQ.id);
+          const existingMeta = mistakeMetaMap.get(metaId);
+          const savedNote = existingMeta?.note ?? '';
+          const isEditing = editingNoteQId === fullQ.id;
+
+          return (
+            <div className="min-w-0 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 sm:p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-1.5 text-xs font-bold text-[#92400E]">
+                  <NotebookPen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Private Study Notes
+                </p>
+                {!isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingNoteQId(fullQ.id);
+                      setNoteDraft(savedNote);
+                    }}
+                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-amber-50 whitespace-nowrap"
+                  >
+                    {savedNote ? 'Edit Note' : 'Add Note'}
+                  </button>
+                )}
+              </div>
+
+              {isEditing ? (
+                <MarkdownNoteEditor
+                  value={noteDraft}
+                  onChange={setNoteDraft}
+                  onSave={() => handleSaveQuestionNote(fullQ.id)}
+                  onCancel={() => {
+                    setEditingNoteQId(null);
+                    setNoteDraft('');
+                  }}
+                  saving={noteSaving}
+                  ariaLabel={`Study note for Question ${fullQ.qNo}`}
+                />
+              ) : savedNote ? (
+                <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2.5">
+                  <MarkdownNoteView note={savedNote} />
+                </div>
+              ) : (
+                <p className="text-xs text-[#92400E]/75">
+                  Save key formulas, traps, or shortcuts in Markdown or $LaTeX$. Syncs privately to your library.
+                </p>
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   };
@@ -668,6 +787,87 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {/* Post-Exam Reflection Notes & Error Tags */}
+              {onUpdateReflection && (
+                <div className="mt-5 border-t border-slate-100 pt-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                      <NotebookPen className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
+                      Post-Exam Reflection &amp; Error Tags
+                    </span>
+                    {reflectionSavedAt && (
+                      <span className="text-[11px] font-semibold text-[#059669]">
+                        Saved
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Error tags">
+                    {ATTEMPT_ERROR_TAGS.map((tag) => {
+                      const active = selectedErrorTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setReflectionSavedAt(null);
+                            setSelectedErrorTags((prev) =>
+                              prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+                            );
+                          }}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    maxLength={1500}
+                    value={reflectionDraft}
+                    onChange={(e) => {
+                      setReflectionSavedAt(null);
+                      setReflectionDraft(e.target.value);
+                    }}
+                    placeholder="What went well? What cost you marks or time? (Synced locally & in cloud)"
+                    aria-label="Post-exam reflection note"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none"
+                  />
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={reflectionSaving}
+                      onClick={async () => {
+                        setReflectionSaving(true);
+                        try {
+                          await onUpdateReflection(attempt.attemptId, {
+                            reflectionNote: reflectionDraft.trim(),
+                            errorTags: selectedErrorTags,
+                          });
+                          setReflectionSavedAt(Date.now());
+                        } finally {
+                          setReflectionSaving(false);
+                        }
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E3A8A] disabled:opacity-60"
+                    >
+                      {reflectionSaving && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      )}
+                      {reflectionSaving ? 'Saving...' : 'Save Reflection'}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1279,17 +1479,20 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     role="group"
                     aria-label="Filter by result status"
                   >
-                    {statusFilterOptions.map((st) => (
+                    {solutionFilterOptions.map((st) => (
                       <button
                         key={st.id}
                         type="button"
                         onClick={() => setStatusFilter(st.id)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                           statusFilter === st.id
                             ? 'bg-white text-[#1E3A8A] shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
+                        {st.id === 'starred' && (
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden="true" />
+                        )}
                         {st.label}
                       </button>
                     ))}
@@ -1299,9 +1502,18 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
               {/* Mobile Stacked Cards */}
               <div className="mt-4 space-y-3 md:hidden">
-                {filteredTelemetry.map((row) => {
+                {filteredTelemetry.length === 0 ? (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+                    {statusFilter === 'starred'
+                      ? 'No starred questions yet. Tap the star icon on any question to bookmark it.'
+                      : 'No questions match the selected filters.'}
+                  </p>
+                ) : filteredTelemetry.map((row) => {
                   const isExpanded = expandedQuestionIds.has(row.questionId);
                   const fullQ = questionLookup.get(row.questionId);
+                  const rowMeta = mistakeMetaMap.get(buildMistakeMetaId(attempt.testId, row.questionId));
+                  const isStarred = Boolean(rowMeta?.bookmarked);
+                  const hasNote = Boolean(rowMeta?.note?.trim());
 
                   return (
                     <article
@@ -1323,19 +1535,42 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                                   {row.subject}
                                 </span>
                               )}
+                              {hasNote && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
+                                  <NotebookPen className="h-2.5 w-2.5" aria-hidden="true" />
+                                  Note
+                                </span>
+                              )}
                             </div>
                             {row.chapter && (
                               <p className="mt-1 truncate text-xs text-slate-500">{row.chapter}</p>
                             )}
                           </div>
 
-                          <span
-                            className={`shrink-0 font-mono text-sm font-bold tabular-nums ${renderStatusMarksColor(
-                              row.status
-                            )}`}
-                          >
-                            {row.marks > 0 ? `+${row.marks}` : row.marks}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {onSaveMistakeMeta && (
+                              <button
+                                type="button"
+                                onClick={() => toggleStarForQuestion(row.questionId)}
+                                aria-label={isStarred ? `Unstar Q.${row.qNo}` : `Star Q.${row.qNo}`}
+                                aria-pressed={isStarred}
+                                className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+                                  isStarred
+                                    ? 'border-amber-300 bg-amber-50 text-amber-600'
+                                    : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-50 hover:text-amber-500'
+                                }`}
+                              >
+                                <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-amber-400' : ''}`} aria-hidden="true" />
+                              </button>
+                            )}
+                            <span
+                              className={`font-mono text-sm font-bold tabular-nums ${renderStatusMarksColor(
+                                row.status
+                              )}`}
+                            >
+                              {row.marks > 0 ? `+${row.marks}` : row.marks}
+                            </span>
+                          </div>
                         </div>
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
@@ -1401,9 +1636,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {filteredTelemetry.map((row) => {
+                    {filteredTelemetry.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={8 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0)}
+                          className="px-4 py-8 text-center text-xs text-slate-500"
+                        >
+                          {statusFilter === 'starred'
+                            ? 'No starred questions yet. Click the star icon on any question to bookmark it.'
+                            : 'No questions match the selected filters.'}
+                        </td>
+                      </tr>
+                    ) : filteredTelemetry.map((row) => {
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
+                      const rowMeta = mistakeMetaMap.get(buildMistakeMetaId(attempt.testId, row.questionId));
+                      const isStarred = Boolean(rowMeta?.bookmarked);
+                      const hasNote = Boolean(rowMeta?.note?.trim());
                       const colSpan =
                         8 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0);
 
@@ -1411,7 +1660,29 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                         <React.Fragment key={row.questionId}>
                           <tr className="hover:bg-slate-50/70">
                             <td className="px-3 py-2.5 font-mono font-bold text-slate-900 tabular-nums">
-                              Q.{row.qNo}
+                              <div className="inline-flex items-center gap-1.5">
+                                {onSaveMistakeMeta && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleStarForQuestion(row.questionId)}
+                                    aria-label={isStarred ? `Unstar Q.${row.qNo}` : `Star Q.${row.qNo}`}
+                                    aria-pressed={isStarred}
+                                    className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                                      isStarred
+                                        ? 'text-amber-500 hover:bg-amber-50'
+                                        : 'text-slate-300 hover:bg-slate-100 hover:text-amber-500'
+                                    }`}
+                                  >
+                                    <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-amber-400' : ''}`} aria-hidden="true" />
+                                  </button>
+                                )}
+                                <span>Q.{row.qNo}</span>
+                                {hasNote && (
+                                  <span title="Has study note" className="text-amber-600">
+                                    <NotebookPen className="h-3 w-3" aria-hidden="true" />
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             {hasAnySubjects && (
                               <td className="px-3 py-2.5 text-slate-700">{row.subject}</td>

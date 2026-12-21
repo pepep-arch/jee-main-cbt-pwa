@@ -5,6 +5,7 @@ import {
   classifyMasteryBand,
   clearAnalyticsCache,
   computeCrossAttemptAnalytics,
+  computeFocusRecommendations,
   filterByTimeWindow,
   filterCombinedByTimeWindow,
   filterRowsBySubject,
@@ -287,4 +288,46 @@ test('negative-marking leak, speed quadrants, and LRU memoization cache work acc
   const second = computeCrossAttemptAnalytics([att]);
   assert.strictEqual(second, first);
 });
+
+test('computeFocusRecommendations ranks weak chapters and topics using accuracy and time spent', () => {
+  const att = makeAttempt('focus1', 6000, [
+    {
+      questionId: 'q1', qNo: 1, subject: 'Physics', section: 'A', type: 'MCQ',
+      chapter: 'Rotation', topic: 'Rolling Motion',
+      selectedAnswer: 'A', correctAnswer: 'B', status: 'wrong', marks: -1, maxMarks: 4,
+      activeTimeSeconds: 220, visitCount: 2, markedForReview: false,
+    },
+    {
+      questionId: 'q2', qNo: 2, subject: 'Physics', section: 'A', type: 'MCQ',
+      chapter: 'Kinematics', topic: 'Relative Velocity',
+      selectedAnswer: 'A', correctAnswer: 'C', status: 'wrong', marks: -1, maxMarks: 4,
+      activeTimeSeconds: 40, visitCount: 1, markedForReview: false,
+    },
+    {
+      questionId: 'q3', qNo: 3, subject: 'Maths', section: 'A', type: 'MCQ',
+      chapter: 'Vectors', topic: 'Scalar Triple Product',
+      selectedAnswer: '', correctAnswer: 'D', status: 'unattempted', marks: 0, maxMarks: 4,
+      activeTimeSeconds: 15, visitCount: 1, markedForReview: false,
+    },
+    {
+      questionId: 'q4', qNo: 4, subject: 'Chemistry', section: 'A', type: 'MCQ',
+      chapter: 'Mole Concept', topic: 'Molarity',
+      selectedAnswer: 'A', correctAnswer: 'A', status: 'correct', marks: 4, maxMarks: 4,
+      activeTimeSeconds: 30, visitCount: 1, markedForReview: false,
+    },
+  ]);
+
+  const analytics = computeCrossAttemptAnalytics([att]);
+  const summary = computeFocusRecommendations(analytics);
+
+  assert.equal(summary.weakChapters.length, 3);
+  assert.equal(summary.weakChapters[0].chapter, 'Rotation');
+  assert.equal(summary.weakChapters[0].reason, 'time_sink');
+  assert.equal(summary.focusTopics[0].topic, 'Rolling Motion');
+  assert.ok(summary.weakChapters.some((c) => c.chapter === 'Kinematics' && c.reason === 'fast_errors'));
+  assert.ok(summary.weakChapters.some((c) => c.chapter === 'Vectors' && c.reason === 'skipped_often'));
+  assert.ok(!summary.weakChapters.some((c) => c.chapter === 'Mole Concept'));
+  assert.equal(summary.totalTimeOnWeakChaptersSec, 275);
+});
+
 

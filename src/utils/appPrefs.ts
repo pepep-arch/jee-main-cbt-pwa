@@ -16,6 +16,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   defaultTimerMode: 'default',
   defaultAllowScratchpad: false,
   softPacingAlertEnabled: true,
+  themeMode: 'light',
   hasCompletedOnboarding: false,
   hasUsedSampleTemplates: false,
   readNotificationIds: [],
@@ -161,6 +162,10 @@ export function loadUserPreferences(): UserPreferences {
         typeof parsed.softPacingAlertEnabled === 'boolean'
           ? parsed.softPacingAlertEnabled
           : true,
+      themeMode:
+        parsed.themeMode === 'dark' || parsed.themeMode === 'warm'
+          ? parsed.themeMode
+          : 'light',
       hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
       hasUsedSampleTemplates: Boolean(parsed.hasUsedSampleTemplates),
       readNotificationIds: Array.isArray(parsed.readNotificationIds)

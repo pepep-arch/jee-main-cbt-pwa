@@ -987,3 +987,274 @@ export function filterRowsBySubject<T extends { subject: string }>(
   if (subject === 'All') return rows;
   return rows.filter((r) => r.subject === subject);
 }
+
+export type FocusRecommendationReason =
+  | 'time_sink'
+  | 'concept_gap'
+  | 'fast_errors'
+  | 'declining'
+  | 'skipped_often'
+  | 'needs_practice';
+
+export interface FocusRecommendation {
+  id: string;
+  kind: 'chapter' | 'topic';
+  subject: string;
+  chapter: string;
+  topic?: string;
+  accuracy: number;
+  correct: number;
+  wrong: number;
+  partial: number;
+  unattempted: number;
+  questionsCount: number;
+  activeTimeSeconds: number;
+  avgTimePerQuestionSec: number;
+  score: number;
+  maxMarks: number;
+  accuracyDelta: number | null;
+  band: MasteryBand;
+  /** Higher score (0-100) indicates a higher revision priority. */
+  priorityScore: number;
+  reason: FocusRecommendationReason;
+  reasonLabel: string;
+  recommendation: string;
+  /** True when row came from CBT telemetry (or combined CBT+Offline) with exact time data. */
+  hasTimeData: boolean;
+}
+
+export interface WeakAreasSummary {
+  weakChapters: FocusRecommendation[];
+  focusTopics: FocusRecommendation[];
+  totalWeakChapters: number;
+  totalWeakTopics: number;
+  totalTimeOnWeakChaptersSec: number;
+}
+
+function classifyFocusReason(params: {
+  accuracy: number;
+  wrong: number;
+  unattempted: number;
+  attempted: number;
+  avgTimePerQuestionSec: number;
+  accuracyDelta: number | null;
+  hasTimeData: boolean;
+}): { reason: FocusRecommendationReason; reasonLabel: string; recommendation: string } {
+  const { accuracy, wrong, unattempted, attempted, avgTimePerQuestionSec, accuracyDelta, hasTimeData } = params;
+
+  if (attempted === 0 && unattempted > 0) {
+    return {
+      reason: 'skipped_often',
+      reasonLabel: 'Skipped often',
+      recommendation: 'Build core confidence with untimed solved examples before full mocks.',
+    };
+  }
+  if (hasTimeData && avgTimePerQuestionSec >= 150 && accuracy < 60 && wrong > 0) {
+    return {
+      reason: 'time_sink',
+      reasonLabel: 'Time-sink',
+      recommendation: 'High time spent with low accuracy — revise core concepts and cap time per Q.',
+    };
+  }
+  if (accuracyDelta !== null && accuracyDelta <= -10) {
+    return {
+      reason: 'declining',
+      reasonLabel: 'Declining',
+      recommendation: 'Recent accuracy dropped — revisit recent mistakes to stop slide.',
+    };
+  }
+  if (hasTimeData && avgTimePerQuestionSec > 0 && avgTimePerQuestionSec <= 60 && wrong >= 1 && accuracy < 65) {
+    return {
+      reason: 'fast_errors',
+      reasonLabel: 'Fast errors',
+      recommendation: 'Errors happened quickly — slow down and double-check signs and units.',
+    };
+  }
+  if (accuracy < 50) {
+    return {
+      reason: 'concept_gap',
+      reasonLabel: 'Concept gap',
+      recommendation: 'Re-learn key formulas & derivations, then drill 10 targeted questions.',
+    };
+  }
+  return {
+    reason: 'needs_practice',
+    reasonLabel: 'Needs practice',
+    recommendation: 'Close to strong mastery — review missed questions to push past 75%.',
+  };
+}
+
+function scorePriority(params: {
+  accuracy: number;
+  wrong: number;
+  unattempted: number;
+  attempted: number;
+  avgTimePerQuestionSec: number;
+  accuracyDelta: number | null;
+  hasTimeData: boolean;
+}): number {
+  const { accuracy, wrong, unattempted, attempted, avgTimePerQuestionSec, accuracyDelta, hasTimeData } = params;
+  // Base deficit (0..50)
+  let score = attempted > 0 ? Math.max(0, 100 - accuracy) * 0.5 : 22;
+  // Wrong-answer volume impact (0..25)
+  score += Math.min(25, wrong * 7);
+  // Skipped volume impact (0..12)
+  score += Math.min(12, unattempted * 4);
+  // Time-sink penalty (0..15)
+  if (hasTimeData && avgTimePerQuestionSec >= 150 && accuracy < 65) {
+    score += Math.min(15, 6 + Math.round((avgTimePerQuestionSec - 150) / 30) * 3);
+  }
+  // Declining trend boost (0..10)
+  if (accuracyDelta !== null && accuracyDelta <= -10) {
+    score += 8;
+  }
+  return Math.max(1, Math.min(100, Math.round(score)));
+}
+
+/**
+ * Ranks weak chapters and recommended focus topics from cross-attempt analytics
+ * using accuracy, wrong/skipped counts, time spent per question, and accuracy trend.
+ */
+export function computeFocusRecommendations(
+  analytics: CrossAttemptAnalytics,
+  opts?: { subject?: 'All' | string; maxChapters?: number; maxTopics?: number }
+): WeakAreasSummary {
+  const subject = opts?.subject ?? 'All';
+  const maxChapters = opts?.maxChapters ?? 6;
+  const maxTopics = opts?.maxTopics ?? 8;
+
+  const chapterPool = filterRowsBySubject(analytics.chapterRows, subject);
+  const topicPool = filterRowsBySubject(analytics.topicRows, subject);
+
+  const rankedChapters: FocusRecommendation[] = [];
+  let totalTimeOnWeakChaptersSec = 0;
+
+  for (const ch of chapterPool) {
+    const attempted = ch.correct + ch.wrong + ch.partial;
+    const isWeakOrFocus = ch.band === 'weak' || ch.band === 'developing' || ch.wrong > 0 || (attempted === 0 && ch.unattempted > 0);
+    if (!isWeakOrFocus) continue;
+    if (ch.accuracy >= 85 && ch.wrong === 0 && ch.unattempted === 0) continue;
+
+    if (ch.band === 'weak' || (attempted === 0 && ch.unattempted > 0)) {
+      totalTimeOnWeakChaptersSec += ch.activeTimeSeconds;
+    }
+
+    const hasTimeData = ch.activeTimeSeconds > 0;
+    const info = classifyFocusReason({
+      accuracy: ch.accuracy,
+      wrong: ch.wrong,
+      unattempted: ch.unattempted,
+      attempted,
+      avgTimePerQuestionSec: ch.avgTimePerQuestionSec,
+      accuracyDelta: ch.accuracyDelta,
+      hasTimeData,
+    });
+
+    rankedChapters.push({
+      id: `ch::${ch.subject}::${ch.normalizedKey}`,
+      kind: 'chapter',
+      subject: ch.subject,
+      chapter: ch.chapter,
+      accuracy: ch.accuracy,
+      correct: ch.correct,
+      wrong: ch.wrong,
+      partial: ch.partial,
+      unattempted: ch.unattempted,
+      questionsCount: ch.questionsCount,
+      activeTimeSeconds: ch.activeTimeSeconds,
+      avgTimePerQuestionSec: ch.avgTimePerQuestionSec,
+      score: ch.score,
+      maxMarks: ch.maxMarks,
+      accuracyDelta: ch.accuracyDelta,
+      band: ch.band,
+      priorityScore: scorePriority({
+        accuracy: ch.accuracy,
+        wrong: ch.wrong,
+        unattempted: ch.unattempted,
+        attempted,
+        avgTimePerQuestionSec: ch.avgTimePerQuestionSec,
+        accuracyDelta: ch.accuracyDelta,
+        hasTimeData,
+      }),
+      reason: info.reason,
+      reasonLabel: info.reasonLabel,
+      recommendation: info.recommendation,
+      hasTimeData,
+    });
+  }
+
+  rankedChapters.sort(
+    (a, b) =>
+      b.priorityScore - a.priorityScore ||
+      a.accuracy - b.accuracy ||
+      b.activeTimeSeconds - a.activeTimeSeconds
+  );
+
+  const rankedTopics: FocusRecommendation[] = [];
+  for (const tp of topicPool) {
+    const attempted = tp.correct + tp.wrong + tp.partial;
+    const isFocus = tp.band === 'weak' || tp.band === 'developing' || tp.wrong > 0 || (attempted === 0 && tp.unattempted > 0);
+    if (!isFocus) continue;
+    if (tp.accuracy >= 85 && tp.wrong === 0 && tp.unattempted === 0) continue;
+
+    const hasTimeData = tp.activeTimeSeconds > 0;
+    const info = classifyFocusReason({
+      accuracy: tp.accuracy,
+      wrong: tp.wrong,
+      unattempted: tp.unattempted,
+      attempted,
+      avgTimePerQuestionSec: tp.avgTimePerQuestionSec,
+      accuracyDelta: null,
+      hasTimeData,
+    });
+
+    rankedTopics.push({
+      id: `tp::${tp.subject}::${tp.normalizedChapterKey}::${normalizeChapterKey(tp.topic)}`,
+      kind: 'topic',
+      subject: tp.subject,
+      chapter: tp.chapter,
+      topic: tp.topic,
+      accuracy: tp.accuracy,
+      correct: tp.correct,
+      wrong: tp.wrong,
+      partial: tp.partial,
+      unattempted: tp.unattempted,
+      questionsCount: tp.questionsCount,
+      activeTimeSeconds: tp.activeTimeSeconds,
+      avgTimePerQuestionSec: tp.avgTimePerQuestionSec,
+      score: tp.score,
+      maxMarks: tp.maxMarks,
+      accuracyDelta: null,
+      band: tp.band,
+      priorityScore: scorePriority({
+        accuracy: tp.accuracy,
+        wrong: tp.wrong,
+        unattempted: tp.unattempted,
+        attempted,
+        avgTimePerQuestionSec: tp.avgTimePerQuestionSec,
+        accuracyDelta: null,
+        hasTimeData,
+      }),
+      reason: info.reason,
+      reasonLabel: info.reasonLabel,
+      recommendation: info.recommendation,
+      hasTimeData,
+    });
+  }
+
+  rankedTopics.sort(
+    (a, b) =>
+      b.priorityScore - a.priorityScore ||
+      a.accuracy - b.accuracy ||
+      b.activeTimeSeconds - a.activeTimeSeconds
+  );
+
+  return {
+    weakChapters: rankedChapters.slice(0, maxChapters),
+    focusTopics: rankedTopics.slice(0, maxTopics),
+    totalWeakChapters: rankedChapters.length,
+    totalWeakTopics: rankedTopics.length,
+    totalTimeOnWeakChaptersSec,
+  };
+}
+

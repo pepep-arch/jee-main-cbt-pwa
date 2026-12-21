@@ -4,9 +4,11 @@ import {
   Clock,
   Cloud,
   HelpCircle,
+  Layers,
   Loader2,
   Percent,
   RefreshCw,
+  Star,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -30,6 +32,9 @@ interface TestsViewProps {
   onStartPublicPaper?: (entry: PublicPaperEntry) => void;
   onRequestDeletePaper: (paper: TestPaper) => void;
   onOpenImportPaper: () => void;
+  onOpenCustomQuiz?: () => void;
+  bookmarkedCount?: number;
+  onOpenBookmarked?: () => void;
   onOpenProfileCloud: () => void;
   onSyncCloudNow?: () => void;
 }
@@ -57,6 +62,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
   onStartPublicPaper,
   onRequestDeletePaper,
   onOpenImportPaper,
+  onOpenCustomQuiz,
+  bookmarkedCount = 0,
+  onOpenBookmarked,
   onOpenProfileCloud,
   onSyncCloudNow,
 }) => {
@@ -413,6 +421,58 @@ export const TestsView: React.FC<TestsViewProps> = ({
           Import Paper
         </button>
       </div>
+
+      {onOpenCustomQuiz && papers.length > 0 && (
+        <section className="app-card flex flex-col justify-between gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+              <Layers className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-bold text-[#0F172A]">
+                Custom Chapter &amp; Weak-Topic Quiz
+              </p>
+              <p className="text-xs text-[#64748B]">
+                Mix questions across your imported papers by subject, chapter, type, or weak areas.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCustomQuiz}
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#EFF6FF] px-4 py-2 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE] whitespace-nowrap"
+          >
+            Build Quiz
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </section>
+      )}
+
+      {onOpenBookmarked && bookmarkedCount > 0 && (
+        <section className="app-card flex flex-col justify-between gap-3 rounded-3xl border-amber-200/80 bg-amber-50/40 p-4 sm:flex-row sm:items-center sm:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
+              <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-display text-sm font-bold text-[#0F172A]">
+                Bookmarked Questions ({bookmarkedCount})
+              </p>
+              <p className="text-xs text-[#64748B]">
+                Filter your starred questions and private Markdown study notes in one place.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenBookmarked}
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1 rounded-full bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200/80 whitespace-nowrap"
+          >
+            View Starred
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </section>
+      )}
 
       {categories.length > 1 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter local papers">

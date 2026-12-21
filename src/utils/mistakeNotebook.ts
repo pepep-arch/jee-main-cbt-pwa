@@ -379,3 +379,99 @@ export function buildReattemptPaper(params: {
     textCount,
   };
 }
+
+export interface DailyDrillQueueItem {
+  item: MistakeNotebookItem;
+  priorityScore: number;
+  reason: 'Repeat miss' | 'Starred' | 'Due for review' | 'Recent wrong' | 'Skipped';
+  daysSinceLastAttempt: number;
+}
+
+export interface DailyDrillQueueSummary {
+  dueItems: DailyDrillQueueItem[];
+  totalUnmastered: number;
+  repeatMissCount: number;
+  starredDueCount: number;
+  overdueCount: number;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Ranks unmastered mistake notebook items into a spaced-repetition daily drill queue.
+ * Prioritizes unresolved wrong answers, repeat misses, starred questions, and older stale items.
+ */
+export function computeDailyDrillQueue(
+  items: MistakeNotebookItem[],
+  opts: { maxItems?: number; nowMs?: number } = {}
+): DailyDrillQueueSummary {
+  const maxItems = Math.max(1, opts.maxItems ?? 10);
+  const nowMs = opts.nowMs ?? Date.now();
+
+  const ranked: DailyDrillQueueItem[] = [];
+  let repeatMissCount = 0;
+  let starredDueCount = 0;
+  let overdueCount = 0;
+
+  for (const item of items) {
+    if (item.mastered) continue;
+
+    const daysSince = Math.max(0, (nowMs - item.lastAttemptAt) / DAY_MS);
+    let score = 0;
+
+    if (item.latestStatus === 'wrong') score += 40;
+    else if (item.latestStatus === 'partial') score += 28;
+    else if (item.latestStatus === 'unattempted') score += 16;
+    else score += 6; // previously missed, resolved once
+
+    if (item.timesMissed >= 2) {
+      score += Math.min(36, (item.timesMissed - 1) * 14);
+      repeatMissCount += 1;
+    }
+    if (item.bookmarked) {
+      score += 20;
+      starredDueCount += 1;
+    }
+
+    // Spaced-repetition staleness boost (climbs at 1d, 3d, 7d+ so forgotten items resurface)
+    if (daysSince >= 7) {
+      score += 24;
+      overdueCount += 1;
+    } else if (daysSince >= 3) {
+      score += 14;
+      overdueCount += 1;
+    } else if (daysSince >= 1) {
+      score += 6;
+    }
+
+    let reason: DailyDrillQueueItem['reason'];
+    if (item.timesMissed >= 2) reason = 'Repeat miss';
+    else if (item.bookmarked) reason = 'Starred';
+    else if (daysSince >= 3) reason = 'Due for review';
+    else if (item.latestStatus === 'wrong' || item.latestStatus === 'partial') reason = 'Recent wrong';
+    else reason = 'Skipped';
+
+    ranked.push({
+      item,
+      priorityScore: Math.round(score),
+      reason,
+      daysSinceLastAttempt: Math.floor(daysSince),
+    });
+  }
+
+  ranked.sort(
+    (a, b) =>
+      b.priorityScore - a.priorityScore ||
+      a.item.lastAttemptAt - b.item.lastAttemptAt ||
+      a.item.qNo - b.item.qNo
+  );
+
+  return {
+    dueItems: ranked.slice(0, maxItems),
+    totalUnmastered: ranked.length,
+    repeatMissCount,
+    starredDueCount,
+    overdueCount,
+  };
+}
+

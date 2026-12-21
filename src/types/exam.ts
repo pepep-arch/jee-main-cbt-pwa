@@ -538,8 +538,27 @@ export interface ExamAttempt {
   behaviorSummary?: BehaviorSummary;
   rawEventLog?: RawTelemetryTuple[];
   calculatorTelemetry?: CalculatorTelemetry;
+  reflectionNote?: string;
+  errorTags?: AttemptErrorTag[];
   paperSnapshot: TestPaper;
 }
+
+export type AttemptErrorTag =
+  | 'Silly Mistake'
+  | 'Time Pressure'
+  | 'Concept Gap'
+  | 'Guessed Wrong'
+  | 'Misread Question'
+  | 'Formula Forgotten';
+
+export const ATTEMPT_ERROR_TAGS: readonly AttemptErrorTag[] = [
+  'Silly Mistake',
+  'Time Pressure',
+  'Concept Gap',
+  'Guessed Wrong',
+  'Misread Question',
+  'Formula Forgotten',
+] as const;
 
 export interface ImportedAnalysis {
   analysisId: string;
@@ -631,10 +650,13 @@ export interface UserPreferences {
   defaultTimerMode?: TimerMode;
   defaultAllowScratchpad?: boolean;
   softPacingAlertEnabled?: boolean;
+  themeMode?: ThemeMode;
   hasCompletedOnboarding: boolean;
   hasUsedSampleTemplates: boolean;
   readNotificationIds: string[];
 }
+
+export type ThemeMode = 'light' | 'dark' | 'warm';
 
 export interface OfflineAnalysisChapter {
   subject: string;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { auth } from './firebase';
 import type {
+  AttemptErrorTag,
   BugReport,
   BugReportContext,
   DeveloperNotification,
@@ -187,6 +188,20 @@ export default function App() {
       return next;
     });
   }, []);
+
+  // Apply selected display theme (light | warm | dark) immediately across the document
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const mode = userPrefs.themeMode ?? 'light';
+    document.documentElement.setAttribute('data-theme', mode);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        mode === 'dark' ? '#0B1120' : mode === 'warm' ? '#F6EFE2' : '#2563EB'
+      );
+    }
+  }, [userPrefs.themeMode]);
 
   const syncHistory = useCallback(
     (mode: 'push' | 'replace', nextView: AppView['name'], attemptId?: string) => {
@@ -1042,6 +1057,29 @@ export default function App() {
     [attempts, refreshAllFromDB, scheduleBackgroundSync]
   );
 
+  const handleUpdateAttemptReflection = useCallback(
+    async (
+      attemptId: string,
+      patch: { reflectionNote: string; errorTags: AttemptErrorTag[] }
+    ) => {
+      const target = attempts.find((a) => a.attemptId === attemptId);
+      if (!target) return;
+      const updated: ExamAttempt = {
+        ...target,
+        reflectionNote: patch.reflectionNote,
+        errorTags: patch.errorTags,
+      };
+      await saveAttempt(updated);
+      await refreshAllFromDB();
+      scheduleBackgroundSync();
+      setFeedback({
+        type: 'success',
+        text: 'Saved post-exam reflection & error tags.',
+      });
+    },
+    [attempts, refreshAllFromDB, scheduleBackgroundSync]
+  );
+
   const handleExportAttemptResult = (attempt: ExamAttempt, options?: ResultExportOptions) => {
     const ts = new Date(attempt.submittedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const suffix = options?.includeQuestionsAndSolutions ? '_AIReview' : '';
@@ -1321,6 +1359,7 @@ export default function App() {
             analyses={linkedAnalyses}
             mistakeMeta={mistakeMeta}
             onSaveMistakeMeta={handleSaveMistakeMeta}
+            onUpdateReflection={handleUpdateAttemptReflection}
             onBackToDashboard={navigateBackToDashboard}
             onExportResult={handleExportAttemptResult}
             onImportAnalysis={handleImportAnalysis}

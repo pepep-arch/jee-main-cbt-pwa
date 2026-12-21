@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/mathRenderer.test.ts src/utils/scoring.test.ts src/utils/testParser.test.ts src/utils/telemetry.test.ts src/utils/calculatorEngine.test.ts src/utils/mistakeNotebook.test.ts src/utils/analytics.test.ts src/utils/examPrefs.test.ts src/utils/historyNav.test.ts src/utils/db.test.ts src/utils/pwaUpdate.test.ts src/utils/bugReportEmail.test.ts src/utils/appPrefs.test.ts src/utils/offlineAnalysis.test.ts src/utils/adminConfig.test.ts src/utils/insights.test.ts src/utils/pdfReport.test.ts src/utils/percentile.test.ts src/utils/compareAttempts.test.ts"
+    "test": "tsx --test src/utils/mathRenderer.test.ts src/utils/scoring.test.ts src/utils/testParser.test.ts src/utils/telemetry.test.ts src/utils/calculatorEngine.test.ts src/utils/mistakeNotebook.test.ts src/utils/analytics.test.ts src/utils/examPrefs.test.ts src/utils/historyNav.test.ts src/utils/db.test.ts src/utils/pwaUpdate.test.ts src/utils/bugReportEmail.test.ts src/utils/appPrefs.test.ts src/utils/offlineAnalysis.test.ts src/utils/adminConfig.test.ts src/utils/insights.test.ts src/utils/pdfReport.test.ts src/utils/percentile.test.ts src/utils/compareAttempts.test.ts src/utils/quizBuilder.test.ts src/utils/paperValidator.test.ts src/utils/studyNotes.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

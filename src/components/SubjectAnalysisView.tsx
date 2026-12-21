@@ -26,6 +26,7 @@ interface SubjectAnalysisViewProps {
   timeWindow?: AnalysisTimeWindow;
   onTimeWindowChange?: (window: AnalysisTimeWindow) => void;
   onSwitchToOverall: () => void;
+  onSwitchToChapters?: () => void;
   onOpenMistakeNotebook: (subject: string) => void;
   onReviewAttempt?: (attempt: ExamAttempt) => void;
 }
@@ -71,6 +72,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
   timeWindow = 'all',
   onTimeWindowChange,
   onSwitchToOverall,
+  onSwitchToChapters,
   onOpenMistakeNotebook,
   onReviewAttempt,
 }) => {
@@ -138,9 +140,11 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
         </h1>
       </div>
 
-      {/* Overall | Subject-wise Segmented Pill Toggle */}
+      {/* Overall | Chapters | Subject-wise Segmented Pill Toggle */}
       <div
-        className="grid grid-cols-2 rounded-full border border-[#E6ECF5] bg-white p-1 shadow-2xs"
+        className={`grid rounded-full border border-[#E6ECF5] bg-white p-1 shadow-2xs ${
+          onSwitchToChapters ? 'grid-cols-3' : 'grid-cols-2'
+        }`}
         role="tablist"
         aria-label="Analysis view mode"
       >
@@ -149,15 +153,26 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
           role="tab"
           aria-selected={false}
           onClick={onSwitchToOverall}
-          className="min-h-[40px] rounded-full px-4 text-sm font-semibold text-[#475569] transition-colors hover:text-[#0F172A]"
+          className="min-h-[38px] rounded-full px-2 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] sm:text-sm whitespace-nowrap"
         >
           Overall
         </button>
+        {onSwitchToChapters && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={false}
+            onClick={onSwitchToChapters}
+            className="min-h-[38px] rounded-full px-2 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] sm:text-sm whitespace-nowrap"
+          >
+            Chapters
+          </button>
+        )}
         <button
           type="button"
           role="tab"
           aria-selected={true}
-          className="min-h-[40px] rounded-full bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]"
+          className="min-h-[38px] rounded-full bg-[#2563EB] px-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] sm:text-sm whitespace-nowrap"
         >
           Subject-wise
         </button>

@@ -147,6 +147,9 @@ function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<str
   if (Array.isArray(prefs.readNotificationIds)) {
     out.readNotificationIds = prefs.readNotificationIds.slice(-100);
   }
+  if (prefs.themeMode === 'light' || prefs.themeMode === 'dark' || prefs.themeMode === 'warm') {
+    out.themeMode = prefs.themeMode;
+  }
   return out;
 }
 

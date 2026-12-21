@@ -9,13 +9,16 @@ import {
   CloudCog,
   Database,
   Download,
+  Eye,
   FileJson2,
   Loader2,
   LogOut,
   Mail,
   MessageSquarePlus,
+  Moon,
   RefreshCw,
   Send,
+  Sun,
   Target,
   UserCheck,
   X,
@@ -30,6 +33,7 @@ import type {
   StorageSummary,
   TargetExamType,
   TestPaper,
+  ThemeMode,
   TimerMode,
   UserPreferences,
   UserRequestItem,
@@ -557,8 +561,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <section className="app-card rounded-3xl p-5 space-y-4">
         <h2 className="font-display text-base font-bold text-[#0F172A]">Exam Experience</h2>
 
-        {/* Inline Font Size */}
+        {/* Display Theme Switcher (Light | Warm Eye-Comfort | Dark) */}
         <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-medium text-[#0F172A]">Display Theme</span>
+            <span className="text-[11px] font-medium text-[#64748B]">
+              {prefs.themeMode === 'dark'
+                ? 'Dark Mode'
+                : prefs.themeMode === 'warm'
+                  ? 'Eye-Comfort'
+                  : 'Classic Light'}
+            </span>
+          </div>
+          <div
+            className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#EEF2F8] p-1"
+            role="group"
+            aria-label="Display theme"
+          >
+            {(
+              [
+                { id: 'light', label: 'Light', Icon: Sun },
+                { id: 'warm', label: 'Warm', Icon: Eye },
+                { id: 'dark', label: 'Dark', Icon: Moon },
+              ] as Array<{ id: ThemeMode; label: string; Icon: React.ComponentType<{ className?: string }> }>
+            ).map(({ id, label, Icon }) => {
+              const active = (prefs.themeMode ?? 'light') === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onUpdatePrefs({ themeMode: id })}
+                  className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-all ${
+                    active ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Inline Font Size */}
+        <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-[#0F172A]">Question Font Size</span>
             <span className="font-mono text-[11px] text-[#64748B]">
