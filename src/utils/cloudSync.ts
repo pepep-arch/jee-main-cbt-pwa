@@ -36,6 +36,7 @@ import type {
   UserRequestKind,
   UserRequestStatus,
 } from '../types/exam';
+import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { formatRelativeTime } from './adminConfig';
 import { sanitizeUsername } from './appPrefs';
@@ -147,7 +148,32 @@ function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<str
   if (Array.isArray(prefs.readNotificationIds)) {
     out.readNotificationIds = prefs.readNotificationIds.slice(-100);
   }
-  if (prefs.themeMode === 'light' || prefs.themeMode === 'dark' || prefs.themeMode === 'warm') {
+  if (typeof prefs.mistakeSrsEnabled === 'boolean') {
+    out.mistakeSrsEnabled = prefs.mistakeSrsEnabled;
+  }
+  if (
+    typeof prefs.targetExamDate === 'string' &&
+    (prefs.targetExamDate === '' || /^\d{4}-\d{2}-\d{2}$/.test(prefs.targetExamDate))
+  ) {
+    out.targetExamDate = prefs.targetExamDate;
+  }
+  if (
+    prefs.srsDailyLimit === 10 ||
+    prefs.srsDailyLimit === 20 ||
+    prefs.srsDailyLimit === 30 ||
+    prefs.srsDailyLimit === 'all'
+  ) {
+    out.srsDailyLimit = prefs.srsDailyLimit;
+  }
+  if (typeof prefs.srsIntroDismissed === 'boolean') {
+    out.srsIntroDismissed = prefs.srsIntroDismissed;
+  }
+  if (
+    prefs.themeMode === 'light' ||
+    prefs.themeMode === 'dark' ||
+    prefs.themeMode === 'system' ||
+    prefs.themeMode === 'warm'
+  ) {
     out.themeMode = prefs.themeMode;
   }
   return out;
@@ -459,6 +485,32 @@ export async function pushLocalBackupToCloud(params: {
   for (const meta of mistakeMeta) {
     const docId = toSafeDocId(meta.metaId);
     const path = `users/${uid}/mistakeMeta/${docId}`;
+    const optionalFields: Record<string, unknown> = {};
+    if (meta.reasonTag && MISTAKE_REASON_TAGS.includes(meta.reasonTag)) {
+      optionalFields.reasonTag = meta.reasonTag;
+    }
+    if (typeof meta.remark === 'string') {
+      optionalFields.remark = meta.remark.slice(0, 4000);
+    }
+    if (
+      meta.srs &&
+      typeof meta.srs === 'object' &&
+      typeof meta.srs.enabled === 'boolean' &&
+      Number.isFinite(meta.srs.intervalDays) &&
+      Number.isFinite(meta.srs.easeFactor) &&
+      Number.isFinite(meta.srs.reps) &&
+      Number.isFinite(meta.srs.dueAt) &&
+      Number.isFinite(meta.srs.lastReviewedAt)
+    ) {
+      optionalFields.srs = {
+        enabled: meta.srs.enabled,
+        intervalDays: Math.max(0, meta.srs.intervalDays),
+        easeFactor: Math.max(1.3, Math.min(4, meta.srs.easeFactor)),
+        reps: Math.max(0, Math.round(meta.srs.reps)),
+        dueAt: Math.max(0, meta.srs.dueAt),
+        lastReviewedAt: Math.max(0, meta.srs.lastReviewedAt),
+      };
+    }
     try {
       const ref = doc(db, 'users', uid, 'mistakeMeta', docId);
       const existingSnap = await getDoc(ref);
@@ -471,6 +523,7 @@ export async function pushLocalBackupToCloud(params: {
             bookmarked: Boolean(meta.bookmarked),
             mastered: Boolean(meta.mastered),
             note: (meta.note ?? '').slice(0, 4000),
+            ...optionalFields,
             updatedAtMs: meta.updatedAt,
             updatedAt: serverTimestamp(),
           },
@@ -485,6 +538,7 @@ export async function pushLocalBackupToCloud(params: {
           bookmarked: Boolean(meta.bookmarked),
           mastered: Boolean(meta.mastered),
           note: (meta.note ?? '').slice(0, 4000),
+          ...optionalFields,
           updatedAtMs: meta.updatedAt,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -659,6 +713,25 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
 
     const mistakeMeta: MistakeMeta[] = metaSnap.docs.map((d) => {
       const data = d.data();
+      const srsRaw =
+        data.srs && typeof data.srs === 'object' ? (data.srs as Record<string, unknown>) : null;
+      const validSrs =
+        srsRaw &&
+        typeof srsRaw.enabled === 'boolean' &&
+        typeof srsRaw.intervalDays === 'number' &&
+        typeof srsRaw.easeFactor === 'number' &&
+        typeof srsRaw.reps === 'number' &&
+        typeof srsRaw.dueAt === 'number' &&
+        typeof srsRaw.lastReviewedAt === 'number'
+          ? {
+              enabled: srsRaw.enabled,
+              intervalDays: srsRaw.intervalDays,
+              easeFactor: srsRaw.easeFactor,
+              reps: srsRaw.reps,
+              dueAt: srsRaw.dueAt,
+              lastReviewedAt: srsRaw.lastReviewedAt,
+            }
+          : undefined;
       return {
         metaId: String(data.metaId ?? d.id),
         testId: String(data.testId ?? ''),
@@ -666,6 +739,12 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
         bookmarked: Boolean(data.bookmarked),
         mastered: Boolean(data.mastered),
         note: typeof data.note === 'string' ? data.note : '',
+        ...(typeof data.reasonTag === 'string' &&
+        (MISTAKE_REASON_TAGS as readonly string[]).includes(data.reasonTag)
+          ? { reasonTag: data.reasonTag as MistakeMeta['reasonTag'] }
+          : {}),
+        ...(typeof data.remark === 'string' ? { remark: data.remark } : {}),
+        ...(validSrs ? { srs: validSrs } : {}),
         updatedAt: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
       };
     });

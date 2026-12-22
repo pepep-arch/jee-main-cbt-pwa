@@ -129,6 +129,16 @@ export async function savePaper(paper: TestPaper): Promise<void> {
   await db.put('papers', paper);
 }
 
+export async function savePapersBatch(papers: TestPaper[]): Promise<void> {
+  if (papers.length === 0) return;
+  const db = await getDB();
+  const tx = db.transaction('papers', 'readwrite');
+  for (const paper of papers) {
+    await tx.store.put(paper);
+  }
+  await tx.done;
+}
+
 export async function deletePaper(testId: string): Promise<void> {
   const db = await getDB();
   await db.delete('papers', testId);

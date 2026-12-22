@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronRight,
   Clock,
   Cloud,
+  Download,
   HelpCircle,
-  Layers,
   Loader2,
   Percent,
+  Play,
   RefreshCw,
   Star,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { PublicPaperEntry, PyqCatalogEntry, TestPaper } from '../types/exam';
-import { getPaperSubjects } from '../utils/scoring';
+import type { PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
+import { computePaperMaxMarks, getPaperSubjects } from '../utils/scoring';
 
 export type TestsSubView = 'local' | 'cloud' | 'pyqs';
 
@@ -34,7 +36,9 @@ interface TestsViewProps {
   onStartPyqEntry?: (entry: PyqCatalogEntry) => void;
   onRequestDeletePaper: (paper: TestPaper) => void;
   onOpenImportPaper: () => void;
-  onOpenCustomQuiz?: () => void;
+  onDownloadAll2026Pyqs?: () => Promise<void>;
+  downloadingAllPyqs?: boolean;
+  pyqDownloadProgress?: { done: number; total: number } | null;
   bookmarkedCount?: number;
   onOpenBookmarked?: () => void;
   onOpenProfileCloud: () => void;
@@ -110,7 +114,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
   onStartPyqEntry,
   onRequestDeletePaper,
   onOpenImportPaper,
-  onOpenCustomQuiz,
+  onDownloadAll2026Pyqs,
+  downloadingAllPyqs = false,
+  pyqDownloadProgress = null,
   bookmarkedCount = 0,
   onOpenBookmarked,
   onOpenProfileCloud,
@@ -132,9 +138,106 @@ export const TestsView: React.FC<TestsViewProps> = ({
     for (const item of visiblePublicPyqs) yearSet.add(item.year);
     return Array.from(yearSet).sort((a, b) => b - a);
   }, [pyqYears, staticPyqCatalog, pyqCatalog, visiblePublicPyqs]);
+  const [pyqMode, setPyqMode] = useState<'yearwise' | 'chapterwise'>('yearwise');
   const [selectedYear, setSelectedYear] = useState<number>(availableYears[0] ?? 2026);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
+  const [chapSubject, setChapSubject] = useState<string>('Physics');
+  const [chapTimed, setChapTimed] = useState(false);
+
+  const pyq2026StaticIds = useMemo(
+    () => staticPyqCatalog.filter((e) => e.year === 2026).map((e) => e.id),
+    [staticPyqCatalog]
+  );
+  const cached2026Papers = useMemo(() => {
+    const idSet = new Set(pyq2026StaticIds.map((id) => id.toLowerCase()));
+    return papers.filter(
+      (p) =>
+        idSet.has(p.testId.toLowerCase()) ||
+        (p.examType ?? '').toLowerCase().includes('2026') ||
+        (p.title ?? '').toLowerCase().includes('2026')
+    );
+  }, [papers, pyq2026StaticIds]);
+
+  const chapterwiseIndex = useMemo(() => {
+    const subjMap = new Map<string, Map<string, Array<{ question: Question; paper: TestPaper }>>>();
+    for (const paper of cached2026Papers) {
+      for (const q of paper.questions) {
+        const subj = (q.subject || 'General').trim();
+        const chap = (q.chapter || 'Uncategorized').trim();
+        let chMap = subjMap.get(subj);
+        if (!chMap) {
+          chMap = new Map();
+          subjMap.set(subj, chMap);
+        }
+        let list = chMap.get(chap);
+        if (!list) {
+          list = [];
+          chMap.set(chap, list);
+        }
+        list.push({ question: q, paper });
+      }
+    }
+    const order = new Map([
+      ['physics', 0],
+      ['chemistry', 1],
+      ['mathematics', 2],
+    ]);
+    const subjects = Array.from(subjMap.keys()).sort((a, b) => {
+      const ra = order.get(a.toLowerCase()) ?? 99;
+      const rb = order.get(b.toLowerCase()) ?? 99;
+      return ra !== rb ? ra - rb : a.localeCompare(b);
+    });
+    return { subjects, subjMap };
+  }, [cached2026Papers]);
+
+  const activeChapSubject = chapterwiseIndex.subjects.includes(chapSubject)
+    ? chapSubject
+    : chapterwiseIndex.subjects[0] ?? 'Physics';
+
+  const activeChapterEntries = useMemo(() => {
+    const chMap = chapterwiseIndex.subjMap.get(activeChapSubject);
+    if (!chMap) return [];
+    return Array.from(chMap.entries())
+      .map(([chapter, rows]) => ({ chapter, rows }))
+      .sort((a, b) => b.rows.length - a.rows.length || a.chapter.localeCompare(b.chapter));
+  }, [chapterwiseIndex, activeChapSubject]);
+
+  const launchChapterwisePyq = (chapter: string, rows: Array<{ question: Question; paper: TestPaper }>) => {
+    if (rows.length === 0) return;
+    const nowMs = Date.now();
+    const clonedQuestions: Question[] = rows.map((row, idx) => ({
+      ...row.question,
+      id: `${row.paper.testId}__${row.question.id}__cw${idx + 1}`,
+      qNo: idx + 1,
+      subject: activeChapSubject,
+      section: row.question.section || 'Sec A',
+      sourceTag: row.paper.title,
+    }));
+    const baseScheme = rows[0].paper.markingScheme;
+    const maxMarks = computePaperMaxMarks(clonedQuestions, undefined, baseScheme);
+    const paper: TestPaper = {
+      testId: `PYQ2026-CW-${nowMs}`,
+      title: `2026 PYQs: ${chapter}`,
+      subtitle: `${activeChapSubject} · ${clonedQuestions.length} questions from JEE Main 2026 papers`,
+      examType: 'PYQ 2026 Chapterwise',
+      tags: ['PYQ 2026', 'Chapterwise', activeChapSubject],
+      durationMinutes: chapTimed ? Math.max(5, clonedQuestions.length * 2) : null,
+      subjects: [activeChapSubject],
+      hasSubjects: true,
+      markingScheme: baseScheme,
+      allowCalculator: false,
+      questions: clonedQuestions,
+      importedAt: nowMs,
+      totalMarks: maxMarks,
+      maxMarks,
+      mcqCount: clonedQuestions.filter((q) => q.type === 'MCQ').length,
+      msqCount: clonedQuestions.filter((q) => q.type === 'MSQ').length,
+      numericalCount: clonedQuestions.filter((q) => q.type === 'NUMERICAL').length,
+      textCount: clonedQuestions.filter((q) => q.type === 'TEXT').length,
+    };
+    onStartPaper(paper);
+  };
 
   const categories = useMemo(() => {
     const seen = new Set<string>();
@@ -298,20 +401,213 @@ export const TestsView: React.FC<TestsViewProps> = ({
     const hasAnyPyqs =
       staticPyqCatalog.length > 0 || pyqCatalog.length > 0 || visiblePublicPyqs.length > 0;
     const totalVisible = groupedPyqs.reduce((sum, g) => sum + g.items.length, 0);
+    const total2026 = pyq2026StaticIds.length || 19;
+    const cachedCount = Math.min(total2026, cached2026Papers.length);
+    const all2026Cached = total2026 > 0 && cachedCount >= total2026;
+    const downloadPct = pyqDownloadProgress
+      ? Math.round((pyqDownloadProgress.done / Math.max(1, pyqDownloadProgress.total)) * 100)
+      : 0;
+
     return (
       <div className="space-y-5 ui-fade-in">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
-            Year-wise PYQs
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            {pyqCatalogIsLive
-              ? 'Official previous year papers, available offline'
-              : hasAnyPyqs
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+              {pyqMode === 'chapterwise' ? 'Chapterwise 2026 PYQs' : 'Year-wise PYQs'}
+            </h1>
+            <p className="mt-1 text-sm text-[#64748B]">
+              {pyqCatalogIsLive || hasAnyPyqs
                 ? 'Official previous year papers, available offline'
                 : 'No live papers available yet'}
-          </p>
+            </p>
+          </div>
+
+          {/* Year-wise vs Chapterwise 2026 Segmented Control */}
+          <div
+            className="inline-grid grid-cols-2 gap-1 rounded-2xl bg-[#EEF2F8] p-1 self-start sm:self-auto"
+            role="tablist"
+            aria-label="PYQ view mode"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pyqMode === 'yearwise'}
+              onClick={() => setPyqMode('yearwise')}
+              className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${
+                pyqMode === 'yearwise'
+                  ? 'bg-white text-[#2563EB] shadow-xs'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              Year-wise
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pyqMode === 'chapterwise'}
+              onClick={() => setPyqMode('chapterwise')}
+              className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap ${
+                pyqMode === 'chapterwise'
+                  ? 'bg-white text-[#2563EB] shadow-xs'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              Chapterwise 2026
+            </button>
+          </div>
         </div>
+
+        {/* One-tap Offline Download Banner for all 19 2026 PYQ Papers */}
+        {onDownloadAll2026Pyqs && staticPyqCatalog.length > 0 && (
+          <section className="app-card rounded-3xl p-4 sm:px-5 space-y-2.5">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="min-w-0">
+                <p className="font-display text-sm font-bold text-[#0F172A]">
+                  {all2026Cached
+                    ? 'All 2026 PYQ papers saved offline'
+                    : 'Download All 2026 Papers for Offline'}
+                </p>
+                <p className="text-xs text-[#64748B] font-mono tabular-nums">
+                  {cachedCount} / {total2026} cached (~4.5 MB total)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={downloadingAllPyqs || all2026Cached}
+                onClick={() => void onDownloadAll2026Pyqs()}
+                className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-2xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  all2026Cached
+                    ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
+                    : 'bg-[#2563EB] text-white hover:bg-[#1E3A8A] disabled:opacity-65'
+                }`}
+              >
+                {downloadingAllPyqs ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    Downloading ({pyqDownloadProgress?.done ?? 0}/{pyqDownloadProgress?.total ?? total2026})
+                  </>
+                ) : all2026Cached ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ready Offline
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Download All 2026 Papers for Offline
+                  </>
+                )}
+              </button>
+            </div>
+            {downloadingAllPyqs && pyqDownloadProgress && (
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                <div
+                  className="h-full rounded-full bg-[#2563EB] transition-all duration-200"
+                  style={{ width: `${Math.min(100, downloadPct)}%` }}
+                />
+              </div>
+            )}
+          </section>
+        )}
+
+        {pyqMode === 'chapterwise' ? (
+          <div className="space-y-4">
+            {cached2026Papers.length === 0 ? (
+              <section className="app-card rounded-3xl p-8 text-center space-y-3">
+                <p className="text-sm font-bold text-[#0F172A]">
+                  Save 2026 papers offline to browse chapters
+                </p>
+                <p className="mx-auto max-w-sm text-xs text-[#64748B]">
+                  One tap downloads all 19 official 2026 shift papers (~4.5 MB) and groups every
+                  question by Subject and Chapter.
+                </p>
+                {onDownloadAll2026Pyqs && (
+                  <button
+                    type="button"
+                    disabled={downloadingAllPyqs}
+                    onClick={() => void onDownloadAll2026Pyqs()}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-[#2563EB] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-65"
+                  >
+                    {downloadingAllPyqs ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {downloadingAllPyqs ? 'Downloading Papers...' : 'Download All 2026 Papers for Offline'}
+                  </button>
+                )}
+              </section>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    className="flex items-center gap-2 overflow-x-auto pb-0.5"
+                    role="tablist"
+                    aria-label="Filter 2026 PYQ chapters by subject"
+                  >
+                    {chapterwiseIndex.subjects.map((subj) => {
+                      const active = subj === activeChapSubject;
+                      return (
+                        <button
+                          key={subj}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setChapSubject(subj)}
+                          className={`min-h-[38px] shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#0F172A] text-white'
+                              : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                          }`}
+                        >
+                          {subj}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#475569]">
+                    <input
+                      type="checkbox"
+                      checked={chapTimed}
+                      onChange={(e) => setChapTimed(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2563EB]"
+                    />
+                    Timed practice (2 min / Q)
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {activeChapterEntries.map(({ chapter, rows }) => (
+                    <article
+                      key={chapter}
+                      className="app-card flex items-center justify-between gap-3 rounded-3xl p-4 sm:px-5"
+                    >
+                      <div className="min-w-0">
+                        <h3 className="truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
+                          {chapter}
+                        </h3>
+                        <p className="mt-0.5 font-mono text-xs text-[#64748B] tabular-nums">
+                          {rows.length} Q{rows.length === 1 ? '' : 's'} ·{' '}
+                          {chapTimed ? `${Math.max(5, rows.length * 2)}m timed` : 'Untimed'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => launchChapterwisePyq(chapter, rows)}
+                        className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-full bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
+                      >
+                        <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                        Practice
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
 
         {/* Horizontal Year Filter Pills */}
         <div className="space-y-2">
@@ -485,6 +781,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
             ))}
           </div>
         )}
+          </>
+        )}
       </div>
     );
   }
@@ -651,32 +949,6 @@ export const TestsView: React.FC<TestsViewProps> = ({
           Import Paper
         </button>
       </div>
-
-      {onOpenCustomQuiz && papers.length > 0 && (
-        <section className="app-card flex flex-col justify-between gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:px-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
-              <Layers className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <p className="font-display text-sm font-bold text-[#0F172A]">
-                Custom Chapter &amp; Weak-Topic Quiz
-              </p>
-              <p className="text-xs text-[#64748B]">
-                Mix questions across your imported papers by subject, chapter, type, or weak areas.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenCustomQuiz}
-            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#EFF6FF] px-4 py-2 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE] whitespace-nowrap"
-          >
-            Build Quiz
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </section>
-      )}
 
       {onOpenBookmarked && bookmarkedCount > 0 && (
         <section className="app-card flex flex-col justify-between gap-3 rounded-3xl border-amber-200/80 bg-amber-50/40 p-4 sm:flex-row sm:items-center sm:px-5">

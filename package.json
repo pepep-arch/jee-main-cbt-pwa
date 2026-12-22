@@ -4,23 +4,20 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "dev": "vite --port 3000 --host 0.0.0.0",
+    "start": "vite preview --port 3000 --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist dev-dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/mathRenderer.test.ts src/utils/scoring.test.ts src/utils/testParser.test.ts src/utils/telemetry.test.ts src/utils/calculatorEngine.test.ts src/utils/mistakeNotebook.test.ts src/utils/analytics.test.ts src/utils/examPrefs.test.ts src/utils/historyNav.test.ts src/utils/db.test.ts src/utils/pwaUpdate.test.ts src/utils/bugReportEmail.test.ts src/utils/appPrefs.test.ts src/utils/offlineAnalysis.test.ts src/utils/adminConfig.test.ts src/utils/insights.test.ts src/utils/pdfReport.test.ts src/utils/percentile.test.ts src/utils/compareAttempts.test.ts src/utils/quizBuilder.test.ts src/utils/paperValidator.test.ts src/utils/studyNotes.test.ts src/utils/bulkPaperMeta.test.ts"
+    "test": "tsx --test src/utils/mathRenderer.test.ts src/utils/scoring.test.ts src/utils/testParser.test.ts src/utils/telemetry.test.ts src/utils/calculatorEngine.test.ts src/utils/mistakeNotebook.test.ts src/utils/analytics.test.ts src/utils/examPrefs.test.ts src/utils/historyNav.test.ts src/utils/db.test.ts src/utils/pwaUpdate.test.ts src/utils/bugReportEmail.test.ts src/utils/appPrefs.test.ts src/utils/offlineAnalysis.test.ts src/utils/adminConfig.test.ts src/utils/insights.test.ts src/utils/pdfReport.test.ts src/utils/percentile.test.ts src/utils/compareAttempts.test.ts src/utils/paperValidator.test.ts src/utils/studyNotes.test.ts src/utils/bulkPaperMeta.test.ts"
   },
   "dependencies": {
-    "@google/genai": "^3.9.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/dompurify": "^3.0.5",
     "@types/katex": "^0.16.8",
     "@vitejs/plugin-react": "^6.1.1",
     "dompurify": "^3.5.1",
-    "dotenv": "^17.2.3",
-    "express": "^4.21.2",
     "firebase": "^13.5.1",
     "idb": "^8.0.4",
     "jspdf": "^4.2.1",
@@ -39,7 +36,6 @@
     "autoprefixer": "^10.4.21",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

@@ -1,9 +1,13 @@
 import type {
   ExamAttempt,
   OfflineAnalysisChapter,
+  OfflineAnalysisQuestion,
   OfflineAnalysisSubject,
   OfflineAnalysisTopic,
   OfflineTestAnalysis,
+  QuestionOption,
+  QuestionResultStatus,
+  QuestionType,
 } from '../types/exam';
 import {
   type SpeedAccuracyQuadrantSummary,
@@ -15,6 +19,7 @@ import {
   pickPreferredChapterLabel,
 } from './analytics';
 import { computeStudyStreak } from './appPrefs';
+import { type ImportedMetaPatch, normalizeMistakeReasonTag } from './mistakeNotebook';
 
 const DAY_MS = 86_400_000;
 const OFFLINE_CACHE_MAX_ENTRIES = 24;
@@ -274,6 +279,91 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
       ? data.id.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96)
       : `OFF-${slug}-${nowMs}`;
 
+  const rawQuestionsSource = Array.isArray(data.questions)
+    ? data.questions
+    : Array.isArray(data.questionBreakdown)
+      ? data.questionBreakdown
+      : [];
+
+  const questions: OfflineAnalysisQuestion[] = [];
+  for (let i = 0; i < rawQuestionsSource.length; i += 1) {
+    const entry = rawQuestionsSource[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const q = entry as Record<string, unknown>;
+    const qNo = toFiniteNumber(q.qNo ?? q.questionNo ?? q.number) ?? i + 1;
+    const rawId =
+      typeof q.questionId === 'string' && q.questionId.trim()
+        ? q.questionId.trim()
+        : typeof q.id === 'string' && q.id.trim()
+          ? q.id.trim()
+          : `Q${qNo}`;
+    const rawStatus = String(q.status ?? '').trim().toLowerCase();
+    let status: QuestionResultStatus = 'wrong';
+    if (rawStatus === 'correct' || rawStatus === 'right') status = 'correct';
+    else if (
+      rawStatus === 'unattempted' ||
+      rawStatus === 'left' ||
+      rawStatus === 'skipped' ||
+      rawStatus === 'not_attempted'
+    ) {
+      status = 'unattempted';
+    } else if (rawStatus === 'partial') {
+      status = 'partial';
+    }
+    const rawType = String(q.type ?? '').trim().toUpperCase();
+    const type: QuestionType =
+      rawType === 'MSQ' || rawType === 'NUMERICAL' || rawType === 'TEXT' ? rawType : 'MCQ';
+
+    const subjectName = String(q.subject ?? 'General').trim() || 'General';
+    const chapterName = String(q.chapter ?? '').trim() || 'Uncategorized';
+    const topicName = typeof q.topic === 'string' && q.topic.trim() ? q.topic.trim() : undefined;
+    const remark =
+      typeof q.remark === 'string' && q.remark.trim()
+        ? q.remark.trim().slice(0, 4000)
+        : typeof q.note === 'string' && q.note.trim()
+          ? q.note.trim().slice(0, 4000)
+          : undefined;
+    const reasonTag = normalizeMistakeReasonTag(q.reasonTag ?? q.errorReason ?? q.reason);
+    const bookmarked = typeof q.bookmarked === 'boolean' ? q.bookmarked : undefined;
+    const options: QuestionOption[] | undefined = Array.isArray(q.options)
+      ? q.options
+          .map((opt, oi) => {
+            if (!opt || typeof opt !== 'object') return null;
+            const o = opt as Record<string, unknown>;
+            const key = String(o.key ?? o.id ?? String.fromCharCode(65 + oi));
+            const html = String(o.html ?? o.text ?? '');
+            return { id: String(o.id ?? key), key, html };
+          })
+          .filter((o): o is QuestionOption => Boolean(o))
+      : undefined;
+
+    questions.push({
+      questionId: rawId,
+      ...(typeof q.testId === 'string' && q.testId.trim() ? { testId: q.testId.trim() } : {}),
+      qNo,
+      subject: subjectName,
+      ...(typeof q.section === 'string' && q.section.trim() ? { section: q.section.trim() } : {}),
+      chapter: chapterName,
+      ...(topicName ? { topic: topicName } : {}),
+      type,
+      status,
+      ...(q.selectedAnswer !== undefined && q.selectedAnswer !== null
+        ? { selectedAnswer: String(q.selectedAnswer) }
+        : {}),
+      ...(q.correctAnswer !== undefined && q.correctAnswer !== null
+        ? { correctAnswer: String(q.correctAnswer) }
+        : {}),
+      ...(typeof q.questionHtml === 'string' && q.questionHtml.trim()
+        ? { questionHtml: q.questionHtml }
+        : {}),
+      ...(options && options.length > 0 ? { options } : {}),
+      ...(typeof q.solutionHtml === 'string' ? { solutionHtml: q.solutionHtml } : {}),
+      ...(reasonTag ? { reasonTag } : {}),
+      ...(remark ? { remark } : {}),
+      ...(bookmarked !== undefined ? { bookmarked } : {}),
+    });
+  }
+
   return {
     id,
     source: 'offline',
@@ -292,8 +382,75 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
     chapters,
     topics,
     missedTopics,
+    ...(questions.length > 0 ? { questions } : {}),
     rawData: data,
   };
+}
+
+/**
+ * Extracts MistakeMeta upsert patches from an imported OfflineTestAnalysis's question remarks/tags/bookmarks.
+ */
+export function extractMetaPatchesFromOfflineAnalysis(
+  analysis: OfflineTestAnalysis
+): ImportedMetaPatch[] {
+  const patches: ImportedMetaPatch[] = [];
+  if (!Array.isArray(analysis.questions)) return patches;
+  for (const q of analysis.questions) {
+    if (!q.remark?.trim() && !q.reasonTag && !q.bookmarked) continue;
+    patches.push({
+      testId: q.testId?.trim() || analysis.id,
+      questionId: q.questionId,
+      ...(q.reasonTag ? { reasonTag: q.reasonTag } : {}),
+      ...(q.remark?.trim() ? { remark: q.remark.trim() } : {}),
+      ...(q.bookmarked ? { bookmarked: true } : {}),
+    });
+  }
+  return patches;
+}
+
+/**
+ * Extracts MistakeMeta upsert patches from a post-attempt analysis JSON payload if it contains question remarks.
+ */
+export function extractMetaPatchesFromAttemptAnalysis(
+  rawData: Record<string, unknown>,
+  fallbackTestId?: string
+): ImportedMetaPatch[] {
+  const list = Array.isArray(rawData.questions)
+    ? rawData.questions
+    : Array.isArray(rawData.questionBreakdown)
+      ? rawData.questionBreakdown
+      : [];
+  const defaultTestId =
+    (typeof rawData.testId === 'string' && rawData.testId.trim()) || fallbackTestId?.trim() || '';
+  const patches: ImportedMetaPatch[] = [];
+
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const q = entry as Record<string, unknown>;
+    const testId = (typeof q.testId === 'string' && q.testId.trim()) || defaultTestId;
+    const questionId =
+      (typeof q.questionId === 'string' && q.questionId.trim()) ||
+      (typeof q.id === 'string' && q.id.trim()) ||
+      '';
+    if (!testId || !questionId) continue;
+    const remark =
+      typeof q.remark === 'string' && q.remark.trim()
+        ? q.remark.trim()
+        : typeof q.note === 'string' && q.note.trim()
+          ? q.note.trim()
+          : undefined;
+    const reasonTag = normalizeMistakeReasonTag(q.reasonTag ?? q.errorReason ?? q.reason);
+    const bookmarked = typeof q.bookmarked === 'boolean' && q.bookmarked ? true : undefined;
+    if (!remark && !reasonTag && !bookmarked) continue;
+    patches.push({
+      testId,
+      questionId,
+      ...(reasonTag ? { reasonTag } : {}),
+      ...(remark ? { remark } : {}),
+      ...(bookmarked ? { bookmarked: true } : {}),
+    });
+  }
+  return patches;
 }
 
 export function buildCombinedTrendPoints(
@@ -725,5 +882,34 @@ export const SAMPLE_OFFLINE_ANALYSIS_TEMPLATE = {
     { subject: 'Physics', topic: 'Gauss Law' },
     { subject: 'Physics', topic: 'Rolling Friction' },
     { subject: 'Chemistry', topic: 'Nernst Equation' },
+  ],
+  questions: [
+    {
+      questionId: 'PHY-12',
+      qNo: 12,
+      subject: 'Physics',
+      chapter: 'Electrostatics',
+      topic: 'Gauss Law',
+      status: 'wrong',
+      selectedAnswer: 'B',
+      correctAnswer: 'C',
+      questionHtml: 'Find the electric flux through one face of a cube when a charge q sits at a corner.',
+      reasonTag: 'Silly Mistake',
+      remark: 'Used q/6ε₀ instead of q/24ε₀ for a corner charge.',
+      bookmarked: true,
+    },
+    {
+      questionId: 'CHM-19',
+      qNo: 19,
+      subject: 'Chemistry',
+      chapter: 'Electrochemistry',
+      topic: 'Nernst Equation',
+      status: 'unattempted',
+      correctAnswer: '2',
+      questionHtml: 'Calculate cell EMF at 298 K using the Nernst equation.',
+      reasonTag: 'Time Shortage',
+      remark: 'Left for the end and ran out of time before substituting log terms.',
+      bookmarked: false,
+    },
   ],
 };

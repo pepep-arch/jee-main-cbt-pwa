@@ -79,42 +79,28 @@ export function useOnlineStatus() {
 /**
  * Performs a real lightweight live connectivity check with a short timeout
  * (in addition to navigator.onLine) for the Strict Mode Online-Only Entry Gate.
- * Falls back to Google's lightweight 204 endpoint when hosted statically without /api/health.
+ * Uses Google's lightweight 204 endpoint directly so static hosts (which rewrite
+ * unknown /api/* paths to index.html with 200 OK) do not produce false positives.
  */
 export async function verifyActiveInternetConnectivity(timeoutMs = 3500): Promise<boolean> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return false;
   }
 
-  const runTimedFetch = async (url: string, init: RequestInit): Promise<Response> => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await fetch(url, { ...init, signal: controller.signal });
-    } finally {
-      window.clearTimeout(timer);
-    }
-  };
-
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await runTimedFetch(`/api/health?t=${Date.now()}`, {
-      method: 'GET',
-      cache: 'no-store',
-    });
-    if (res.ok) return true;
-  } catch {
-    // Fall through to static-host connectivity probe
-  }
-
-  try {
-    await runTimedFetch(`https://clients3.google.com/generate_204?t=${Date.now()}`, {
+    await fetch(`https://clients3.google.com/generate_204?t=${Date.now()}`, {
       method: 'GET',
       mode: 'no-cors',
       cache: 'no-store',
+      signal: controller.signal,
     });
     return true;
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 

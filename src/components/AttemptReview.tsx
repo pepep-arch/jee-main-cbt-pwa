@@ -405,7 +405,16 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               );
             })()}
           </div>
-          <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
+          {fullQ.solutionHtml && fullQ.solutionHtml.trim().length > 0 ? (
+            <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
+          ) : (
+            <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
+              Detailed solution is being added soon. Correct answer:{' '}
+              <span className="font-mono font-bold text-[#1E3A8A]">
+                {fullQ.correctAnswer || 'N/A'}
+              </span>
+            </p>
+          )}
         </div>
 
         {/* Private Markdown / Rich-Text Study Notes */}

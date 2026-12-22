@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
+import type { MistakeNotebookItem } from './mistakeNotebook';
 import type {
   AnalysisTimeWindow,
   CrossAttemptAnalytics,
@@ -1017,3 +1018,205 @@ export async function exportAnalyticsSummaryPdfReport(
   const filename = slugifyPdfFilename(`${input.displayName}-jee`, suffix);
   return shareOrDownloadPdfDocument(doc, filename);
 }
+
+export interface MistakesPdfInput {
+  items: MistakeNotebookItem[];
+  title: string;
+  filterSummary: string;
+  studentName?: string;
+}
+
+function stripHtmlForPdf(html: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/p>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatMistakeStatusBadge(item: MistakeNotebookItem): {
+  label: string;
+  bg: [number, number, number];
+  fg: [number, number, number];
+} {
+  if (item.latestStatus === 'wrong') {
+    return { label: item.bookmarked ? 'WRONG | MARKED' : 'WRONG', bg: COLOR_ROSE_SOFT, fg: COLOR_ROSE };
+  }
+  if (item.latestStatus === 'unattempted') {
+    return { label: item.bookmarked ? 'LEFT | MARKED' : 'LEFT', bg: COLOR_AMBER_SOFT, fg: COLOR_AMBER };
+  }
+  if (item.latestStatus === 'partial') {
+    return { label: item.bookmarked ? 'PARTIAL | MARKED' : 'PARTIAL', bg: COLOR_BLUE_SOFT, fg: COLOR_PRIMARY_DARK };
+  }
+  return { label: 'MARKED', bg: COLOR_BLUE_SOFT, fg: COLOR_PRIMARY_DARK };
+}
+
+export function generateMistakesPdfDocument(input: MistakesPdfInput): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const dateLabel = new Date().toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  const wrongCount = input.items.filter((i) => i.latestStatus === 'wrong').length;
+  const leftCount = input.items.filter((i) => i.latestStatus === 'unattempted').length;
+  const markedCount = input.items.filter((i) => i.bookmarked).length;
+
+  let y = drawHeroBanner(
+    doc,
+    'Revision Sheet',
+    input.title || 'Mistake Notebook',
+    `${input.items.length} Questions\n${dateLabel}`
+  );
+
+  // Filter & Summary strip
+  doc.setFillColor(...COLOR_SURFACE);
+  doc.setDrawColor(...COLOR_BORDER);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(MARGIN, y, CONTENT_W, 13, 2.5, 2.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...COLOR_NAVY);
+  doc.text(truncateText(doc, `Filter: ${input.filterSummary}`, CONTENT_W - 72), MARGIN + 4, y + 5.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  doc.setTextColor(...COLOR_SLATE);
+  doc.text(
+    pdfSafeText(
+      `Wrong: ${wrongCount}  |  Left: ${leftCount}  |  Marked: ${markedCount}${
+        input.studentName ? `  |  Student: ${input.studentName}` : ''
+      }`
+    ),
+    MARGIN + 4,
+    y + 10
+  );
+  y += 18;
+
+  if (input.items.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(...COLOR_SLATE);
+    doc.text('No questions match the selected filters.', MARGIN, y + 10);
+    applyRunningFooters(doc, input.title || 'Mistake Notebook');
+    return doc;
+  }
+
+  y = drawSectionHeading(doc, 'Filtered Questions & Remarks', y);
+
+  input.items.forEach((item, idx) => {
+    const badge = formatMistakeStatusBadge(item);
+    const snippet = pdfSafeText(stripHtmlForPdf(item.question.questionHtml)).slice(0, 260);
+    const remarkText = pdfSafeText((item.remark || item.note || '').trim());
+    const answerText = pdfSafeText(item.correctAnswer || 'N/A');
+    const chapterLine = pdfSafeText(
+      `${item.subject} > ${item.chapter || 'General'}${item.topic ? ` (${item.topic})` : ''}  |  ${item.paperTitle}`
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    const snippetLines = snippet ? doc.splitTextToSize(snippet, CONTENT_W - 10) : [];
+    const maxSnippetLines = snippetLines.slice(0, 3);
+
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8);
+    const remarkLines = remarkText
+      ? doc.splitTextToSize(`Remark: ${remarkText}`, CONTENT_W - 12)
+      : [];
+
+    const reasonLineH = item.reasonTag ? 4.5 : 0;
+    const snippetH = maxSnippetLines.length > 0 ? maxSnippetLines.length * 3.8 + 1.5 : 0;
+    const remarkH = remarkLines.length > 0 ? remarkLines.length * 3.7 + 3.5 : 0;
+    const cardH = Math.max(20, 14 + snippetH + reasonLineH + remarkH);
+
+    if (y + cardH > BOTTOM_LIMIT) {
+      doc.addPage();
+      y = 14;
+    }
+
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(...COLOR_BORDER);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(MARGIN, y, CONTENT_W, cardH, 2.5, 2.5, 'FD');
+
+    // Left accent stripe
+    doc.setFillColor(...badge.fg);
+    doc.rect(MARGIN, y + 1.5, 1.4, cardH - 3, 'F');
+
+    // Index + Chapter/Subject header
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.6);
+    doc.setTextColor(...COLOR_NAVY);
+    const headerTitle = `Q${idx + 1} (Paper Q.${item.qNo})  -  ${chapterLine}`;
+    doc.text(truncateText(doc, headerTitle, CONTENT_W - 44), MARGIN + 4.5, y + 5.5);
+
+    // Status pill
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    const badgeW = Math.max(16, doc.getTextWidth(badge.label) + 5);
+    doc.setFillColor(...badge.bg);
+    doc.roundedRect(MARGIN + CONTENT_W - badgeW - 3.5, y + 2.3, badgeW, 4.8, 1.5, 1.5, 'F');
+    doc.setTextColor(...badge.fg);
+    doc.text(badge.label, MARGIN + CONTENT_W - 3.5 - badgeW / 2, y + 5.6, { align: 'center' });
+
+    let cy = y + 10;
+
+    // Optional snippet
+    if (maxSnippetLines.length > 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...COLOR_SLATE);
+      doc.text(maxSnippetLines, MARGIN + 4.5, cy);
+      cy += maxSnippetLines.length * 3.8 + 1.2;
+    }
+
+    // Answer key + Reason tag row
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(...COLOR_EMERALD_DARK);
+    doc.text(truncateText(doc, `Answer Key: ${answerText}`, 68), MARGIN + 4.5, cy + 0.5);
+
+    if (item.reasonTag) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(...COLOR_PRIMARY_DARK);
+      doc.text(pdfSafeText(`Reason: ${item.reasonTag}`), MARGIN + 76, cy + 0.5);
+    }
+    cy += 4.2 + (item.reasonTag ? 0.3 : 0);
+
+    // Personal remark / note
+    if (remarkLines.length > 0) {
+      const boxH = remarkLines.length * 3.7 + 2.6;
+      doc.setFillColor(...COLOR_BLUE_SOFT);
+      doc.roundedRect(MARGIN + 4.5, cy - 1.5, CONTENT_W - 9, boxH, 1.5, 1.5, 'F');
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.8);
+      doc.setTextColor(...COLOR_NAVY);
+      doc.text(remarkLines, MARGIN + 6.5, cy + 1.8);
+    }
+
+    y += cardH + 3.2;
+  });
+
+  applyRunningFooters(doc, input.title || 'Mistake Notebook');
+  return doc;
+}
+
+export async function exportMistakesPdfReport(
+  input: MistakesPdfInput
+): Promise<'shared' | 'downloaded'> {
+  const doc = generateMistakesPdfDocument(input);
+  const filename = slugifyPdfFilename(input.title || 'mistakes', 'revision-sheet');
+  return shareOrDownloadPdfDocument(doc, filename);
+}
+

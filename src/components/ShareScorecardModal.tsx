@@ -284,7 +284,7 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
   ctx.textAlign = 'left';
   ctx.fillStyle = '#64748B';
   ctx.font = '600 18px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Practiced on JEE Main CBT PWA', cardX + 52, cardY + cardH - 54);
+  ctx.fillText('Practiced on JEE Main CBT', cardX + 52, cardY + cardH - 54);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#2563EB';
   ctx.font = '700 19px system-ui, -apple-system, sans-serif';

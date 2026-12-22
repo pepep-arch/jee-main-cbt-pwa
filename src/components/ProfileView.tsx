@@ -9,12 +9,12 @@ import {
   CloudCog,
   Database,
   Download,
-  Eye,
   FileJson2,
   Loader2,
   LogOut,
   Mail,
   MessageSquarePlus,
+  Monitor,
   Moon,
   RefreshCw,
   Send,
@@ -561,16 +561,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <section className="app-card rounded-3xl p-5 space-y-4">
         <h2 className="font-display text-base font-bold text-[#0F172A]">Exam Experience</h2>
 
-        {/* Display Theme Switcher (Light | Warm Eye-Comfort | Dark) */}
+        {/* Display Theme Switcher (Light | Dark | System) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-[#0F172A]">Display Theme</span>
             <span className="text-[11px] font-medium text-[#64748B]">
               {prefs.themeMode === 'dark'
                 ? 'Dark Mode'
-                : prefs.themeMode === 'warm'
-                  ? 'Eye-Comfort'
-                  : 'Classic Light'}
+                : prefs.themeMode === 'system'
+                  ? 'Matches Device'
+                  : 'Light Mode'}
             </span>
           </div>
           <div
@@ -581,8 +581,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {(
               [
                 { id: 'light', label: 'Light', Icon: Sun },
-                { id: 'warm', label: 'Warm', Icon: Eye },
                 { id: 'dark', label: 'Dark', Icon: Moon },
+                { id: 'system', label: 'System', Icon: Monitor },
               ] as Array<{ id: ThemeMode; label: string; Icon: React.ComponentType<{ className?: string }> }>
             ).map(({ id, label, Icon }) => {
               const active = (prefs.themeMode ?? 'light') === id;
@@ -788,6 +788,76 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
           </div>
+
+          <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="profile-target-score" className="text-xs font-semibold text-[#64748B]">
+                Target Score Goal (0–300)
+              </label>
+              <span className="font-mono text-[11px] font-semibold text-[#2563EB] tabular-nums">
+                {prefs.targetScore > 0 ? `${prefs.targetScore} / 300` : 'Off'}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <input
+                type="range"
+                min={0}
+                max={300}
+                step={5}
+                aria-label="Target score slider"
+                value={Math.min(300, Math.max(0, prefs.targetScore))}
+                onChange={(e) => onUpdatePrefs({ targetScore: Number(e.target.value) })}
+                className="h-2 flex-1 cursor-pointer accent-[#2563EB]"
+              />
+              <input
+                id="profile-target-score"
+                type="number"
+                min={0}
+                max={300}
+                value={prefs.targetScore}
+                onFocus={scrollFieldIntoViewOnFocus}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (!Number.isFinite(val)) return;
+                  onUpdatePrefs({ targetScore: Math.max(0, Math.min(300, Math.round(val))) });
+                }}
+                className="w-20 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-center font-mono text-sm font-semibold text-[#0F172A] tabular-nums"
+              />
+            </div>
+            <p className="text-[11px] text-[#64748B]">
+              Shown as a dashed goal line on your Analysis trend chart (set 0 to hide).
+            </p>
+          </div>
+
+          <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="profile-target-exam-date" className="text-xs font-semibold text-[#64748B]">
+                Target Exam Date (optional)
+              </label>
+              {prefs.targetExamDate ? (
+                <button
+                  type="button"
+                  onClick={() => onUpdatePrefs({ targetExamDate: '' })}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                >
+                  Clear
+                </button>
+              ) : (
+                <span className="text-[11px] font-medium text-[#94A3B8]">Not set</span>
+              )}
+            </div>
+            <input
+              id="profile-target-exam-date"
+              type="date"
+              value={prefs.targetExamDate ?? ''}
+              onFocus={scrollFieldIntoViewOnFocus}
+              onChange={(e) => onUpdatePrefs({ targetExamDate: e.target.value })}
+              className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+            />
+            <p className="text-[11px] text-[#64748B]">
+              Caps Smart Retry reviews so every question comes back at least 3 days before exam day.
+            </p>
+          </div>
         </div>
 
         <button
@@ -983,14 +1053,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         />
                       </label>
                       <label className="block text-xs font-semibold text-[#64748B]">
-                        Target Score
+                        Target Score (0–300)
                         <input
                           type="number"
-                          min={1}
-                          max={500}
+                          min={0}
+                          max={300}
                           value={draftTargetScore}
                           onFocus={scrollFieldIntoViewOnFocus}
-                          onChange={(e) => setDraftTargetScore(Number(e.target.value) || 250)}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setDraftTargetScore(
+                              Number.isFinite(val) ? Math.max(0, Math.min(300, Math.round(val))) : 0
+                            );
+                          }}
                           className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A] font-mono"
                         />
                       </label>
@@ -1393,7 +1468,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       onUpdatePrefs({
                         targetExam: draftTargetExam,
                         targetYear: Math.max(2025, Math.min(2035, Math.round(draftTargetYear))),
-                        targetScore: Math.max(1, Math.min(500, Math.round(draftTargetScore))),
+                        targetScore: Math.max(0, Math.min(300, Math.round(draftTargetScore))),
                       });
                       setSheet(null);
                     }}

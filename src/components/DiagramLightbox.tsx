@@ -239,7 +239,7 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
         }}
       >
         <div
-          className="m-auto shrink-0 rounded-xl bg-white p-3 shadow-2xl"
+          className="diagram-white-frame m-auto shrink-0 rounded-md bg-white p-2 shadow-2xl"
           style={{
             width: scale > 1 ? `${Math.round(scale * 100)}%` : 'auto',
             maxWidth: scale > 1 ? 'none' : '100%',

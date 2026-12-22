@@ -53,6 +53,8 @@ export interface OfflineValidationResult {
     subjectCount: number;
     chapterCount: number;
     topicCount: number;
+    questionCount: number;
+    remarkCount: number;
   } | null;
   normalized: OfflineTestAnalysis | null;
 }
@@ -275,6 +277,10 @@ export function inspectOfflineAnalysisJson(
       subjectCount: normalized.subjects.length,
       chapterCount: normalized.chapters.length,
       topicCount: normalized.topics.length,
+      questionCount: normalized.questions?.length ?? 0,
+      remarkCount:
+        normalized.questions?.filter((q) => Boolean(q.remark?.trim() || q.reasonTag || q.bookmarked))
+          .length ?? 0,
     },
   };
 }

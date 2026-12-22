@@ -1,80 +1,172 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Bookmark,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Flame,
+  Eye,
+  FileDown,
+  HelpCircle,
+  Loader2,
   NotebookPen,
   Play,
+  RotateCcw,
   Search,
   SlidersHorizontal,
-  Star,
   X,
 } from 'lucide-react';
-import type { ExamAttempt, MistakeMeta, TestPaper } from '../types/exam';
+import type {
+  ExamAttempt,
+  MistakeMeta,
+  MistakeReasonTag,
+  MistakeSrsRating,
+  OfflineTestAnalysis,
+  SrsDailyLimit,
+  TestPaper,
+} from '../types/exam';
+import { MISTAKE_REASON_TAGS } from '../types/exam';
 import {
   buildMistakeNotebook,
   buildReattemptPaper,
-  computeDailyDrillQueue,
   computeMistakeSummary,
+  computeNextSrsState,
+  computeReasonBreakdown,
   filterMistakeItems,
+  formatSrsIntervalLabel,
+  groupMistakesBySubjectChapter,
+  isDueForSrs,
+  shouldAutoMasterSrs,
+  sortAndCapDueQueue,
   type MistakeNotebookItem,
 } from '../utils/mistakeNotebook';
+import { SRS_DAILY_LIMIT_OPTIONS } from '../utils/appPrefs';
 import { formatDurationShort } from '../utils/scoring';
+import { exportMistakesPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
-import { MarkdownNoteEditor, MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 
 interface MistakeNotebookProps {
   attempts: ExamAttempt[];
   mistakeMeta: MistakeMeta[];
+  offlineAnalyses?: OfflineTestAnalysis[];
+  papers?: TestPaper[];
+  srsEnabled?: boolean;
+  onToggleSrs?: (enabled: boolean) => void;
+  srsDailyLimit?: SrsDailyLimit;
+  onChangeSrsDailyLimit?: (limit: SrsDailyLimit) => void;
+  srsIntroDismissed?: boolean;
+  onDismissSrsIntro?: (dismissed: boolean) => void;
+  targetExamDate?: string;
   initialSubject?: string;
   initialChapter?: string;
   initialStatus?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
   initialSearch?: string;
+  studentName?: string;
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
 }
 
-interface ChapterGroup {
-  key: string;
-  subject: string;
-  chapter: string;
-  items: MistakeNotebookItem[];
-  wrongCount: number;
-  skippedCount: number;
-  starredCount: number;
-}
-
+type NotebookViewMode = 'mistakes' | 'marked';
 type MiniTestSource = 'all' | 'starred' | 'wrong' | 'unattempted';
 type MiniTestCount = 10 | 15 | 20 | 30;
 type MiniTestTimer = 'untimed' | '2min';
 
+interface SrsSessionState {
+  title: string;
+  items: MistakeNotebookItem[];
+  index: number;
+  selectedOption: string;
+  revealed: boolean;
+  reviewedCount: number;
+}
+
+function buildMetaPayload(
+  item: MistakeNotebookItem,
+  patch: Partial<Pick<MistakeMeta, 'bookmarked' | 'mastered' | 'note' | 'reasonTag' | 'remark' | 'srs'>>
+): MistakeMeta {
+  const nextRemark = patch.remark !== undefined ? patch.remark : item.remark;
+  const nextNote = patch.note !== undefined ? patch.note : nextRemark || item.note;
+  const nextReason = 'reasonTag' in patch ? patch.reasonTag : item.reasonTag;
+  const nextSrs = 'srs' in patch ? patch.srs : item.srs;
+
+  return {
+    metaId: item.metaId,
+    testId: item.testId,
+    questionId: item.questionId,
+    bookmarked: patch.bookmarked ?? item.bookmarked,
+    mastered: patch.mastered ?? item.mastered,
+    note: nextNote,
+    ...(nextReason ? { reasonTag: nextReason } : {}),
+    ...(nextRemark ? { remark: nextRemark } : {}),
+    ...(nextSrs ? { srs: nextSrs } : {}),
+    updatedAt: Date.now(),
+  };
+}
+
+function formatDueLabel(item: MistakeNotebookItem, nowMs: number): string | null {
+  if (item.mastered) return 'Mastered';
+  if (!item.srs || !item.srs.enabled) return null;
+  const diffDays = Math.ceil((item.srs.dueAt - nowMs) / 86_400_000);
+  if (diffDays <= 0) return 'Due today';
+  if (diffDays === 1) return 'Due tomorrow';
+  return `Due in ${diffDays}d`;
+}
+
 export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   attempts,
   mistakeMeta,
+  offlineAnalyses = [],
+  papers = [],
+  srsEnabled = false,
+  onToggleSrs,
+  srsDailyLimit = 20,
+  onChangeSrsDailyLimit,
+  srsIntroDismissed = false,
+  onDismissSrsIntro,
+  targetExamDate,
   initialSubject = 'All',
   initialChapter = 'All',
   initialStatus = 'all',
   initialSearch = '',
+  studentName,
   onSaveMeta,
   onLaunchReattempt,
 }) => {
+  const [viewMode, setViewMode] = useState<NotebookViewMode>(
+    initialStatus === 'bookmarked' ? 'marked' : 'mistakes'
+  );
   const [statusFilter, setStatusFilter] = useState<
-    'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered'
-  >(initialStatus);
+    'all' | 'wrong' | 'unattempted' | 'partial' | 'mastered'
+  >(
+    initialStatus === 'bookmarked' ? 'all' : initialStatus
+  );
   const [subjectFilter, setSubjectFilter] = useState<string>(initialSubject);
   const [chapterFilter, setChapterFilter] = useState<string>(initialChapter);
+  const [reasonFilter, setReasonFilter] = useState<MistakeReasonTag | 'All'>('All');
+  const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState<string>(initialSearch);
   const [hideMastered, setHideMastered] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [draftNote, setDraftNote] = useState('');
+  const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({});
+  const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
+  const [savedToastId, setSavedToastId] = useState<string | null>(null);
   const [reattemptTimed, setReattemptTimed] = useState(false);
-  const [dailyDrillSize, setDailyDrillSize] = useState<5 | 10 | 15>(10);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+
+  // Smart Retry intro confirmation modal
+  const [srsIntroOpen, setSrsIntroOpen] = useState(false);
+  const [srsIntroPendingEnable, setSrsIntroPendingEnable] = useState(false);
+  const [srsDontShowAgain, setSrsDontShowAgain] = useState(false);
+  const [srsMasteredToast, setSrsMasteredToast] = useState<string | null>(null);
+  useBodyScrollLock(srsIntroOpen);
+
+  // Interactive SRS Retry modal
+  const [srsSession, setSrsSession] = useState<SrsSessionState | null>(null);
+  useBodyScrollLock(Boolean(srsSession));
 
   // Custom Mini-Test Generator Modal
   const [miniOpen, setMiniOpen] = useState(false);
@@ -94,7 +186,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   }, [initialChapter]);
 
   useEffect(() => {
-    setStatusFilter(initialStatus);
+    if (initialStatus === 'bookmarked') {
+      setViewMode('marked');
+    } else {
+      setViewMode('mistakes');
+      setStatusFilter(initialStatus);
+    }
   }, [initialStatus]);
 
   useEffect(() => {
@@ -114,33 +211,90 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     };
   }, [miniOpen]);
 
+  useEffect(() => {
+    if (!srsSession) return;
+    const unregister = registerOverlayBackHandler('srs-retry-modal', () => setSrsSession(null));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSrsSession(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [srsSession]);
+
+  useEffect(() => {
+    if (!srsIntroOpen) return;
+    const unregister = registerOverlayBackHandler('srs-intro-modal', () => setSrsIntroOpen(false));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSrsIntroOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [srsIntroOpen]);
+
+  const nowMs = useMemo(() => Date.now(), [mistakeMeta.length, attempts.length, offlineAnalyses.length]);
+
   const allItems = useMemo(
-    () => buildMistakeNotebook(attempts, mistakeMeta),
-    [attempts, mistakeMeta]
+    () => buildMistakeNotebook(attempts, mistakeMeta, offlineAnalyses, papers),
+    [attempts, mistakeMeta, offlineAnalyses, papers]
   );
 
-  const summary = useMemo(() => computeMistakeSummary(allItems), [allItems]);
-  const dailyQueue = useMemo(
-    () => computeDailyDrillQueue(allItems, { maxItems: dailyDrillSize }),
-    [allItems, dailyDrillSize]
+  const summary = useMemo(() => computeMistakeSummary(allItems, nowMs), [allItems, nowMs]);
+  const reasonBreakdown = useMemo(() => computeReasonBreakdown(allItems), [allItems]);
+
+  // Base items scoped by view mode ('marked' vs 'mistakes')
+  const modeScopedItems = useMemo(() => {
+    if (viewMode === 'marked') {
+      return allItems.filter((i) => i.bookmarked);
+    }
+    return allItems.filter(
+      (i) => i.timesMissed > 0 || i.latestStatus !== 'correct' || i.mastered
+    );
+  }, [allItems, viewMode]);
+
+  const allDueItems = useMemo(
+    () => allItems.filter((i) => isDueForSrs(i, nowMs)),
+    [allItems, nowMs]
   );
 
-  // Subject pills with live counts (respecting status + hideMastered so pills feel responsive)
-  const subjectCounts = useMemo(() => {
+  const dueQueueItems = useMemo(
+    () => sortAndCapDueQueue(allItems, srsDailyLimit, nowMs),
+    [allItems, srsDailyLimit, nowMs]
+  );
+
+  const subjectOrder = useMemo(() => {
     const map = new Map<string, number>();
-    let total = 0;
-    const baseFiltered = filterMistakeItems(allItems, {
-      status: statusFilter,
+    const defaults = ['Physics', 'Chemistry', 'Mathematics'];
+    defaults.forEach((s, idx) => map.set(s.toLowerCase(), idx));
+    return map;
+  }, []);
+
+  const subjectTabs = useMemo(() => {
+    const map = new Map<string, number>();
+    const filteredForCounts = filterMistakeItems(modeScopedItems, {
+      status: viewMode === 'marked' ? 'bookmarked' : statusFilter,
+      reasonTag: reasonFilter,
+      dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
+      nowMs,
       search,
-      hideMastered,
+      hideMastered: viewMode === 'marked' ? false : hideMastered,
     });
-    for (const item of baseFiltered) {
-      total += 1;
+    for (const item of filteredForCounts) {
       map.set(item.subject, (map.get(item.subject) ?? 0) + 1);
     }
-    const ordered = Array.from(map.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return { total, entries: ordered };
-  }, [allItems, statusFilter, search, hideMastered]);
+    const entries = Array.from(map.entries()).sort((a, b) => {
+      const ra = subjectOrder.get(a[0].toLowerCase()) ?? 99;
+      const rb = subjectOrder.get(b[0].toLowerCase()) ?? 99;
+      if (ra !== rb) return ra - rb;
+      return a[0].localeCompare(b[0]);
+    });
+    return { total: filteredForCounts.length, entries };
+  }, [modeScopedItems, viewMode, statusFilter, reasonFilter, srsEnabled, dueOnly, nowMs, search, hideMastered, subjectOrder]);
 
   const allSubjects = useMemo(() => {
     const set = new Set<string>();
@@ -150,75 +304,45 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     return Array.from(set).sort();
   }, [allItems]);
 
-  const chapters = useMemo(() => {
-    const seen = new Set<string>();
-    const list: string[] = [];
-    for (const i of allItems) {
-      if (subjectFilter !== 'All' && i.subject !== subjectFilter) continue;
-      if (i.chapter && !seen.has(i.chapter)) {
-        seen.add(i.chapter);
-        list.push(i.chapter);
-      }
-    }
-    return list;
-  }, [allItems, subjectFilter]);
-
-  useEffect(() => {
-    if (chapterFilter !== 'All' && !chapters.includes(chapterFilter)) {
-      setChapterFilter('All');
-    }
-  }, [chapterFilter, chapters]);
-
   const filteredItems = useMemo(
     () =>
-      filterMistakeItems(allItems, {
-        status: statusFilter,
+      filterMistakeItems(modeScopedItems, {
+        status: viewMode === 'marked' ? 'bookmarked' : statusFilter,
         subject: subjectFilter,
         chapter: chapterFilter,
+        reasonTag: reasonFilter,
+        dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
+        nowMs,
         search,
-        hideMastered,
+        hideMastered: viewMode === 'marked' ? false : hideMastered,
       }),
-    [allItems, statusFilter, subjectFilter, chapterFilter, search, hideMastered]
+    [
+      modeScopedItems,
+      viewMode,
+      statusFilter,
+      subjectFilter,
+      chapterFilter,
+      reasonFilter,
+      srsEnabled,
+      dueOnly,
+      nowMs,
+      search,
+      hideMastered,
+    ]
   );
 
-  // Group filtered items into collapsible Chapter Accordions sorted by most mistakes first
-  const chapterGroups = useMemo<ChapterGroup[]>(() => {
-    const map = new Map<string, ChapterGroup>();
-    for (const item of filteredItems) {
-      const chName = item.chapter?.trim() || 'General / Uncategorized';
-      const key = `${item.subject}::${chName}`;
-      let group = map.get(key);
-      if (!group) {
-        group = {
-          key,
-          subject: item.subject,
-          chapter: chName,
-          items: [],
-          wrongCount: 0,
-          skippedCount: 0,
-          starredCount: 0,
-        };
-        map.set(key, group);
-      }
-      group.items.push(item);
-      if (item.latestStatus === 'wrong') group.wrongCount += 1;
-      else if (item.latestStatus === 'unattempted') group.skippedCount += 1;
-      if (item.bookmarked) group.starredCount += 1;
-    }
-    return Array.from(map.values()).sort(
-      (a, b) =>
-        b.items.length - a.items.length ||
-        b.wrongCount - a.wrongCount ||
-        a.chapter.localeCompare(b.chapter)
-    );
-  }, [filteredItems]);
+  const subjectGroups = useMemo(
+    () => groupMistakesBySubjectChapter(filteredItems, nowMs),
+    [filteredItems, nowMs]
+  );
 
-  // Auto-open the first chapter group when filter yields a clean list and none are expanded yet
+  // Auto-open the first chapter group when switching filters so content is immediately visible
   useEffect(() => {
-    if (chapterGroups.length > 0 && expandedChapters.size === 0) {
-      setExpandedChapters(new Set([chapterGroups[0].key]));
+    if (subjectGroups.length > 0 && subjectGroups[0].chapters.length > 0 && expandedChapters.size === 0) {
+      const firstKey = `${subjectGroups[0].subject}::${subjectGroups[0].chapters[0].chapter}`;
+      setExpandedChapters(new Set([firstKey]));
     }
-  }, [chapterGroups, expandedChapters.size]);
+  }, [subjectGroups, expandedChapters.size]);
 
   const toggleChapter = (key: string) => {
     setExpandedChapters((prev) => {
@@ -254,42 +378,111 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     });
   }, [allItems, miniSource, miniSubject, miniChapter]);
 
-  const handleToggleStar = (item: MistakeNotebookItem) => {
-    void onSaveMeta({
-      metaId: item.metaId,
-      testId: item.testId,
-      questionId: item.questionId,
-      bookmarked: !item.bookmarked,
-      mastered: item.mastered,
-      note: item.note,
-      updatedAt: Date.now(),
-    });
+  const saveMetaWithFeedback = async (item: MistakeNotebookItem, next: MistakeMeta) => {
+    setSavingMetaId(item.metaId);
+    try {
+      await onSaveMeta(next);
+      setSavedToastId(item.metaId);
+      window.setTimeout(() => {
+        setSavedToastId((curr) => (curr === item.metaId ? null : curr));
+      }, 1500);
+    } finally {
+      setSavingMetaId((curr) => (curr === item.metaId ? null : curr));
+    }
+  };
+
+  const handleToggleBookmark = (item: MistakeNotebookItem) => {
+    void saveMetaWithFeedback(item, buildMetaPayload(item, { bookmarked: !item.bookmarked }));
   };
 
   const handleToggleMastered = (item: MistakeNotebookItem) => {
-    void onSaveMeta({
-      metaId: item.metaId,
-      testId: item.testId,
-      questionId: item.questionId,
-      bookmarked: item.bookmarked,
-      mastered: !item.mastered,
-      note: item.note,
-      updatedAt: Date.now(),
+    void saveMetaWithFeedback(item, buildMetaPayload(item, { mastered: !item.mastered }));
+  };
+
+  const handleSelectReasonTag = (item: MistakeNotebookItem, tag: MistakeReasonTag) => {
+    const nextTag = item.reasonTag === tag ? undefined : tag;
+    void saveMetaWithFeedback(item, buildMetaPayload(item, { reasonTag: nextTag }));
+  };
+
+  const handleSaveRemark = async (item: MistakeNotebookItem) => {
+    const draft = remarkDrafts[item.metaId];
+    if (draft === undefined) return;
+    const cleaned = draft.trim();
+    if (cleaned === item.remark.trim()) return;
+    await saveMetaWithFeedback(item, buildMetaPayload(item, { remark: cleaned, note: cleaned }));
+  };
+
+  const handleSrsToggleClick = () => {
+    if (!onToggleSrs) return;
+    if (srsEnabled) {
+      onToggleSrs(false);
+      return;
+    }
+    if (srsIntroDismissed) {
+      onToggleSrs(true);
+      return;
+    }
+    setSrsIntroPendingEnable(true);
+    setSrsDontShowAgain(false);
+    setSrsIntroOpen(true);
+  };
+
+  const handleOpenSrsInfo = () => {
+    setSrsIntroPendingEnable(!srsEnabled);
+    setSrsDontShowAgain(srsIntroDismissed);
+    setSrsIntroOpen(true);
+  };
+
+  const handleConfirmEnableSrs = () => {
+    if (srsDontShowAgain) {
+      onDismissSrsIntro?.(true);
+    }
+    if (onToggleSrs && !srsEnabled) {
+      onToggleSrs(true);
+    }
+    setSrsIntroOpen(false);
+    setSrsIntroPendingEnable(false);
+  };
+
+  const handleRateSrs = async (rating: MistakeSrsRating) => {
+    if (!srsSession) return;
+    const current = srsSession.items[srsSession.index];
+    if (!current) return;
+
+    const nextSrs = computeNextSrsState(current.srs, rating, Date.now(), targetExamDate);
+    const autoMastered = shouldAutoMasterSrs(rating, nextSrs);
+    await onSaveMeta(
+      buildMetaPayload(current, {
+        srs: nextSrs,
+        ...(autoMastered ? { mastered: true } : {}),
+      })
+    );
+
+    if (autoMastered) {
+      setSrsMasteredToast(`Q.${current.qNo} marked mastered after 3 solid reviews.`);
+      window.setTimeout(() => setSrsMasteredToast(null), 2600);
+    }
+
+    const nextIndex = srsSession.index + 1;
+    setSrsSession({
+      ...srsSession,
+      index: nextIndex,
+      revealed: false,
+      selectedOption: '',
+      reviewedCount: srsSession.reviewedCount + 1,
     });
   };
 
-  const handleSaveNote = async (item: MistakeNotebookItem) => {
-    await onSaveMeta({
-      metaId: item.metaId,
-      testId: item.testId,
-      questionId: item.questionId,
-      bookmarked: item.bookmarked,
-      mastered: item.mastered,
-      note: draftNote.trim(),
-      updatedAt: Date.now(),
+  const startSrsFlow = (items: MistakeNotebookItem[], title: string) => {
+    if (items.length === 0) return;
+    setSrsSession({
+      title,
+      items,
+      index: 0,
+      selectedOption: '',
+      revealed: false,
+      reviewedCount: 0,
     });
-    setEditingNoteId(null);
-    setDraftNote('');
   };
 
   const startDrill = (
@@ -314,11 +507,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     const selected = miniPool.slice(0, miniCount);
     const labelSource =
       miniSource === 'starred'
-        ? 'Starred'
+        ? 'Marked'
         : miniSource === 'wrong'
           ? 'Wrong'
           : miniSource === 'unattempted'
-            ? 'Skipped'
+            ? 'Left'
             : 'Mistakes';
     const scope =
       miniChapter !== 'All' ? miniChapter : miniSubject !== 'All' ? miniSubject : 'All Subjects';
@@ -326,7 +519,50 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     startDrill(selected, `Mini-Test: ${labelSource} · ${scope} (${selected.length} Qs)`, miniTimer);
   };
 
-  if (attempts.length === 0) {
+  const handleExportFilteredPdf = async () => {
+    if (exportingPdf || filteredItems.length === 0) return;
+    setExportingPdf(true);
+    setPdfNotice(null);
+    try {
+      const scopeParts: string[] = [];
+      scopeParts.push(viewMode === 'marked' ? 'Marked Questions' : 'Errors & Left');
+      if (subjectFilter !== 'All') scopeParts.push(subjectFilter);
+      if (chapterFilter !== 'All') scopeParts.push(chapterFilter);
+      if (viewMode === 'mistakes' && statusFilter !== 'all') {
+        scopeParts.push(statusFilter === 'unattempted' ? 'Left' : statusFilter);
+      }
+      if (reasonFilter !== 'All') scopeParts.push(reasonFilter);
+      if (srsEnabled && viewMode === 'mistakes' && dueOnly) scopeParts.push('Due Today');
+      if (search.trim()) scopeParts.push(`"${search.trim()}"`);
+
+      const title =
+        viewMode === 'marked'
+          ? subjectFilter !== 'All'
+            ? `Marked Questions - ${subjectFilter}`
+            : 'Marked Questions'
+          : subjectFilter !== 'All'
+            ? chapterFilter !== 'All'
+              ? `${subjectFilter} - ${chapterFilter}`
+              : `${subjectFilter} Mistakes`
+            : 'Mistake Notebook';
+
+      const outcome = await exportMistakesPdfReport({
+        items: filteredItems,
+        title,
+        filterSummary: scopeParts.join(' · '),
+        studentName,
+      });
+      setPdfNotice(outcome === 'shared' ? 'PDF ready' : 'PDF downloaded');
+      window.setTimeout(() => setPdfNotice(null), 2500);
+    } catch {
+      setPdfNotice('Export failed');
+      window.setTimeout(() => setPdfNotice(null), 2500);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  if (allItems.length === 0) {
     return (
       <section className="app-card rounded-3xl p-8 text-center">
         <NotebookPen className="mx-auto h-7 w-7 text-[#64748B]" aria-hidden="true" />
@@ -334,8 +570,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           Your Mistake Notebook is empty
         </h2>
         <p className="mt-1 text-xs text-[#64748B]">
-          Complete a mock test (with &ldquo;Include in Analysis&rdquo; ON) and every wrong, skipped,
-          or starred question will automatically collect here by subject and chapter.
+          Every wrong answer, left question, and bookmarked question from mock tests or imported
+          analyses collects here automatically by Subject and Chapter.
         </p>
       </section>
     );
@@ -343,109 +579,72 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   return (
     <div className="space-y-4 ui-fade-in">
-      {/* Daily Spaced-Repetition Drill Queue Card */}
-      {dailyQueue.totalUnmastered > 0 && (
-        <section className="app-card rounded-3xl border-[#BFDBFE] bg-[#F8FBFF] p-5 space-y-3.5">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
-                <Flame className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="font-display text-base font-bold text-[#0F172A]">
-                  Daily Drill Queue
-                </h2>
-                <p className="text-xs text-[#64748B] font-mono tabular-nums">
-                  {dailyQueue.totalUnmastered} active
-                  {dailyQueue.repeatMissCount > 0
-                    ? ` · ${dailyQueue.repeatMissCount} repeat miss${dailyQueue.repeatMissCount === 1 ? '' : 'es'}`
-                    : ''}
-                  {dailyQueue.starredDueCount > 0
-                    ? ` · ${dailyQueue.starredDueCount} starred`
-                    : ''}
-                  {dailyQueue.overdueCount > 0 ? ` · ${dailyQueue.overdueCount} due` : ''}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                className="inline-flex rounded-xl bg-[#EEF2F8] p-0.5"
-                role="group"
-                aria-label="Daily drill size"
-              >
-                {([5, 10, 15] as const).map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    aria-pressed={dailyDrillSize === sz}
-                    onClick={() => setDailyDrillSize(sz)}
-                    className={`min-h-[32px] rounded-lg px-2.5 font-mono text-[11px] font-bold transition-colors ${
-                      dailyDrillSize === sz
-                        ? 'bg-white text-[#2563EB] shadow-2xs'
-                        : 'text-[#64748B] hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {sz}Q
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  startDrill(
-                    dailyQueue.dueItems.map((d) => d.item),
-                    `Daily Drill (${dailyQueue.dueItems.length} Qs)`
-                  )
-                }
-                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                Start Today&apos;s Drill ({dailyQueue.dueItems.length})
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {dailyQueue.dueItems.slice(0, 4).map((entry) => (
-              <span
-                key={entry.item.metaId}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] text-[#334155]"
-              >
-                <span className="font-mono font-bold text-[#0F172A]">Q.{entry.item.qNo}</span>
-                <span className="truncate max-w-[110px]">
-                  {entry.item.chapter || entry.item.subject}
-                </span>
-                <span className="font-semibold text-[#2563EB]">· {entry.reason}</span>
-              </span>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Top Action & Summary Card */}
+      {/* Header Card with Mode Tabs (Mistakes vs Marked) + Optional Spaced Repetition Toggle */}
       <section className="app-card rounded-3xl p-5 space-y-4">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="space-y-0.5">
-            <h2 className="font-display text-base font-bold text-[#0F172A]">Mistake Notebook</h2>
+            <h1 className="font-display text-xl font-bold text-[#0F172A] sm:text-2xl">
+              Mistake Notebook
+            </h1>
             <p className="text-xs text-[#64748B] font-mono tabular-nums">
-              {summary.wrongCount} wrong · {summary.skippedCount} skipped
+              {summary.wrongCount} wrong · {summary.skippedCount} left
               {summary.partialCount > 0 ? ` · ${summary.partialCount} partial` : ''} ·{' '}
-              {summary.bookmarkedCount} starred · {summary.masteredCount} mastered
+              {summary.bookmarkedCount} marked
+              {srsEnabled ? ` · ${summary.dueCount} due today` : ''}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 pr-1 text-xs font-medium text-[#475569] select-none">
-              <input
-                type="checkbox"
-                checked={reattemptTimed}
-                onChange={(e) => setReattemptTimed(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2563EB]"
-              />
-              Timed (2m/Q)
-            </label>
+            {/* Optional Smart Retry (Spaced Repetition) Toggle + Info Button */}
+            {onToggleSrs && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={srsEnabled}
+                  onClick={handleSrsToggleClick}
+                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    srsEnabled
+                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                      : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Smart Retry</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      srsEnabled ? 'bg-[#2563EB] text-white' : 'bg-[#EEF2F8] text-[#64748B]'
+                    }`}
+                  >
+                    {srsEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenSrsInfo}
+                  aria-label="Learn how Smart Retry (Spaced Repetition) works"
+                  title="About Smart Retry (Spaced Repetition)"
+                  className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-2xl border border-[#DCE5F2] bg-white text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#2563EB]"
+                >
+                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={exportingPdf || filteredItems.length === 0}
+              onClick={() => void handleExportFilteredPdf()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl border border-[#DCE5F2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+            >
+              {exportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileDown className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+              )}
+              <span>{pdfNotice || (exportingPdf ? 'Exporting...' : 'Export PDF')}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -453,15 +652,172 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 setMiniChapter(chapterFilter);
                 setMiniOpen(true);
               }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              Create Mini-Test
+              Mini-Test
             </button>
           </div>
         </div>
 
-        {/* Subject Filter Pills with Live Counts */}
+        {/* Dedicated View Switch: Mistakes (Errors & Left) | Marked Questions */}
+        <div
+          className="grid grid-cols-2 gap-1 rounded-2xl bg-[#EEF2F8] p-1"
+          role="tablist"
+          aria-label="Mistake Notebook sections"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'mistakes'}
+            onClick={() => setViewMode('mistakes')}
+            className={`min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-bold transition-all sm:text-sm whitespace-nowrap ${
+              viewMode === 'mistakes'
+                ? 'bg-white text-[#2563EB] shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            Errors &amp; Left ({summary.totalActive})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'marked'}
+            onClick={() => setViewMode('marked')}
+            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all sm:text-sm whitespace-nowrap ${
+              viewMode === 'marked'
+                ? 'bg-white text-[#B45309] shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            <Bookmark
+              className={`h-3.5 w-3.5 ${
+                viewMode === 'marked' ? 'fill-amber-400 text-amber-600' : ''
+              }`}
+              aria-hidden="true"
+            />
+            Marked ({summary.bookmarkedCount})
+          </button>
+        </div>
+
+        {/* Smart Retry (Spaced Repetition) Due Today Banner */}
+        {srsEnabled && viewMode === 'mistakes' && (
+          <div className="space-y-3 rounded-2xl border border-[#BFDBFE] bg-[#F8FBFF] p-4">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="space-y-0.5">
+                <p className="font-display text-sm font-bold text-[#1E3A8A]">
+                  Smart Retry · Due Today: {dueQueueItems.length}
+                  {allDueItems.length > dueQueueItems.length
+                    ? ` of ${allDueItems.length}`
+                    : ''}{' '}
+                  question{dueQueueItems.length === 1 ? '' : 's'}
+                </p>
+                <p className="text-xs text-[#475569]">
+                  Spaced Repetition prioritizes overdue, Concept Gap, and Wrong items first.
+                  {targetExamDate ? ` Capped before ${targetExamDate}.` : ''}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  aria-pressed={dueOnly}
+                  onClick={() => setDueOnly((v) => !v)}
+                  className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    dueOnly
+                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                      : 'border-[#DCE5F2] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  {dueOnly ? 'Showing Due Only' : 'Filter Due Only'}
+                </button>
+                <button
+                  type="button"
+                  disabled={dueQueueItems.length === 0}
+                  onClick={() => startSrsFlow(dueQueueItems, 'Smart Retry · Due Questions')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E3A8A] disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  Retry Due ({dueQueueItems.length})
+                </button>
+              </div>
+            </div>
+
+            {onChangeSrsDailyLimit && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DBEAFE] pt-2.5">
+                <span className="text-[11px] font-semibold text-[#475569]">
+                  Daily Smart Retry limit:
+                </span>
+                <div
+                  className="inline-flex items-center gap-1 rounded-xl bg-white p-0.5 border border-[#DCE5F2]"
+                  role="group"
+                  aria-label="Daily Smart Retry review limit"
+                >
+                  {SRS_DAILY_LIMIT_OPTIONS.map((limitOpt) => {
+                    const active = srsDailyLimit === limitOpt;
+                    return (
+                      <button
+                        key={String(limitOpt)}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangeSrsDailyLimit(limitOpt)}
+                        className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold transition-colors ${
+                          active
+                            ? 'bg-[#2563EB] text-white'
+                            : 'text-[#475569] hover:bg-[#EFF6FF] hover:text-[#1E3A8A]'
+                        }`}
+                      >
+                        {limitOpt === 'all' ? 'All' : limitOpt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Clickable Mistake Reason Breakdown Strip */}
+        {reasonBreakdown.length > 0 && (
+          <div className="space-y-1.5 border-t border-[#EEF2F8] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
+                Top Mistake Reasons
+              </p>
+              {reasonFilter !== 'All' && (
+                <button
+                  type="button"
+                  onClick={() => setReasonFilter('All')}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                >
+                  Clear reason filter
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {reasonBreakdown.map(({ tag, count }) => {
+                const active = reasonFilter === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setReasonFilter(active ? 'All' : tag)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                        : 'border-[#DCE5F2] bg-[#F8FAFC] text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
+                    }`}
+                  >
+                    <span>{tag}:</span>
+                    <span className="font-mono tabular-nums">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Subject Filter Tabs (Physics / Chemistry / Mathematics) */}
         <div
           className="flex items-center gap-2 overflow-x-auto pb-0.5"
           role="tablist"
@@ -471,23 +827,26 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             type="button"
             role="tab"
             aria-selected={subjectFilter === 'All'}
-            onClick={() => setSubjectFilter('All')}
+            onClick={() => {
+              setSubjectFilter('All');
+              setChapterFilter('All');
+            }}
             className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
               subjectFilter === 'All'
                 ? 'bg-[#0F172A] text-white'
                 : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
             }`}
           >
-            All
+            All Subjects
             <span
               className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
                 subjectFilter === 'All' ? 'bg-white/20 text-white' : 'bg-white text-[#475569]'
               }`}
             >
-              {subjectCounts.total}
+              {subjectTabs.total}
             </span>
           </button>
-          {subjectCounts.entries.map(([subj, count]) => {
+          {subjectTabs.entries.map(([subj, count]) => {
             const active = subjectFilter === subj;
             return (
               <button
@@ -495,7 +854,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSubjectFilter(subj)}
+                onClick={() => {
+                  setSubjectFilter(subj);
+                  setChapterFilter('All');
+                }}
                 className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-[#0F172A] text-white'
@@ -515,40 +877,41 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           })}
         </div>
 
-        {/* Status Chips + Search Row */}
+        {/* Status Pills & Search */}
         <div className="flex flex-col gap-3 border-t border-[#EEF2F8] pt-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#EEF2F8] p-1">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'wrong', label: 'Wrong' },
-                { id: 'unattempted', label: 'Skipped' },
-                ...(summary.partialCount > 0 ? [{ id: 'partial' as const, label: 'Partial' }] : []),
-                { id: 'bookmarked', label: 'Starred' },
-                { id: 'mastered', label: 'Mastered' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setStatusFilter(opt.id)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  statusFilter === opt.id
-                    ? 'bg-white text-[#2563EB] shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                {opt.id === 'bookmarked' && (
-                  <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden="true" />
-                )}
-                {opt.label}
-                {opt.id === 'bookmarked' && summary.bookmarkedCount > 0 ? ` (${summary.bookmarkedCount})` : ''}
-              </button>
-            ))}
-          </div>
+          {viewMode === 'mistakes' ? (
+            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#EEF2F8] p-1">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'wrong', label: 'Wrong' },
+                  { id: 'unattempted', label: 'Left' },
+                  ...(summary.partialCount > 0 ? [{ id: 'partial' as const, label: 'Partial' }] : []),
+                  { id: 'mastered', label: 'Mastered' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setStatusFilter(opt.id)}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    statusFilter === opt.id
+                      ? 'bg-white text-[#2563EB] shadow-2xs'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs font-medium text-[#64748B]">
+              All questions you bookmarked during exams, review, or here (right, wrong, or left).
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 sm:w-52 sm:flex-initial">
+            <div className="relative flex-1 sm:w-56 sm:flex-initial">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]"
                 aria-hidden="true"
@@ -557,13 +920,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search chapter, note..."
+                placeholder="Search chapter, reason, remark..."
                 aria-label="Search mistakes"
                 className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-base sm:text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
-            {statusFilter !== 'mastered' && statusFilter !== 'bookmarked' && (
+            {viewMode === 'mistakes' && statusFilter !== 'mastered' && (
               <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[#475569] whitespace-nowrap">
                 <input
                   type="checkbox"
@@ -578,269 +941,618 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         </div>
       </section>
 
-      {/* Collapsible Chapter Accordions sorted by most mistakes first */}
-      {chapterGroups.length === 0 ? (
+      {/* Subject -> Chapter Hierarchy */}
+      {subjectGroups.length === 0 ? (
         <section className="app-card rounded-3xl p-8 text-center">
-          <p className="text-sm font-semibold text-[#0F172A]">No matching questions</p>
+          <p className="text-sm font-semibold text-[#0F172A]">
+            {viewMode === 'marked' ? 'No marked questions yet' : 'No matching questions'}
+          </p>
           <p className="mt-1 text-xs text-[#64748B]">
-            Adjust your subject, status, or search filters to view more saved items.
+            {viewMode === 'marked'
+              ? 'Tap "Bookmark for Revision" during an exam, review, or inside Mistakes to save questions here.'
+              : 'Adjust your subject, reason, or status filters to see more saved items.'}
           </p>
         </section>
       ) : (
-        <div className="space-y-3">
-          {chapterGroups.map((group) => {
-            const isOpen = expandedChapters.has(group.key);
-            return (
-              <section
-                key={group.key}
-                className="app-card overflow-hidden rounded-3xl"
-              >
-                <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => toggleChapter(group.key)}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                  >
-                    <span className="min-w-0 flex-1 space-y-1">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
-                          {group.chapter}
-                        </span>
-                        <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-bold text-[#2563EB]">
-                          {group.subject}
-                        </span>
-                      </span>
-                      <span className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                        <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 font-semibold text-[#DC2626]">
-                          {group.wrongCount} Wrong
-                        </span>
-                        <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 font-semibold text-[#475569]">
-                          {group.skippedCount} Skipped
-                        </span>
-                        {group.starredCount > 0 && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFFBEB] px-2 py-0.5 font-semibold text-[#B45309]">
-                            <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" aria-hidden="true" />
-                            {group.starredCount}
-                          </span>
-                        )}
-                      </span>
+        <div className="space-y-6">
+          {subjectGroups.map((subjGroup) => (
+            <section key={subjGroup.subject} className="space-y-3">
+              {/* Subject Section Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <h2 className="font-display text-base font-bold tracking-tight text-[#0F172A] sm:text-lg">
+                  {subjGroup.subject}
+                </h2>
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                  <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#DC2626]">
+                    {subjGroup.wrongCount} Wrong
+                  </span>
+                  <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 font-semibold text-[#475569]">
+                    {subjGroup.leftCount} Left
+                  </span>
+                  {srsEnabled && (
+                    <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 font-semibold text-[#2563EB]">
+                      {subjGroup.dueCount} Due
                     </span>
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569]">
-                      {isOpen ? (
-                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                      )}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      startDrill(
-                        group.items,
-                        `Chapter Drill: ${group.chapter} (${group.items.length} Qs)`
-                      )
-                    }
-                    className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE] whitespace-nowrap"
-                  >
-                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                    Drill Chapter ({group.items.length})
-                  </button>
+                  )}
                 </div>
+              </div>
 
-                {isOpen && (
-                  <div className="divide-y divide-[#EEF2F8] border-t border-[#EEF2F8]">
-                    {group.items.map((item) => {
-                      const isExpanded = expandedId === item.metaId;
-                      const isEditingNote = editingNoteId === item.metaId;
-                      const statusText = item.mastered
-                        ? 'Mastered'
-                        : item.latestStatus === 'wrong'
-                          ? 'Wrong'
-                          : item.latestStatus === 'partial'
-                            ? 'Partial'
-                            : item.latestStatus === 'correct'
-                              ? 'Resolved'
-                              : 'Skipped';
-                      const statusColor = item.mastered
-                        ? 'text-[#059669]'
-                        : item.latestStatus === 'wrong'
-                          ? 'text-[#DC2626]'
-                          : item.latestStatus === 'partial'
-                            ? 'text-[#D97706]'
-                            : item.latestStatus === 'correct'
-                              ? 'text-[#059669]'
-                              : 'text-[#475569]';
-
-                      return (
-                        <article
-                          key={item.metaId}
-                          className="p-4 sm:p-5 transition-colors hover:bg-[#F8FAFF]"
+              {/* Chapters inside Subject */}
+              <div className="space-y-3">
+                {subjGroup.chapters.map((chapGroup) => {
+                  const key = `${subjGroup.subject}::${chapGroup.chapter}`;
+                  const isOpen = expandedChapters.has(key);
+                  return (
+                    <div key={key} className="app-card overflow-hidden rounded-3xl">
+                      <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleChapter(key)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
-                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B]">
-                                <span className="font-mono font-bold text-[#0F172A] tabular-nums">
-                                  Q.{item.qNo}
+                          <span className="min-w-0 flex-1 space-y-1">
+                            <span className="block truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
+                              {chapGroup.chapter}
+                            </span>
+                            <span className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                              <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 font-semibold text-[#DC2626]">
+                                {chapGroup.wrongCount} Wrong
+                              </span>
+                              <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 font-semibold text-[#475569]">
+                                {chapGroup.leftCount} Left
+                              </span>
+                              {srsEnabled && (
+                                <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-semibold text-[#2563EB]">
+                                  {chapGroup.dueCount} Due
                                 </span>
-                                <span className={`font-semibold ${statusColor}`}>{statusText}</span>
-                                {item.topic && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="truncate">{item.topic}</span>
-                                  </>
-                                )}
-                              </div>
-                              <p className="text-xs text-[#64748B] font-mono tabular-nums">
-                                {item.paperTitle} · Missed {item.timesMissed}× · Avg{' '}
-                                {formatDurationShort(item.avgTimeSeconds)}
-                              </p>
-                              {item.note && !isEditingNote && (
-                                <div className="mt-1.5 rounded-xl border border-amber-200/80 bg-[#FFFBEB] px-3 py-2">
-                                  <MarkdownNoteView note={item.note} />
-                                </div>
                               )}
-                            </div>
-
-                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleStar(item)}
-                                aria-label={item.bookmarked ? 'Unstar question' : 'Star question'}
-                                aria-pressed={item.bookmarked}
-                                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                                  item.bookmarked
-                                    ? 'border-amber-300 bg-amber-50 text-amber-700'
-                                    : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
-                                }`}
-                              >
-                                <Star
-                                  className={`h-3.5 w-3.5 ${
-                                    item.bookmarked ? 'fill-amber-400 text-amber-500' : ''
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                {item.bookmarked ? 'Starred' : 'Star'}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleToggleMastered(item)}
-                                aria-label={item.mastered ? 'Unmark mastered' : 'Mark as mastered'}
-                                aria-pressed={item.mastered}
-                                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                                  item.mastered
-                                    ? 'border-emerald-300 bg-emerald-50 text-[#059669]'
-                                    : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
-                                }`}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                {item.mastered ? 'Mastered' : 'Mark Done'}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isEditingNote) {
-                                    setEditingNoteId(null);
-                                  } else {
-                                    setEditingNoteId(item.metaId);
-                                    setDraftNote(item.note);
-                                  }
-                                }}
-                                className="rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
-                              >
-                                {item.note ? 'Edit Note' : 'Add Note'}
-                              </button>
-
-                              <button
-                                type="button"
-                                aria-expanded={isExpanded}
-                                onClick={() => setExpandedId(isExpanded ? null : item.metaId)}
-                                className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF] whitespace-nowrap"
-                              >
-                                Review
-                                {isExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-
-                          {isEditingNote && (
-                            <div className="mt-3 border-t border-[#EEF2F8] pt-3">
-                              <MarkdownNoteEditor
-                                value={draftNote}
-                                onChange={setDraftNote}
-                                onSave={() => handleSaveNote(item)}
-                                onCancel={() => setEditingNoteId(null)}
-                                placeholder="Write study notes (supports **bold**, *italic*, lists, `code`, and $LaTeX$)..."
-                                ariaLabel={`Study note for Question ${item.qNo}`}
-                              />
-                            </div>
-                          )}
-
-                          {isExpanded && (
-                            <div className="mt-4 space-y-3 border-t border-[#EEF2F8] pt-4">
-                              <MathContent
-                                html={item.question.questionHtml}
-                                className="text-sm sm:text-base"
-                              />
-
-                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-[#475569]">
-                                <span>
-                                  Your last answer:{' '}
-                                  <strong className="text-[#0F172A]">
-                                    {item.latestSelectedAnswer || '—'}
-                                  </strong>
-                                </span>
-                                <span>
-                                  Correct key:{' '}
-                                  <strong className="text-[#059669]">{item.correctAnswer}</strong>
-                                </span>
-                              </div>
-
-                              {item.question.solutionHtml && (
-                                <div className="rounded-2xl bg-[#F8FAFC] p-3.5 text-sm">
-                                  <p className="mb-1 text-xs font-bold text-[#1E3A8A]">Solution</p>
-                                  <MathContent
-                                    html={item.question.solutionHtml}
-                                    className="text-sm"
+                              {chapGroup.bookmarkedCount > 0 && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFFBEB] px-2 py-0.5 font-semibold text-[#B45309]">
+                                  <Bookmark
+                                    className="h-2.5 w-2.5 fill-amber-400 text-amber-600"
+                                    aria-hidden="true"
                                   />
-                                </div>
+                                  {chapGroup.bookmarkedCount}
+                                </span>
                               )}
+                            </span>
+                          </span>
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569]">
+                            {isOpen ? (
+                              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </span>
+                        </button>
 
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    startDrill(
-                                      [item],
-                                      `Re-attempt Q.${item.qNo} (${item.subject})`
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
-                                >
-                                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                                  Re-attempt this question
-                                </button>
-                              </div>
-                            </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {srsEnabled && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                startSrsFlow(
+                                  chapGroup.items.filter((i) => !i.mastered),
+                                  `Retry Chapter: ${chapGroup.chapter}`
+                                )
+                              }
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#DBEAFE] whitespace-nowrap"
+                            >
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              Retry Chapter
+                            </button>
                           )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            );
-          })}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              startDrill(
+                                chapGroup.items,
+                                `Chapter Practice: ${chapGroup.chapter} (${chapGroup.items.length} Qs)`
+                              )
+                            }
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
+                          >
+                            <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                            Practice ({chapGroup.items.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {isOpen && (
+                        <div className="divide-y divide-[#EEF2F8] border-t border-[#EEF2F8]">
+                          {chapGroup.items.map((item) => {
+                            const isExpanded = expandedId === item.metaId;
+                            const dueText = srsEnabled ? formatDueLabel(item, nowMs) : null;
+                            const draftVal =
+                              remarkDrafts[item.metaId] !== undefined
+                                ? remarkDrafts[item.metaId]
+                                : item.remark;
+                            const isDirty = draftVal.trim() !== item.remark.trim();
+                            const statusText = item.mastered
+                              ? 'Mastered'
+                              : item.latestStatus === 'wrong'
+                                ? 'Wrong'
+                                : item.latestStatus === 'partial'
+                                  ? 'Partial'
+                                  : item.latestStatus === 'correct'
+                                    ? 'Correct'
+                                    : 'Left';
+                            const statusColor = item.mastered
+                              ? 'text-[#059669]'
+                              : item.latestStatus === 'wrong'
+                                ? 'text-[#DC2626]'
+                                : item.latestStatus === 'partial'
+                                  ? 'text-[#D97706]'
+                                  : item.latestStatus === 'correct'
+                                    ? 'text-[#059669]'
+                                    : 'text-[#475569]';
+
+                            return (
+                              <article
+                                key={item.metaId}
+                                className="space-y-3 p-4 sm:p-5 transition-colors hover:bg-[#F8FAFF]"
+                              >
+                                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64748B]">
+                                      <span className="font-mono font-bold text-[#0F172A] tabular-nums">
+                                        Q.{item.qNo}
+                                      </span>
+                                      <span className={`font-semibold ${statusColor}`}>
+                                        {statusText}
+                                      </span>
+                                      {dueText && (
+                                        <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#2563EB]">
+                                          {dueText}
+                                        </span>
+                                      )}
+                                      {item.source === 'offline' && (
+                                        <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10px] font-semibold text-[#475569]">
+                                          Imported
+                                        </span>
+                                      )}
+                                      {item.topic && (
+                                        <span className="truncate">· {item.topic}</span>
+                                      )}
+                                    </div>
+                                    <p className="font-mono text-xs tabular-nums text-[#64748B]">
+                                      {item.paperTitle}
+                                      {item.timesMissed > 0 ? ` · Missed ${item.timesMissed}×` : ''}
+                                      {item.avgTimeSeconds > 0
+                                        ? ` · Avg ${formatDurationShort(item.avgTimeSeconds)}`
+                                        : ''}
+                                    </p>
+                                  </div>
+
+                                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleBookmark(item)}
+                                      aria-pressed={item.bookmarked}
+                                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                        item.bookmarked
+                                          ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                          : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                                      }`}
+                                    >
+                                      <Bookmark
+                                        className={`h-3.5 w-3.5 ${
+                                          item.bookmarked ? 'fill-amber-400 text-amber-600' : ''
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                      {item.bookmarked ? 'Marked' : 'Mark'}
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleMastered(item)}
+                                      aria-pressed={item.mastered}
+                                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                        item.mastered
+                                          ? 'border-emerald-300 bg-emerald-50 text-[#059669]'
+                                          : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                                      }`}
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {item.mastered ? 'Mastered' : 'Done'}
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      aria-expanded={isExpanded}
+                                      onClick={() => setExpandedId(isExpanded ? null : item.metaId)}
+                                      className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5F2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF] whitespace-nowrap"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                      {isExpanded ? 'Hide' : 'View'}
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {/* Quick-Tap Reason Chips */}
+                                <div className="space-y-1.5">
+                                  <p className="text-[10px] font-bold uppercase tracking-wide text-[#64748B]">
+                                    Why I missed or left it
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {MISTAKE_REASON_TAGS.map((tag) => {
+                                      const active = item.reasonTag === tag;
+                                      return (
+                                        <button
+                                          key={tag}
+                                          type="button"
+                                          aria-pressed={active}
+                                          onClick={() => handleSelectReasonTag(item, tag)}
+                                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                            active
+                                              ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                                              : 'border-[#DCE5F2] bg-white text-[#475569] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
+                                          }`}
+                                        >
+                                          {tag}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Inline Remark Box */}
+                                <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                                  <input
+                                    type="text"
+                                    value={draftVal}
+                                    onChange={(e) =>
+                                      setRemarkDrafts((prev) => ({
+                                        ...prev,
+                                        [item.metaId]: e.target.value,
+                                      }))
+                                    }
+                                    onBlur={() => {
+                                      if (isDirty) void handleSaveRemark(item);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' && isDirty) {
+                                        e.preventDefault();
+                                        void handleSaveRemark(item);
+                                      }
+                                    }}
+                                    placeholder="Add your own remark (e.g. sign error, forgot formula)..."
+                                    aria-label={`Remark for Question ${item.qNo}`}
+                                    className="flex-1 rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={!isDirty || savingMetaId === item.metaId}
+                                    onClick={() => void handleSaveRemark(item)}
+                                    className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#EFF6FF] disabled:opacity-50 whitespace-nowrap"
+                                  >
+                                    {savingMetaId === item.metaId
+                                      ? 'Saving...'
+                                      : savedToastId === item.metaId
+                                        ? 'Saved'
+                                        : 'Save'}
+                                  </button>
+                                </div>
+
+                                {/* Expanded Question & Solution */}
+                                {isExpanded && (
+                                  <div className="space-y-3 border-t border-[#EEF2F8] pt-3">
+                                    <MathContent
+                                      html={item.question.questionHtml}
+                                      className="text-sm sm:text-base"
+                                    />
+
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#475569]">
+                                      <span>
+                                        Your answer:{' '}
+                                        <strong className="text-[#0F172A]">
+                                          {item.latestSelectedAnswer || '—'}
+                                        </strong>
+                                      </span>
+                                      <span>
+                                        Correct answer:{' '}
+                                        <strong className="text-[#059669]">
+                                          {item.correctAnswer || 'N/A'}
+                                        </strong>
+                                      </span>
+                                    </div>
+
+                                    {item.question.solutionHtml &&
+                                    item.question.solutionHtml.trim().length > 0 ? (
+                                      <div className="rounded-2xl bg-[#F8FAFC] p-3.5 text-sm">
+                                        <p className="mb-1 text-xs font-bold text-[#1E3A8A]">
+                                          Solution
+                                        </p>
+                                        <MathContent
+                                          html={item.question.solutionHtml}
+                                          className="text-sm"
+                                        />
+                                      </div>
+                                    ) : (
+                                      <p className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#64748B]">
+                                        Detailed solution is being added soon. Correct answer:{' '}
+                                        <strong className="font-mono text-[#1E3A8A]">
+                                          {item.correctAnswer || 'N/A'}
+                                        </strong>
+                                      </p>
+                                    )}
+
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => startSrsFlow([item], `Retry Q.${item.qNo}`)}
+                                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+                                      >
+                                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                        Retry &amp; Rate
+                                      </button>
+                                      {item.source !== 'offline' && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            startDrill(
+                                              [item],
+                                              `Re-attempt Q.${item.qNo} (${item.subject})`
+                                            )
+                                          }
+                                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                                        >
+                                          <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                                          Open in CBT
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
+
+      {/* Interactive Spaced Repetition Retry Modal */}
+      {srsSession &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={srsSession.title}
+            onClick={() => setSrsSession(null)}
+          >
+            <div
+              className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#EEF2F8] px-5 pt-4 pb-3">
+                <div className="min-w-0">
+                  <h3 className="truncate font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                    {srsSession.title}
+                  </h3>
+                  <p className="font-mono text-xs text-[#64748B] tabular-nums">
+                    {srsSession.index < srsSession.items.length
+                      ? `Question ${srsSession.index + 1} of ${srsSession.items.length}`
+                      : `Completed ${srsSession.reviewedCount} question${srsSession.reviewedCount === 1 ? '' : 's'}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSrsSession(null)}
+                  aria-label="Close retry session"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {srsSession.index >= srsSession.items.length ? (
+                <div className="p-8 text-center space-y-4">
+                  <CheckCircle2 className="mx-auto h-10 w-10 text-[#10B981]" aria-hidden="true" />
+                  <div>
+                    <h4 className="font-display text-lg font-bold text-[#0F172A]">
+                      Session Complete
+                    </h4>
+                    <p className="mt-1 text-sm text-[#64748B]">
+                      You reviewed {srsSession.reviewedCount} question
+                      {srsSession.reviewedCount === 1 ? '' : 's'}. Next due dates are saved.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSrsSession(null)}
+                    className="min-h-[44px] rounded-2xl bg-[#2563EB] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : (
+                (() => {
+                  const current = srsSession.items[srsSession.index];
+                  return (
+                    <>
+                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4 px-5 py-4">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 font-bold text-[#2563EB]">
+                            {current.subject}
+                          </span>
+                          <span className="font-semibold text-[#475569]">{current.chapter}</span>
+                          {current.reasonTag && (
+                            <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#DC2626]">
+                              {current.reasonTag}
+                            </span>
+                          )}
+                        </div>
+
+                        <MathContent
+                          html={current.question.questionHtml}
+                          className="text-sm sm:text-base"
+                        />
+
+                        {current.question.options.length > 0 && (
+                          <div className="space-y-2">
+                            {current.question.options.map((opt) => {
+                              const selected = srsSession.selectedOption === opt.key;
+                              const isCorrect =
+                                srsSession.revealed &&
+                                opt.key.toLowerCase() === current.correctAnswer.toLowerCase();
+                              const isWrongPick = srsSession.revealed && selected && !isCorrect;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={srsSession.revealed}
+                                  onClick={() =>
+                                    setSrsSession((prev) =>
+                                      prev ? { ...prev, selectedOption: opt.key } : prev
+                                    )
+                                  }
+                                  className={`flex w-full items-start gap-2.5 rounded-2xl border p-3 text-left text-sm transition-colors ${
+                                    isCorrect
+                                      ? 'border-[#10B981] bg-[#ECFDF5] text-[#065F46]'
+                                      : isWrongPick
+                                        ? 'border-[#EF4444] bg-[#FEF2F2] text-[#991B1B]'
+                                        : selected
+                                          ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                                          : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
+                                  }`}
+                                >
+                                  <span className="font-mono text-xs font-bold pt-0.5">
+                                    {opt.key}.
+                                  </span>
+                                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {current.remark && (
+                          <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-[#92400E]">
+                            <strong>Your remark:</strong> {current.remark}
+                          </p>
+                        )}
+
+                        {srsSession.revealed && (
+                          <div className="space-y-2 rounded-2xl border border-[#BFDBFE] bg-[#F8FBFF] p-4">
+                            <p className="font-mono text-xs font-bold text-[#1E3A8A]">
+                              Correct Answer: {current.correctAnswer || 'N/A'}
+                            </p>
+                            {current.question.solutionHtml?.trim() ? (
+                              <MathContent
+                                html={current.question.solutionHtml}
+                                className="text-sm"
+                              />
+                            ) : (
+                              <p className="text-xs text-[#475569]">
+                                Detailed solution is being added soon. Correct answer:{' '}
+                                <strong className="font-mono">{current.correctAnswer || 'N/A'}</strong>
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                        {!srsSession.revealed ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSrsSession((prev) => (prev ? { ...prev, revealed: true } : prev))
+                            }
+                            className="min-h-[46px] w-full rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                          >
+                            Reveal Answer &amp; Solution
+                          </button>
+                        ) : (
+                          <div className="space-y-2">
+                            {srsMasteredToast && (
+                              <p className="rounded-xl bg-[#ECFDF5] px-3 py-1.5 text-center text-xs font-semibold text-[#059669]">
+                                {srsMasteredToast}
+                              </p>
+                            )}
+                            <p className="text-center text-[11px] font-semibold text-[#64748B]">
+                              How well did you recall this question?
+                            </p>
+                            {(() => {
+                              const previewNow = Date.now();
+                              const againDays = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate).intervalDays;
+                              const hardDays = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate).intervalDays;
+                              const goodState = computeNextSrsState(current.srs, 'good', previewNow, targetExamDate);
+                              const easyState = computeNextSrsState(current.srs, 'easy', previewNow, targetExamDate);
+                              const goodAutoMaster = shouldAutoMasterSrs('good', goodState);
+                              const easyAutoMaster = shouldAutoMasterSrs('easy', easyState);
+
+                              return (
+                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRateSrs('again')}
+                                    className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-center hover:bg-[#FEE2E2]"
+                                  >
+                                    <span className="block text-xs font-bold text-[#DC2626]">
+                                      Again · {formatSrsIntervalLabel(againDays)}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[#991B1B]">Reset</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRateSrs('hard')}
+                                    className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-center hover:bg-[#FEF3C7]"
+                                  >
+                                    <span className="block text-xs font-bold text-[#B45309]">
+                                      Hard · {formatSrsIntervalLabel(hardDays)}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[#92400E]">Tricky</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRateSrs('good')}
+                                    className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-center hover:bg-[#DBEAFE]"
+                                  >
+                                    <span className="block text-xs font-bold text-[#2563EB]">
+                                      Good · {formatSrsIntervalLabel(goodState.intervalDays)}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[#1E3A8A]">
+                                      {goodAutoMaster ? 'Auto-master' : 'Solid'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRateSrs('easy')}
+                                    className="rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-center hover:bg-[#D1FAE5]"
+                                  >
+                                    <span className="block text-xs font-bold text-[#059669]">
+                                      Easy · {formatSrsIntervalLabel(easyState.intervalDays)}
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[#065F46]">
+                                      {easyAutoMaster ? 'Auto-master' : 'Confident'}
+                                    </span>
+                                  </button>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Custom Mini-Test Generator Modal (Portaled at z-[80]) */}
       {miniOpen &&
@@ -850,7 +1562,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
-            aria-label="Create Custom Mini-Test"
+            aria-label="Create Mini-Test"
             onClick={() => setMiniOpen(false)}
           >
             <div
@@ -877,134 +1589,132 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4 px-5 py-4">
-              {/* Source */}
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-[#64748B]">Question Source</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { id: 'all', label: 'All Mistakes' },
-                      { id: 'starred', label: 'Starred Only' },
-                      { id: 'wrong', label: 'Wrong Only' },
-                      { id: 'unattempted', label: 'Unattempted Only' },
-                    ] as const
-                  ).map((opt) => (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#64748B]">Question Source</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'all', label: 'All Mistakes' },
+                        { id: 'starred', label: 'Marked Only' },
+                        { id: 'wrong', label: 'Wrong Only' },
+                        { id: 'unattempted', label: 'Left Only' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={miniSource === opt.id}
+                        onClick={() => setMiniSource(opt.id)}
+                        className={`min-h-[40px] rounded-2xl border px-3 text-xs font-semibold transition-colors ${
+                          miniSource === opt.id
+                            ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                            : 'border-[#E6ECF5] bg-white text-[#475569]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-xs font-semibold text-[#64748B]">
+                    Subject
+                    <select
+                      value={miniSubject}
+                      onChange={(e) => {
+                        setMiniSubject(e.target.value);
+                        setMiniChapter('All');
+                      }}
+                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A]"
+                    >
+                      <option value="All">All Subjects</option>
+                      {allSubjects.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block text-xs font-semibold text-[#64748B]">
+                    Chapter
+                    <select
+                      value={miniChapter}
+                      onChange={(e) => setMiniChapter(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A]"
+                    >
+                      <option value="All">All Chapters</option>
+                      {miniAvailableChapters.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#64748B]">Question Count</p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {([10, 15, 20, 30] as MiniTestCount[]).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        aria-pressed={miniCount === cnt}
+                        onClick={() => setMiniCount(cnt)}
+                        className={`min-h-[40px] rounded-xl border font-mono text-xs font-bold transition-colors ${
+                          miniCount === cnt
+                            ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                            : 'border-[#E6ECF5] bg-white text-[#475569]'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#64748B]">Timer</p>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
-                      key={opt.id}
                       type="button"
-                      aria-pressed={miniSource === opt.id}
-                      onClick={() => setMiniSource(opt.id)}
-                      className={`min-h-[40px] rounded-2xl border px-3 text-xs font-semibold transition-colors ${
-                        miniSource === opt.id
+                      aria-pressed={miniTimer === 'untimed'}
+                      onClick={() => {
+                        setMiniTimer('untimed');
+                        setReattemptTimed(false);
+                      }}
+                      className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
+                        miniTimer === 'untimed'
                           ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
                           : 'border-[#E6ECF5] bg-white text-[#475569]'
                       }`}
                     >
-                      {opt.label}
+                      Untimed
                     </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Subject & Chapter */}
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-xs font-semibold text-[#64748B]">
-                  Subject
-                  <select
-                    value={miniSubject}
-                    onChange={(e) => {
-                      setMiniSubject(e.target.value);
-                      setMiniChapter('All');
-                    }}
-                    className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A]"
-                  >
-                    <option value="All">All Subjects</option>
-                    {allSubjects.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block text-xs font-semibold text-[#64748B]">
-                  Chapter
-                  <select
-                    value={miniChapter}
-                    onChange={(e) => setMiniChapter(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A]"
-                  >
-                    <option value="All">All Chapters</option>
-                    {miniAvailableChapters.map((ch) => (
-                      <option key={ch} value={ch}>
-                        {ch}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              {/* Question Count */}
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-[#64748B]">Question Count</p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {([10, 15, 20, 30] as MiniTestCount[]).map((cnt) => (
                     <button
-                      key={cnt}
                       type="button"
-                      aria-pressed={miniCount === cnt}
-                      onClick={() => setMiniCount(cnt)}
-                      className={`min-h-[40px] rounded-xl border font-mono text-xs font-bold transition-colors ${
-                        miniCount === cnt
+                      aria-pressed={miniTimer === '2min'}
+                      onClick={() => {
+                        setMiniTimer('2min');
+                        setReattemptTimed(true);
+                      }}
+                      className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
+                        miniTimer === '2min'
                           ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
                           : 'border-[#E6ECF5] bg-white text-[#475569]'
                       }`}
                     >
-                      {cnt}
+                      2 min / Q ({Math.min(miniCount, miniPool.length) * 2}m)
                     </button>
-                  ))}
+                  </div>
                 </div>
-              </div>
 
-              {/* Timer */}
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-[#64748B]">Timer</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    aria-pressed={miniTimer === 'untimed'}
-                    onClick={() => setMiniTimer('untimed')}
-                    className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
-                      miniTimer === 'untimed'
-                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
-                        : 'border-[#E6ECF5] bg-white text-[#475569]'
-                    }`}
-                  >
-                    Untimed
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={miniTimer === '2min'}
-                    onClick={() => setMiniTimer('2min')}
-                    className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
-                      miniTimer === '2min'
-                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
-                        : 'border-[#E6ECF5] bg-white text-[#475569]'
-                    }`}
-                  >
-                    2 min / Q ({Math.min(miniCount, miniPool.length) * 2}m)
-                  </button>
+                <div className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#475569]">
+                  Available matching questions:{' '}
+                  <strong className="font-mono text-[#0F172A] tabular-nums">{miniPool.length}</strong>
                 </div>
-              </div>
-
-              <div className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#475569]">
-                Available matching questions:{' '}
-                <strong className="font-mono text-[#0F172A] tabular-nums">{miniPool.length}</strong>
-                {miniPool.length > 0 && miniPool.length < miniCount
-                  ? ` (will launch with all ${miniPool.length})`
-                  : ''}
-              </div>
-
               </div>
 
               <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
@@ -1017,6 +1727,104 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                   Start Mini-Test ({Math.min(miniCount, miniPool.length)} Qs)
                 </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Smart Retry (Spaced Repetition) Intro Confirmation Modal */}
+      {srsIntroOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[85] flex items-end justify-center bg-[#0F172A]/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="srs-intro-title"
+            onClick={() => setSrsIntroOpen(false)}
+          >
+            <div
+              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#EEF2F8] px-5 pt-5 pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                    <RotateCcw className="h-4.5 w-4.5" aria-hidden="true" />
+                  </span>
+                  <h3
+                    id="srs-intro-title"
+                    className="font-display text-base font-bold text-[#0F172A] sm:text-lg"
+                  >
+                    Turn on Smart Retry (Spaced Repetition)?
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSrsIntroOpen(false)}
+                  aria-label="Close Smart Retry explanation"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-4 px-5 py-4">
+                <ul className="space-y-2.5 text-sm leading-relaxed text-[#334155]">
+                  <li className="flex items-start gap-2.5">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                    <span>
+                      Your wrong and skipped questions come back automatically right before you
+                      forget them — starting at 1 day, then 3, 7, 14, and up to 30 days.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                    <span>
+                      After each retry, you rate how it felt (Again, Hard, Good, or Easy) and the
+                      app schedules the next review.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                    <span>
+                      Your daily queue is capped so it stays manageable (default 20 questions/day),
+                      and you can turn this off anytime without losing your mistakes or notes.
+                    </span>
+                  </li>
+                </ul>
+
+                {srsIntroPendingEnable && !srsEnabled && (
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#64748B]">
+                    <input
+                      type="checkbox"
+                      checked={srsDontShowAgain}
+                      onChange={(e) => setSrsDontShowAgain(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2563EB]"
+                    />
+                    Don&apos;t show again
+                  </label>
+                )}
+              </div>
+
+              <div className="shrink-0 flex flex-col-reverse gap-2 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSrsIntroOpen(false)}
+                  className="min-h-[42px] rounded-2xl border border-[#DCE5F2] bg-white px-4 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"
+                >
+                  {srsEnabled ? 'Close' : 'Not Now'}
+                </button>
+                {!srsEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleConfirmEnableSrs}
+                    className="min-h-[42px] rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] hover:bg-[#1E3A8A]"
+                  >
+                    Enable Smart Retry
+                  </button>
+                )}
               </div>
             </div>
           </div>,

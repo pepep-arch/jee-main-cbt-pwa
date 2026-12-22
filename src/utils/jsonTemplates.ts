@@ -145,6 +145,14 @@ export const ATTEMPT_ANALYSIS_FORMAT_TEMPLATE = {
       note: 'Review King rule & symmetry shortcuts.',
     },
   ],
+  questions: [
+    {
+      questionId: 'PHY-1',
+      reasonTag: 'Silly Mistake',
+      remark: 'Forgot to halve the angle in sin(30°) during speed check.',
+      bookmarked: true,
+    },
+  ],
 };
 
 /**

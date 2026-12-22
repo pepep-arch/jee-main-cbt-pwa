@@ -28,3 +28,15 @@ test('computeStudyStreak counts consecutive active days and tolerates yesterday'
   assert.equal(computeStudyStreak([now - day, now - 2 * day], now), 2);
   assert.equal(computeStudyStreak([now - 3 * day], now), 0);
 });
+
+test('loadUserPreferences defaults mistakeSrsEnabled to false without browser storage', async () => {
+  const { loadUserPreferences } = await import('./appPrefs');
+  const prefs = loadUserPreferences();
+  assert.equal(prefs.mistakeSrsEnabled, false);
+  assert.equal(prefs.srsDailyLimit, 20);
+  assert.equal(prefs.srsIntroDismissed, false);
+  assert.equal(prefs.targetExamDate, '');
+  assert.equal(prefs.themeMode, 'light');
+  assert.equal(prefs.targetScore, 180);
+});
+

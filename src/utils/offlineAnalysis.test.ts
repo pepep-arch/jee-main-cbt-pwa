@@ -5,6 +5,8 @@ import {
   buildCombinedSubjectBreakdown,
   buildCombinedTrendPoints,
   computeCombinedDashboardMetrics,
+  extractMetaPatchesFromAttemptAnalysis,
+  extractMetaPatchesFromOfflineAnalysis,
   normalizeOfflineTestAnalysis,
 } from './offlineAnalysis';
 import type { ExamAttempt } from '../types/exam';
@@ -89,3 +91,36 @@ test('combined trend points, KPIs, and subject breakdown merge CBT and offline t
   assert.equal(phys.score, 154);
   assert.ok(phys.weakTopics.includes('Gauss Law'));
 });
+
+test('extractMetaPatchesFromOfflineAnalysis and extractMetaPatchesFromAttemptAnalysis read remarks, tags, and bookmarks', () => {
+  const normalized = normalizeOfflineTestAnalysis(SAMPLE_OFFLINE_ANALYSIS_TEMPLATE, 1700000000000);
+  const patches = extractMetaPatchesFromOfflineAnalysis(normalized);
+  assert.ok(patches.length >= 2);
+  assert.ok(patches.some((p) => Boolean(p.remark)));
+  assert.ok(patches.some((p) => Boolean(p.reasonTag)));
+
+  const attemptPatches = extractMetaPatchesFromAttemptAnalysis(
+    {
+      testId: 'T-09',
+      questions: [
+        {
+          questionId: 'Q12',
+          remark: 'Forgot chain rule term',
+          errorReason: 'Forgot Formula',
+          bookmarked: true,
+        },
+        {
+          questionId: 'Q13',
+          remark: '   ',
+        },
+      ],
+    },
+    'FALLBACK'
+  );
+  assert.equal(attemptPatches.length, 1);
+  assert.equal(attemptPatches[0].testId, 'T-09');
+  assert.equal(attemptPatches[0].questionId, 'Q12');
+  assert.equal(attemptPatches[0].reasonTag, 'Forgot Formula');
+  assert.equal(attemptPatches[0].bookmarked, true);
+});
+

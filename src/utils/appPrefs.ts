@@ -1,6 +1,8 @@
-import type { FourthStatKind, UserPreferences } from '../types/exam';
+import type { FourthStatKind, SrsDailyLimit, UserPreferences } from '../types/exam';
 
 const PREFS_STORAGE_KEY = 'jee_cbt_user_prefs_v1';
+
+export const SRS_DAILY_LIMIT_OPTIONS: readonly SrsDailyLimit[] = [10, 20, 30, 'all'] as const;
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   displayName: 'Student',
@@ -11,11 +13,15 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   fourthStatKind: 'best_score',
   targetExam: 'JEE Main',
   targetYear: 2027,
-  targetScore: 250,
+  targetScore: 180,
+  targetExamDate: '',
   keyboardShortcutsEnabled: true,
   defaultTimerMode: 'default',
   defaultAllowScratchpad: false,
   softPacingAlertEnabled: true,
+  mistakeSrsEnabled: false,
+  srsDailyLimit: 20,
+  srsIntroDismissed: false,
   themeMode: 'light',
   hasCompletedOnboarding: false,
   hasUsedSampleTemplates: false,
@@ -146,9 +152,16 @@ export function loadUserPreferences(): UserPreferences {
           ? Math.round(parsed.targetYear)
           : 2027,
       targetScore:
-        typeof parsed.targetScore === 'number' && parsed.targetScore > 0 && parsed.targetScore <= 1000
+        typeof parsed.targetScore === 'number' &&
+        Number.isFinite(parsed.targetScore) &&
+        parsed.targetScore >= 0 &&
+        parsed.targetScore <= 300
           ? Math.round(parsed.targetScore)
-          : 250,
+          : DEFAULT_USER_PREFERENCES.targetScore,
+      targetExamDate:
+        typeof parsed.targetExamDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.targetExamDate)
+          ? parsed.targetExamDate
+          : '',
       keyboardShortcutsEnabled:
         typeof parsed.keyboardShortcutsEnabled === 'boolean'
           ? parsed.keyboardShortcutsEnabled
@@ -162,8 +175,19 @@ export function loadUserPreferences(): UserPreferences {
         typeof parsed.softPacingAlertEnabled === 'boolean'
           ? parsed.softPacingAlertEnabled
           : true,
+      mistakeSrsEnabled: Boolean(parsed.mistakeSrsEnabled),
+      srsDailyLimit:
+        parsed.srsDailyLimit === 10 ||
+        parsed.srsDailyLimit === 20 ||
+        parsed.srsDailyLimit === 30 ||
+        parsed.srsDailyLimit === 'all'
+          ? parsed.srsDailyLimit
+          : 20,
+      srsIntroDismissed: Boolean(parsed.srsIntroDismissed),
       themeMode:
-        parsed.themeMode === 'dark' || parsed.themeMode === 'warm'
+        parsed.themeMode === 'dark' ||
+        parsed.themeMode === 'system' ||
+        parsed.themeMode === 'warm'
           ? parsed.themeMode
           : 'light',
       hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),

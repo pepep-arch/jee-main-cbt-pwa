@@ -700,6 +700,17 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                       </p>
                     </div>
                   </div>
+                  {(offlineCheck.preview.questionCount > 0 || offlineCheck.preview.remarkCount > 0) && (
+                    <p className="text-[11px] font-medium text-[#1E3A8A]">
+                      Detected {offlineCheck.preview.questionCount} question
+                      {offlineCheck.preview.questionCount === 1 ? '' : 's'}
+                      {offlineCheck.preview.remarkCount > 0
+                        ? ` · ${offlineCheck.preview.remarkCount} remark/tag/bookmark entr${
+                            offlineCheck.preview.remarkCount === 1 ? 'y' : 'ies'
+                          } will sync to Mistakes`
+                        : ''}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -755,7 +766,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
               <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-[#64748B]">
                 {mode === 'paper'
                   ? 'Choose a file to preview it, or select multiple files to import them all at once.'
-                  : 'Check and import coaching or pen-and-paper test files (single or multiple at once).'}
+                  : 'Import coaching or pen-and-paper analyses. Optional per-question remark, reasonTag, and bookmarked fields sync automatically into Mistakes.'}
               </p>
 
               <button

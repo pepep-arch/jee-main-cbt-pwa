@@ -1,16 +1,25 @@
 import type {
   ExamAttempt,
   MistakeMeta,
+  MistakeReasonTag,
+  MistakeSrsRating,
+  MistakeSrsState,
+  OfflineAnalysisQuestion,
+  OfflineTestAnalysis,
   Question,
   QuestionResultStatus,
   TestPaper,
 } from '../types/exam';
+import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { computePaperMaxMarks } from './testParser';
+
+const DAY_MS = 86_400_000;
 
 export interface MistakeNotebookItem {
   metaId: string;
   testId: string;
   paperTitle: string;
+  source: 'cbt' | 'offline' | 'paper';
   questionId: string;
   qNo: number;
   subject: string;
@@ -32,6 +41,9 @@ export interface MistakeNotebookItem {
   bookmarked: boolean;
   mastered: boolean;
   note: string;
+  reasonTag?: MistakeReasonTag;
+  remark: string;
+  srs?: MistakeSrsState;
   question: Question;
   sourcePaper: TestPaper;
 }
@@ -41,6 +53,9 @@ export interface MistakeFilterOptions {
   subject?: string;
   chapter?: string;
   topic?: string;
+  reasonTag?: MistakeReasonTag | 'All';
+  dueOnly?: boolean;
+  nowMs?: number;
   search?: string;
   hideMastered?: boolean;
 }
@@ -53,6 +68,32 @@ export interface MistakeSummary {
   bookmarkedCount: number;
   masteredCount: number;
   totalNotes: number;
+  dueCount: number;
+}
+
+export interface MistakeReasonCount {
+  tag: MistakeReasonTag;
+  count: number;
+}
+
+export interface MistakeChapterGroup {
+  chapter: string;
+  subject: string;
+  items: MistakeNotebookItem[];
+  wrongCount: number;
+  leftCount: number;
+  dueCount: number;
+  bookmarkedCount: number;
+}
+
+export interface MistakeSubjectGroup {
+  subject: string;
+  chapters: MistakeChapterGroup[];
+  totalCount: number;
+  wrongCount: number;
+  leftCount: number;
+  dueCount: number;
+  bookmarkedCount: number;
 }
 
 /**
@@ -64,25 +105,347 @@ export function buildMistakeMetaId(testId: string, questionId: string): string {
 }
 
 /**
- * Aggregates wrong, skipped, partial, and bookmarked/noted questions across all saved attempts.
- * Sorted newest-missed first with unmastered questions prioritized.
+ * Normalizes a free-text error reason label into one of the canonical MistakeReasonTag values.
+ */
+export function normalizeMistakeReasonTag(raw: unknown): MistakeReasonTag | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return undefined;
+
+  for (const tag of MISTAKE_REASON_TAGS) {
+    if (tag.toLowerCase() === cleaned) return tag;
+  }
+
+  if (cleaned.includes('concept') || cleaned.includes('theory') || cleaned.includes('unknown')) {
+    return 'Concept Gap';
+  }
+  if (cleaned.includes('silly') || cleaned.includes('careless') || cleaned.includes('typo')) {
+    return 'Silly Mistake';
+  }
+  if (cleaned.includes('calc') || cleaned.includes('arith') || cleaned.includes('sign')) {
+    return 'Calculation Error';
+  }
+  if (cleaned.includes('time') || cleaned.includes('slow') || cleaned.includes('lengthy')) {
+    return 'Time Shortage';
+  }
+  if (cleaned.includes('formula') || cleaned.includes('forgot') || cleaned.includes('identity')) {
+    return 'Forgot Formula';
+  }
+  if (cleaned.includes('misread') || cleaned.includes('read') || cleaned.includes('not seen')) {
+    return 'Misread Question';
+  }
+  if (cleaned.includes('guess') || cleaned.includes('unsure') || cleaned.includes('fluke')) {
+    return 'Guess / Unsure';
+  }
+  if (cleaned.includes('skip') || cleaned.includes('left') || cleaned.includes('intent')) {
+    return 'Left Intentionally';
+  }
+  return 'Other';
+}
+
+/**
+ * Returns whether an item is currently due for spaced-repetition review.
+ */
+export function isDueForSrs(
+  item: Pick<MistakeNotebookItem, 'mastered' | 'latestStatus' | 'srs' | 'lastAttemptAt'>,
+  nowMs: number = Date.now()
+): boolean {
+  if (item.mastered) return false;
+  if (item.srs) {
+    if (!item.srs.enabled) return false;
+    return item.srs.dueAt <= nowMs;
+  }
+  // Unreviewed error or left questions are immediately due when SRS is enabled
+  return (
+    item.latestStatus === 'wrong' ||
+    item.latestStatus === 'unattempted' ||
+    item.latestStatus === 'partial'
+  );
+}
+
+export const SRS_INITIAL_EASE_FACTOR = 2.2;
+export const SRS_MIN_EASE_FACTOR = 1.3;
+export const SRS_MAX_EASE_FACTOR = 2.8;
+export const SRS_MAX_INTERVAL_DAYS = 30;
+export const SRS_EXAM_BUFFER_DAYS = 3;
+
+function parseTargetExamDateMs(targetExamDate?: string): number | null {
+  if (!targetExamDate || typeof targetExamDate !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(targetExamDate.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+  const ms = Date.UTC(year, month - 1, day);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Clamps a newly computed due timestamp so it is never later than `examDate - 3 days`.
+ * If already within 3 days of the exam (or past the buffer), schedules for tomorrow.
+ */
+export function clampDueAtToExamDate(
+  dueAtMs: number,
+  targetExamDate: string | undefined,
+  nowMs: number = Date.now()
+): number {
+  const examDateMs = parseTargetExamDateMs(targetExamDate);
+  if (examDateMs === null) return dueAtMs;
+
+  const bufferMs = SRS_EXAM_BUFFER_DAYS * DAY_MS;
+  if (examDateMs - nowMs <= bufferMs) {
+    return nowMs + DAY_MS;
+  }
+
+  const maxAllowedDueAt = examDateMs - bufferMs;
+  return Math.min(dueAtMs, maxAllowedDueAt);
+}
+
+/**
+ * Creates the exam-optimized initial Smart Retry (SRS) state for a newly missed/left question.
+ */
+export function createInitialSrsState(
+  nowMs: number = Date.now(),
+  targetExamDate?: string
+): MistakeSrsState {
+  const rawDueAt = nowMs + DAY_MS;
+  return {
+    enabled: true,
+    intervalDays: 1,
+    easeFactor: SRS_INITIAL_EASE_FACTOR,
+    reps: 0,
+    dueAt: clampDueAtToExamDate(rawDueAt, targetExamDate, nowMs),
+    lastReviewedAt: nowMs,
+  };
+}
+
+/**
+ * Formats an SRS interval in compact plain English (e.g. `1d`, `3d`, `7d`, `14d`).
+ */
+export function formatSrsIntervalLabel(days: number): string {
+  const safe = Math.max(1, Math.round(days));
+  return `${safe}d`;
+}
+
+/**
+ * Suggests/triggers mastery once the student logs 3 consecutive Good or Easy reviews.
+ */
+export function shouldAutoMasterSrs(
+  rating: MistakeSrsRating,
+  nextSrs: Pick<MistakeSrsState, 'reps'>
+): boolean {
+  return (rating === 'good' || rating === 'easy') && nextSrs.reps >= 3;
+}
+
+/**
+ * Computes the next exam-optimized SM-2 spaced-repetition state after a self-rating.
+ * Defaults for new items: intervalDays = 1, easeFactor = 2.2, reps = 0.
+ * Intervals are capped at 30 days and optionally clamped to `targetExamDate - 3 days`.
+ */
+export function computeNextSrsState(
+  prev: MistakeSrsState | undefined,
+  rating: MistakeSrsRating,
+  nowMs: number = Date.now(),
+  targetExamDate?: string
+): MistakeSrsState {
+  const baseEase =
+    prev && Number.isFinite(prev.easeFactor)
+      ? Math.max(SRS_MIN_EASE_FACTOR, Math.min(SRS_MAX_EASE_FACTOR, prev.easeFactor))
+      : SRS_INITIAL_EASE_FACTOR;
+  const baseReps = prev && Number.isFinite(prev.reps) ? Math.max(0, Math.round(prev.reps)) : 0;
+  const baseInterval =
+    prev && Number.isFinite(prev.intervalDays) && prev.intervalDays > 0
+      ? prev.intervalDays
+      : 1;
+
+  let intervalDays: number;
+  let easeFactor: number;
+  let reps: number;
+
+  switch (rating) {
+    case 'again':
+      reps = 0;
+      intervalDays = 1;
+      easeFactor = Math.max(SRS_MIN_EASE_FACTOR, Number((baseEase - 0.2).toFixed(2)));
+      break;
+    case 'hard':
+      reps = baseReps + 1;
+      intervalDays =
+        reps === 1
+          ? 2
+          : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * 1.2));
+      easeFactor = Math.max(SRS_MIN_EASE_FACTOR, Number((baseEase - 0.15).toFixed(2)));
+      break;
+    case 'good':
+      reps = baseReps + 1;
+      intervalDays =
+        reps === 1
+          ? 1
+          : reps === 2
+            ? 3
+            : reps === 3
+              ? 7
+              : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase));
+      easeFactor = Math.min(
+        SRS_MAX_EASE_FACTOR,
+        Math.max(SRS_MIN_EASE_FACTOR, Number(baseEase.toFixed(2)))
+      );
+      break;
+    case 'easy':
+      reps = baseReps + 1;
+      intervalDays =
+        reps === 1
+          ? 4
+          : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase * 1.3));
+      easeFactor = Math.min(SRS_MAX_EASE_FACTOR, Number((baseEase + 0.15).toFixed(2)));
+      break;
+  }
+
+  const rawDueAt = nowMs + intervalDays * DAY_MS;
+
+  return {
+    enabled: true,
+    intervalDays,
+    easeFactor,
+    reps,
+    dueAt: clampDueAtToExamDate(rawDueAt, targetExamDate, nowMs),
+    lastReviewedAt: nowMs,
+  };
+}
+
+/**
+ * Sorts due questions with overdue items first, prioritizing Concept Gap and Wrong items,
+ * and caps the queue to the chosen daily limit (default 20, or `'all'`).
+ */
+export function sortAndCapDueQueue(
+  items: MistakeNotebookItem[],
+  dailyLimit: 10 | 20 | 30 | 'all' = 20,
+  nowMs: number = Date.now()
+): MistakeNotebookItem[] {
+  const ranked = items
+    .filter((i) => isDueForSrs(i, nowMs))
+    .sort((a, b) => {
+      const aOverdue = Boolean(a.srs?.enabled && a.srs.dueAt <= nowMs);
+      const bOverdue = Boolean(b.srs?.enabled && b.srs.dueAt <= nowMs);
+      if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
+
+      const aConcept = a.reasonTag === 'Concept Gap' ? 0 : 1;
+      const bConcept = b.reasonTag === 'Concept Gap' ? 0 : 1;
+      if (aConcept !== bConcept) return aConcept - bConcept;
+
+      const statusRank = (s: QuestionResultStatus) =>
+        s === 'wrong' ? 0 : s === 'partial' ? 1 : s === 'unattempted' ? 2 : 3;
+      const srDiff = statusRank(a.latestStatus) - statusRank(b.latestStatus);
+      if (srDiff !== 0) return srDiff;
+
+      const aDue = a.srs?.enabled ? a.srs.dueAt : a.lastAttemptAt;
+      const bDue = b.srs?.enabled ? b.srs.dueAt : b.lastAttemptAt;
+      if (aDue !== bDue) return aDue - bDue;
+
+      return a.qNo - b.qNo;
+    });
+
+  return dailyLimit === 'all' ? ranked : ranked.slice(0, dailyLimit);
+}
+
+function getEffectiveRemark(meta?: MistakeMeta): string {
+  if (!meta) return '';
+  if (typeof meta.remark === 'string' && meta.remark.trim()) return meta.remark;
+  return meta.note ?? '';
+}
+
+function buildSyntheticOfflinePaper(analysis: OfflineTestAnalysis): TestPaper {
+  const subjects = Array.from(
+    new Set(
+      (analysis.questions ?? [])
+        .map((q) => q.subject?.trim())
+        .filter((s): s is string => Boolean(s))
+    )
+  );
+  const questions: Question[] = (analysis.questions ?? []).map((oq, idx) => ({
+    id: oq.questionId,
+    qNo: oq.qNo ?? idx + 1,
+    subject: oq.subject || 'General',
+    section: oq.section || 'Sec A',
+    type: oq.type || 'MCQ',
+    chapter: oq.chapter || 'General',
+    topic: oq.topic || '',
+    sourceTag: analysis.title,
+    questionHtml:
+      oq.questionHtml?.trim() ||
+      `<p>${analysis.title} — ${oq.subject || 'General'}${oq.chapter ? ` · ${oq.chapter}` : ''}${oq.topic ? ` (${oq.topic})` : ''}</p>`,
+    options: oq.options ?? [],
+    correctAnswer: oq.correctAnswer ?? '',
+    solutionHtml: oq.solutionHtml ?? '',
+  }));
+
+  return {
+    testId: analysis.id,
+    title: analysis.title,
+    subtitle: 'Imported Offline Analysis',
+    examType: analysis.examType || 'Offline Test',
+    durationMinutes: null,
+    subjects: subjects.length > 0 ? subjects : ['General'],
+    hasSubjects: subjects.length > 0,
+    markingScheme: {
+      mcq: { correct: 4, wrong: -1 },
+      numerical: { correct: 4, wrong: -1 },
+    },
+    questions,
+    importedAt: analysis.importedAt,
+    totalMarks: analysis.maxMarks,
+    maxMarks: analysis.maxMarks,
+    mcqCount: questions.filter((q) => q.type === 'MCQ').length,
+    numericalCount: questions.filter((q) => q.type === 'NUMERICAL').length,
+  };
+}
+
+function offlineQuestionToQuestion(
+  oq: OfflineAnalysisQuestion,
+  analysisTitle: string,
+  idx: number
+): Question {
+  return {
+    id: oq.questionId,
+    qNo: oq.qNo ?? idx + 1,
+    subject: oq.subject || 'General',
+    section: oq.section || 'Sec A',
+    type: oq.type || 'MCQ',
+    chapter: oq.chapter || 'General',
+    topic: oq.topic || '',
+    sourceTag: analysisTitle,
+    questionHtml:
+      oq.questionHtml?.trim() ||
+      `<p>${analysisTitle} — ${oq.subject || 'General'}${oq.chapter ? ` · ${oq.chapter}` : ''}${oq.topic ? ` (${oq.topic})` : ''}</p>`,
+    options: oq.options ?? [],
+    correctAnswer: oq.correctAnswer ?? '',
+    solutionHtml: oq.solutionHtml ?? '',
+  };
+}
+
+/**
+ * Aggregates wrong, skipped, partial, and bookmarked/remarked questions across all saved attempts,
+ * imported offline analyses, and (optionally) bookmarked questions from loaded papers.
  */
 export function buildMistakeNotebook(
   attempts: ExamAttempt[],
-  metaList: MistakeMeta[]
+  metaList: MistakeMeta[],
+  offlineAnalyses: OfflineTestAnalysis[] = [],
+  papers: TestPaper[] = []
 ): MistakeNotebookItem[] {
   const metaMap = new Map<string, MistakeMeta>();
   for (const m of metaList) {
     metaMap.set(m.metaId, m);
   }
 
-  // Process chronologically (oldest -> newest) so latestStatus reflects most recent attempt
   const chronological = [...attempts].sort((a, b) => a.submittedAt - b.submittedAt);
 
   type Accumulator = {
     metaId: string;
     testId: string;
     paperTitle: string;
+    source: 'cbt' | 'offline' | 'paper';
     questionId: string;
     qNo: number;
     subject: string;
@@ -104,6 +467,9 @@ export function buildMistakeNotebook(
     totalTimeSeconds: number;
     question: Question;
     sourcePaper: TestPaper;
+    inlineReasonTag?: MistakeReasonTag;
+    inlineRemark?: string;
+    inlineBookmarked?: boolean;
   };
 
   const map = new Map<string, Accumulator>();
@@ -119,7 +485,12 @@ export function buildMistakeNotebook(
       const isMiss =
         row.status === 'wrong' || row.status === 'unattempted' || row.status === 'partial';
       const hasUserMeta = Boolean(
-        savedMeta && (savedMeta.bookmarked || savedMeta.note.trim().length > 0 || savedMeta.mastered)
+        savedMeta &&
+          (savedMeta.bookmarked ||
+            savedMeta.mastered ||
+            savedMeta.note.trim().length > 0 ||
+            Boolean(savedMeta.remark?.trim()) ||
+            Boolean(savedMeta.reasonTag))
       );
 
       let acc = map.get(metaId);
@@ -129,6 +500,7 @@ export function buildMistakeNotebook(
           metaId,
           testId: attempt.testId,
           paperTitle: attempt.paperTitle,
+          source: 'cbt',
           questionId: row.questionId,
           qNo: row.qNo,
           subject: row.subject || fullQ.subject || 'General',
@@ -183,14 +555,131 @@ export function buildMistakeNotebook(
     }
   }
 
+  // Merge imported offline analyses question records (errors, left, bookmarked, or remarked)
+  const chronologicalOffline = [...offlineAnalyses].sort((a, b) => a.testDate - b.testDate);
+  for (const off of chronologicalOffline) {
+    if (!Array.isArray(off.questions) || off.questions.length === 0) continue;
+    const syntheticPaper = buildSyntheticOfflinePaper(off);
+    for (let idx = 0; idx < off.questions.length; idx += 1) {
+      const oq = off.questions[idx];
+      const testId = oq.testId?.trim() || off.id;
+      const metaId = buildMistakeMetaId(testId, oq.questionId);
+      const savedMeta = metaMap.get(metaId);
+      const isMiss =
+        oq.status === 'wrong' || oq.status === 'unattempted' || oq.status === 'partial';
+      const hasMeta = Boolean(
+        oq.bookmarked ||
+          oq.remark?.trim() ||
+          oq.reasonTag ||
+          (savedMeta &&
+            (savedMeta.bookmarked ||
+              savedMeta.mastered ||
+              savedMeta.note.trim().length > 0 ||
+              Boolean(savedMeta.remark?.trim()) ||
+              Boolean(savedMeta.reasonTag)))
+      );
+
+      if (!map.has(metaId)) {
+        if (!isMiss && !hasMeta) continue;
+        const qObj = offlineQuestionToQuestion(oq, off.title, idx);
+        map.set(metaId, {
+          metaId,
+          testId,
+          paperTitle: off.title,
+          source: 'offline',
+          questionId: oq.questionId,
+          qNo: qObj.qNo,
+          subject: qObj.subject,
+          section: qObj.section,
+          chapter: qObj.chapter,
+          topic: qObj.topic,
+          type: qObj.type,
+          latestStatus: oq.status,
+          latestSelectedAnswer: oq.selectedAnswer ?? '',
+          correctAnswer: oq.correctAnswer ?? '',
+          lastAttemptId: off.id,
+          lastAttemptAt: off.testDate,
+          timesWrong: oq.status === 'wrong' ? 1 : 0,
+          timesSkipped: oq.status === 'unattempted' ? 1 : 0,
+          timesPartial: oq.status === 'partial' ? 1 : 0,
+          timesSeen: 1,
+          timesCorrectAfterMiss: 0,
+          everMissed: isMiss,
+          totalTimeSeconds: 0,
+          question: qObj,
+          sourcePaper: syntheticPaper,
+          inlineReasonTag: oq.reasonTag,
+          inlineRemark: oq.remark,
+          inlineBookmarked: oq.bookmarked,
+        });
+      } else {
+        const existing = map.get(metaId)!;
+        if (!existing.inlineReasonTag && oq.reasonTag) existing.inlineReasonTag = oq.reasonTag;
+        if (!existing.inlineRemark && oq.remark?.trim()) existing.inlineRemark = oq.remark.trim();
+        if (oq.bookmarked) existing.inlineBookmarked = true;
+      }
+    }
+  }
+
+  // Include questions bookmarked directly during live exam or from saved papers before submitting
+  if (papers.length > 0 && metaList.length > 0) {
+    for (const paper of papers) {
+      for (const q of paper.questions) {
+        const metaId = buildMistakeMetaId(paper.testId, q.id);
+        if (map.has(metaId)) continue;
+        const savedMeta = metaMap.get(metaId);
+        if (
+          !savedMeta ||
+          !(
+            savedMeta.bookmarked ||
+            savedMeta.note.trim().length > 0 ||
+            Boolean(savedMeta.remark?.trim()) ||
+            Boolean(savedMeta.reasonTag)
+          )
+        ) {
+          continue;
+        }
+        map.set(metaId, {
+          metaId,
+          testId: paper.testId,
+          paperTitle: paper.title,
+          source: 'paper',
+          questionId: q.id,
+          qNo: q.qNo,
+          subject: q.subject || 'General',
+          section: q.section || 'Sec A',
+          chapter: q.chapter || '',
+          topic: q.topic || '',
+          type: q.type,
+          latestStatus: 'unattempted',
+          latestSelectedAnswer: '',
+          correctAnswer: q.correctAnswer,
+          lastAttemptId: '',
+          lastAttemptAt: savedMeta.updatedAt || paper.importedAt,
+          timesWrong: 0,
+          timesSkipped: 0,
+          timesPartial: 0,
+          timesSeen: 0,
+          timesCorrectAfterMiss: 0,
+          everMissed: false,
+          totalTimeSeconds: 0,
+          question: q,
+          sourcePaper: paper,
+        });
+      }
+    }
+  }
+
   const items: MistakeNotebookItem[] = [];
   for (const acc of map.values()) {
     const saved = metaMap.get(acc.metaId);
     const timesMissed = acc.timesWrong + acc.timesSkipped + acc.timesPartial;
+    const remark = getEffectiveRemark(saved) || acc.inlineRemark || '';
     items.push({
       metaId: acc.metaId,
       testId: acc.testId,
       paperTitle: acc.paperTitle,
+      source: acc.source,
       questionId: acc.questionId,
       qNo: acc.qNo,
       subject: acc.subject,
@@ -209,9 +698,12 @@ export function buildMistakeNotebook(
       timesPartial: acc.timesPartial,
       timesCorrectAfterMiss: acc.timesCorrectAfterMiss,
       avgTimeSeconds: acc.timesSeen > 0 ? Math.round(acc.totalTimeSeconds / acc.timesSeen) : 0,
-      bookmarked: Boolean(saved?.bookmarked),
+      bookmarked: Boolean(saved?.bookmarked ?? acc.inlineBookmarked),
       mastered: Boolean(saved?.mastered),
-      note: saved?.note ?? '',
+      note: saved?.note ?? remark,
+      reasonTag: saved?.reasonTag ?? acc.inlineReasonTag,
+      remark,
+      srs: saved?.srs,
       question: acc.question,
       sourcePaper: acc.sourcePaper,
     });
@@ -225,17 +717,21 @@ export function buildMistakeNotebook(
   });
 }
 
-export function computeMistakeSummary(items: MistakeNotebookItem[]): MistakeSummary {
+export function computeMistakeSummary(
+  items: MistakeNotebookItem[],
+  nowMs: number = Date.now()
+): MistakeSummary {
   let wrongCount = 0;
   let skippedCount = 0;
   let partialCount = 0;
   let bookmarkedCount = 0;
   let masteredCount = 0;
   let totalNotes = 0;
+  let dueCount = 0;
 
   for (const item of items) {
     if (item.bookmarked) bookmarkedCount += 1;
-    if (item.note.trim().length > 0) totalNotes += 1;
+    if (item.remark.trim().length > 0 || item.note.trim().length > 0) totalNotes += 1;
     if (item.mastered) {
       masteredCount += 1;
       continue;
@@ -243,6 +739,10 @@ export function computeMistakeSummary(items: MistakeNotebookItem[]): MistakeSumm
     if (item.latestStatus === 'wrong') wrongCount += 1;
     else if (item.latestStatus === 'unattempted') skippedCount += 1;
     else if (item.latestStatus === 'partial') partialCount += 1;
+
+    if (isDueForSrs(item, nowMs)) {
+      dueCount += 1;
+    }
   }
 
   return {
@@ -253,7 +753,116 @@ export function computeMistakeSummary(items: MistakeNotebookItem[]): MistakeSumm
     bookmarkedCount,
     masteredCount,
     totalNotes,
+    dueCount,
   };
+}
+
+/**
+ * Counts tagged mistake reasons across items (descending by frequency).
+ */
+export function computeReasonBreakdown(items: MistakeNotebookItem[]): MistakeReasonCount[] {
+  const counts = new Map<MistakeReasonTag, number>();
+  for (const item of items) {
+    if (item.mastered) continue;
+    if (!item.reasonTag) continue;
+    counts.set(item.reasonTag, (counts.get(item.reasonTag) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+/**
+ * Groups notebook items into Subject -> Chapter hierarchy with Wrong, Left, and Due counts.
+ */
+export function groupMistakesBySubjectChapter(
+  items: MistakeNotebookItem[],
+  nowMs: number = Date.now()
+): MistakeSubjectGroup[] {
+  const subjectOrder = new Map<string, number>([
+    ['physics', 0],
+    ['chemistry', 1],
+    ['mathematics', 2],
+    ['maths', 2],
+  ]);
+
+  const subjectMap = new Map<string, Map<string, MistakeNotebookItem[]>>();
+
+  for (const item of items) {
+    const subj = item.subject.trim() || 'General';
+    const chap = item.chapter.trim() || 'Uncategorized';
+    let chapMap = subjectMap.get(subj);
+    if (!chapMap) {
+      chapMap = new Map();
+      subjectMap.set(subj, chapMap);
+    }
+    let list = chapMap.get(chap);
+    if (!list) {
+      list = [];
+      chapMap.set(chap, list);
+    }
+    list.push(item);
+  }
+
+  const groups: MistakeSubjectGroup[] = [];
+  for (const [subject, chapMap] of subjectMap.entries()) {
+    const chapters: MistakeChapterGroup[] = [];
+    let wrongTotal = 0;
+    let leftTotal = 0;
+    let dueTotal = 0;
+    let bookmarkedTotal = 0;
+    let countTotal = 0;
+
+    for (const [chapter, chapItems] of chapMap.entries()) {
+      const wrongCount = chapItems.filter((i) => !i.mastered && i.latestStatus === 'wrong').length;
+      const leftCount = chapItems.filter(
+        (i) => !i.mastered && i.latestStatus === 'unattempted'
+      ).length;
+      const dueCount = chapItems.filter((i) => isDueForSrs(i, nowMs)).length;
+      const bookmarkedCount = chapItems.filter((i) => i.bookmarked).length;
+
+      chapters.push({
+        chapter,
+        subject,
+        items: chapItems,
+        wrongCount,
+        leftCount,
+        dueCount,
+        bookmarkedCount,
+      });
+
+      countTotal += chapItems.length;
+      wrongTotal += wrongCount;
+      leftTotal += leftCount;
+      dueTotal += dueCount;
+      bookmarkedTotal += bookmarkedCount;
+    }
+
+    chapters.sort(
+      (a, b) =>
+        b.wrongCount + b.leftCount - (a.wrongCount + a.leftCount) ||
+        a.chapter.localeCompare(b.chapter)
+    );
+
+    groups.push({
+      subject,
+      chapters,
+      totalCount: countTotal,
+      wrongCount: wrongTotal,
+      leftCount: leftTotal,
+      dueCount: dueTotal,
+      bookmarkedCount: bookmarkedTotal,
+    });
+  }
+
+  groups.sort((a, b) => {
+    const ra = subjectOrder.get(a.subject.toLowerCase()) ?? 99;
+    const rb = subjectOrder.get(b.subject.toLowerCase()) ?? 99;
+    if (ra !== rb) return ra - rb;
+    return a.subject.localeCompare(b.subject);
+  });
+
+  return groups;
 }
 
 export function filterMistakeItems(
@@ -264,6 +873,9 @@ export function filterMistakeItems(
   const subject = filters.subject ?? 'All';
   const chapter = filters.chapter ?? 'All';
   const topic = filters.topic ?? 'All';
+  const reasonTag = filters.reasonTag ?? 'All';
+  const dueOnly = Boolean(filters.dueOnly);
+  const nowMs = filters.nowMs ?? Date.now();
   const query = (filters.search ?? '').trim().toLowerCase();
 
   return items.filter((item) => {
@@ -279,6 +891,8 @@ export function filterMistakeItems(
     if (subject !== 'All' && item.subject !== subject) return false;
     if (chapter !== 'All' && item.chapter !== chapter) return false;
     if (topic !== 'All' && item.topic !== topic) return false;
+    if (reasonTag !== 'All' && item.reasonTag !== reasonTag) return false;
+    if (dueOnly && !isDueForSrs(item, nowMs)) return false;
 
     if (query) {
       const hay = [
@@ -287,6 +901,8 @@ export function filterMistakeItems(
         item.chapter,
         item.topic,
         item.note,
+        item.remark,
+        item.reasonTag ?? '',
         `q.${item.qNo}`,
         item.question.questionHtml.replace(/<[^>]+>/g, ' '),
       ]
@@ -296,6 +912,65 @@ export function filterMistakeItems(
     }
     return true;
   });
+}
+
+export interface ImportedMetaPatch {
+  testId: string;
+  questionId: string;
+  reasonTag?: MistakeReasonTag;
+  remark?: string;
+  bookmarked?: boolean;
+}
+
+/**
+ * Merges imported question remarks, reason tags, and bookmarks into existing MistakeMeta records
+ * without overwriting non-empty local remarks when the imported value is blank.
+ */
+export function mergeImportedMetaEntries(
+  existingMeta: MistakeMeta[],
+  patches: ImportedMetaPatch[],
+  nowMs: number = Date.now()
+): MistakeMeta[] {
+  const existingMap = new Map(existingMeta.map((m) => [m.metaId, m]));
+  const updated: MistakeMeta[] = [];
+
+  for (const patch of patches) {
+    const testId = patch.testId.trim();
+    const questionId = patch.questionId.trim();
+    if (!testId || !questionId) continue;
+    const cleanRemark = typeof patch.remark === 'string' ? patch.remark.trim() : '';
+    const hasReason = Boolean(patch.reasonTag);
+    const hasBookmark = typeof patch.bookmarked === 'boolean';
+
+    if (!cleanRemark && !hasReason && !patch.bookmarked) continue;
+
+    const metaId = buildMistakeMetaId(testId, questionId);
+    const prev = existingMap.get(metaId);
+    const prevRemark = getEffectiveRemark(prev).trim();
+    const nextRemark = cleanRemark || prevRemark;
+    const nextReasonTag = patch.reasonTag ?? prev?.reasonTag;
+    const nextBookmarked = hasBookmark
+      ? Boolean(prev?.bookmarked || patch.bookmarked)
+      : Boolean(prev?.bookmarked);
+
+    const next: MistakeMeta = {
+      metaId,
+      testId,
+      questionId,
+      bookmarked: nextBookmarked,
+      mastered: prev?.mastered ?? false,
+      note: nextRemark,
+      ...(nextReasonTag ? { reasonTag: nextReasonTag } : {}),
+      ...(nextRemark ? { remark: nextRemark } : {}),
+      ...(prev?.srs ? { srs: prev.srs } : {}),
+      updatedAt: nowMs,
+    };
+
+    existingMap.set(metaId, next);
+    updated.push(next);
+  }
+
+  return updated;
 }
 
 /**
@@ -395,8 +1070,6 @@ export interface DailyDrillQueueSummary {
   overdueCount: number;
 }
 
-const DAY_MS = 86_400_000;
-
 /**
  * Ranks unmastered mistake notebook items into a spaced-repetition daily drill queue.
  * Prioritizes unresolved wrong answers, repeat misses, starred questions, and older stale items.
@@ -422,7 +1095,7 @@ export function computeDailyDrillQueue(
     if (item.latestStatus === 'wrong') score += 40;
     else if (item.latestStatus === 'partial') score += 28;
     else if (item.latestStatus === 'unattempted') score += 16;
-    else score += 6; // previously missed, resolved once
+    else score += 6;
 
     if (item.timesMissed >= 2) {
       score += Math.min(36, (item.timesMissed - 1) * 14);
@@ -433,7 +1106,6 @@ export function computeDailyDrillQueue(
       starredDueCount += 1;
     }
 
-    // Spaced-repetition staleness boost (climbs at 1d, 3d, 7d+ so forgotten items resurface)
     if (daysSince >= 7) {
       score += 24;
       overdueCount += 1;
@@ -474,4 +1146,3 @@ export function computeDailyDrillQueue(
     overdueCount,
   };
 }
-

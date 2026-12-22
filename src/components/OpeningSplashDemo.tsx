@@ -27,7 +27,7 @@ const SLIDES = [
     icon: BookOpenCheck,
     title: 'NTA-Style CBT & Year-wise PYQs',
     subtitle:
-      'Full mock tests with realistic timer, question palette, KaTeX math, and official shift papers.',
+      'Full mock tests with realistic timer, question palette, math equations, and official shift papers.',
   },
   {
     key: 'analysis',

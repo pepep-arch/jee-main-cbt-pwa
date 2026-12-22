@@ -46,7 +46,7 @@ export const WaveBackdrop: React.FC = () => (
     <svg
       viewBox="0 0 1440 900"
       preserveAspectRatio="xMidYMid slice"
-      className="h-full w-full"
+      className="wave-backdrop-svg h-full w-full transition-opacity dark:opacity-[0.06]"
       fill="none"
     >
       <defs>

@@ -5,6 +5,7 @@ interface OverallTrendChartProps {
   points: CombinedTrendPoint[];
   sourceFilter: 'all' | 'cbt' | 'offline';
   onSourceFilterChange: (next: 'all' | 'cbt' | 'offline') => void;
+  targetScore?: number;
 }
 
 function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
@@ -24,6 +25,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   points,
   sourceFilter,
   onSourceFilterChange,
+  targetScore,
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -57,6 +59,22 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
       ? `${accPath} L ${accCoords[accCoords.length - 1].x.toFixed(1)} ${baselineY} L ${accCoords[0].x.toFixed(1)} ${baselineY} Z`
       : '';
 
+  const goalScore =
+    typeof targetScore === 'number' && Number.isFinite(targetScore) && targetScore > 0
+      ? Math.min(300, Math.round(targetScore))
+      : null;
+  const referenceMaxMarks =
+    points.length > 0 && points[points.length - 1].maxMarks > 0
+      ? points[points.length - 1].maxMarks
+      : 300;
+  const goalPct =
+    goalScore !== null
+      ? Math.max(0, Math.min(100, (goalScore / Math.max(goalScore, referenceMaxMarks)) * 100))
+      : null;
+  const goalY = goalPct !== null ? yFor(goalPct) : null;
+  const goalLabelText =
+    goalScore !== null ? `Goal ${goalScore}/${referenceMaxMarks}` : '';
+
   const hovered = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : null;
 
   return (
@@ -67,6 +85,20 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
           <span className="text-[#64748B]">({hovered.source === 'cbt' ? 'CBT' : 'Offline'})</span>{' '}
           · Score <span className="font-bold text-[#2563EB]">{hovered.score}/{hovered.maxMarks}</span>{' '}
           · Accuracy <span className="font-bold text-[#10B981]">{hovered.accuracy.toFixed(1)}%</span>
+          {goalScore !== null && (
+            <>
+              {' '}· Goal{' '}
+              <span
+                className={`font-bold ${
+                  hovered.score >= goalScore ? 'text-[#059669]' : 'text-[#D97706]'
+                }`}
+              >
+                {hovered.score >= goalScore
+                  ? `+${hovered.score - goalScore}`
+                  : `${hovered.score - goalScore}`}
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -79,9 +111,9 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
           <div className="w-full max-w-full overflow-x-auto -mx-1 px-1">
             <svg
               viewBox={`0 0 ${width} ${height}`}
-              className="h-52 w-full min-w-[300px]"
+              className="trend-chart-svg h-52 w-full min-w-[300px]"
               role="img"
-              aria-label={`Score and accuracy trend across ${points.length} tests`}
+              aria-label={`Score and accuracy trend across ${points.length} tests${goalScore ? ` with target score goal ${goalScore}` : ''}`}
             >
               <defs>
                 <linearGradient id="scoreAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -101,7 +133,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                     x2={width - padR}
                     y1={yFor(tick)}
                     y2={yFor(tick)}
-                    stroke="#E6ECF5"
+                    className="trend-grid-line"
                     strokeWidth="1"
                     strokeDasharray={tick === 0 ? undefined : '4 4'}
                   />
@@ -111,8 +143,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                       y={yFor(tick) + 4}
                       textAnchor="end"
                       fontSize="11"
-                      fill="#94A3B8"
-                      className="font-sans"
+                      className="trend-axis-label font-sans"
                     >
                       {tick}%
                     </text>
@@ -120,13 +151,41 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                 </g>
               ))}
 
+              {goalY !== null && goalScore !== null && (
+                <g pointerEvents="none">
+                  <line
+                    x1={padL}
+                    x2={width - padR}
+                    y1={goalY}
+                    y2={goalY}
+                    stroke="#D97706"
+                    strokeWidth="1.5"
+                    strokeDasharray="6 4"
+                    strokeOpacity="0.85"
+                  />
+                  <text
+                    x={width - padR}
+                    y={goalY < padT + 14 ? goalY + 13 : goalY - 5}
+                    textAnchor="end"
+                    fontSize="10.5"
+                    fontWeight="700"
+                    fill="#D97706"
+                    strokeWidth="3.5"
+                    paintOrder="stroke"
+                    className="trend-label-halo font-sans"
+                  >
+                    {goalLabelText}
+                  </text>
+                </g>
+              )}
+
               {points.length === 1 && (
                 <line
                   x1={xFor(0)}
                   x2={xFor(0)}
                   y1={padT}
                   y2={baselineY}
-                  stroke="#DCE5F2"
+                  className="trend-grid-line"
                   strokeWidth="1.5"
                   strokeDasharray="3 4"
                 />
@@ -158,19 +217,17 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                     onClick={() => setHoverIdx(hoverIdx === i ? null : i)}
                     tabIndex={0}
                   >
-                    <circle cx={x} cy={scoreY} r="7" fill="#FFFFFF" />
+                    <circle cx={x} cy={scoreY} r="7" className="trend-dot-halo" />
                     <circle cx={x} cy={scoreY} r="4.5" fill="#2563EB" />
-                    <circle cx={x} cy={accY} r="6.5" fill="#FFFFFF" />
+                    <circle cx={x} cy={accY} r="6.5" className="trend-dot-halo" />
                     <circle cx={x} cy={accY} r="4.25" fill="#10B981" />
                     {isSingle && (() => {
-                      // Avoid label collisions even when Score and Accuracy are both 0% (or near 100%)
                       const scoreText = `Score: ${p.score}/${p.maxMarks} (${Math.round(p.scorePercent)}%)`;
                       const accText = `Acc: ${p.accuracy.toFixed(1)}%`;
                       const close = Math.abs(scoreY - accY) < 22;
                       let scoreLabelY = scoreY - 12;
                       let accLabelY = accY + 20;
                       if (close) {
-                        // Stack cleanly in open space: above dot if near baseline, below dot if near top
                         const baseAnchor = Math.min(scoreY, accY);
                         if (baseAnchor > baselineY - 46) {
                           scoreLabelY = baseAnchor - 30;
@@ -201,10 +258,9 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                             fontSize="11.5"
                             fontWeight="700"
                             fill="#2563EB"
-                            stroke="#FFFFFF"
                             strokeWidth="4"
                             paintOrder="stroke"
-                            className="font-sans"
+                            className="trend-label-halo font-sans"
                           >
                             {scoreText}
                           </text>
@@ -215,10 +271,9 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                             fontSize="11.5"
                             fontWeight="700"
                             fill="#059669"
-                            stroke="#FFFFFF"
                             strokeWidth="4"
                             paintOrder="stroke"
-                            className="font-sans"
+                            className="trend-label-halo font-sans"
                           >
                             {accText}
                           </text>
@@ -232,8 +287,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                         textAnchor="middle"
                         fontSize="12"
                         fontWeight="500"
-                        fill="#64748B"
-                        className="font-sans"
+                        className="trend-x-label font-sans"
                       >
                         Test {i + 1}
                       </text>
@@ -291,7 +345,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-medium text-[#64748B]">
+        <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-[#64748B]">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-[#2563EB]" />
             Score
@@ -300,6 +354,12 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
             <span className="h-2.5 w-2.5 rounded-full bg-[#10B981]" />
             Accuracy
           </span>
+          {goalScore !== null && (
+            <span className="inline-flex items-center gap-1.5 text-[#D97706]">
+              <span className="h-0 w-3.5 border-t-2 border-dashed border-[#D97706]" />
+              Goal ({goalScore})
+            </span>
+          )}
         </div>
       </div>
     </div>

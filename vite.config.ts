@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'JEE Main CBT',
           short_name: 'JEE CBT',
           description:
-            'Offline-first NTA JEE Main 2027 Paper 1 Computer Based Test engine with IndexedDB storage and KaTeX math rendering.',
+            'Offline JEE Main practice engine with clear math equations.',
           theme_color: '#1E3A8A',
           background_color: '#F4F6F8',
           display: 'standalone',
@@ -93,10 +93,24 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /\/pyqs\/.*\.json$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'pyqs-json-cache',
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 180,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
@@ -125,6 +139,8 @@ export default defineConfig(() => {
       include: ['motion/react'],
     },
     server: {
+      host: '0.0.0.0',
+      port: 3000,
       hmr: false,
       ws: false as const,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},

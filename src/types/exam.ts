@@ -636,6 +636,8 @@ export type FourthStatKind =
 
 export type TargetExamType = 'JEE Main' | 'JEE Advanced';
 
+export type SrsDailyLimit = 10 | 20 | 30 | 'all';
+
 export interface UserPreferences {
   displayName: string;
   username: string;
@@ -646,17 +648,21 @@ export interface UserPreferences {
   targetExam: TargetExamType;
   targetYear: number;
   targetScore: number;
+  targetExamDate?: string;
   keyboardShortcutsEnabled: boolean;
   defaultTimerMode?: TimerMode;
   defaultAllowScratchpad?: boolean;
   softPacingAlertEnabled?: boolean;
+  mistakeSrsEnabled?: boolean;
+  srsDailyLimit?: SrsDailyLimit;
+  srsIntroDismissed?: boolean;
   themeMode?: ThemeMode;
   hasCompletedOnboarding: boolean;
   hasUsedSampleTemplates: boolean;
   readNotificationIds: string[];
 }
 
-export type ThemeMode = 'light' | 'dark' | 'warm';
+export type ThemeMode = 'light' | 'dark' | 'system' | 'warm';
 
 export interface OfflineAnalysisChapter {
   subject: string;
@@ -688,6 +694,26 @@ export interface OfflineAnalysisSubject {
   missedCount?: number;
 }
 
+export interface OfflineAnalysisQuestion {
+  questionId: string;
+  testId?: string;
+  qNo?: number;
+  subject: string;
+  section?: string;
+  chapter: string;
+  topic?: string;
+  type?: QuestionType;
+  status: QuestionResultStatus;
+  selectedAnswer?: string;
+  correctAnswer?: string;
+  questionHtml?: string;
+  options?: QuestionOption[];
+  solutionHtml?: string;
+  reasonTag?: MistakeReasonTag;
+  remark?: string;
+  bookmarked?: boolean;
+}
+
 export interface OfflineTestAnalysis {
   id: string;
   source: 'offline';
@@ -706,6 +732,7 @@ export interface OfflineTestAnalysis {
   chapters: OfflineAnalysisChapter[];
   topics: OfflineAnalysisTopic[];
   missedTopics: Array<{ subject: string; topic: string }>;
+  questions?: OfflineAnalysisQuestion[];
   rawData?: Record<string, unknown>;
 }
 
@@ -776,6 +803,40 @@ export interface PublicPaperEntry {
   paper?: TestPaper;
 }
 
+export type MistakeReasonTag =
+  | 'Concept Gap'
+  | 'Silly Mistake'
+  | 'Calculation Error'
+  | 'Time Shortage'
+  | 'Forgot Formula'
+  | 'Misread Question'
+  | 'Guess / Unsure'
+  | 'Left Intentionally'
+  | 'Other';
+
+export const MISTAKE_REASON_TAGS: readonly MistakeReasonTag[] = [
+  'Concept Gap',
+  'Silly Mistake',
+  'Calculation Error',
+  'Time Shortage',
+  'Forgot Formula',
+  'Misread Question',
+  'Guess / Unsure',
+  'Left Intentionally',
+  'Other',
+] as const;
+
+export interface MistakeSrsState {
+  enabled: boolean;
+  intervalDays: number;
+  easeFactor: number;
+  reps: number;
+  dueAt: number;
+  lastReviewedAt: number;
+}
+
+export type MistakeSrsRating = 'again' | 'hard' | 'good' | 'easy';
+
 export interface MistakeMeta {
   metaId: string;
   testId: string;
@@ -783,6 +844,9 @@ export interface MistakeMeta {
   bookmarked: boolean;
   mastered: boolean;
   note: string;
+  reasonTag?: MistakeReasonTag;
+  remark?: string;
+  srs?: MistakeSrsState;
   updatedAt: number;
 }
 

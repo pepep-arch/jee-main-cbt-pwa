@@ -49,6 +49,7 @@ import {
   saveMistakeMeta,
   saveOfflineAnalysis,
   savePaper,
+  savePapersBatch,
 } from './utils/db';
 import {
   deleteDeveloperNotification,
@@ -90,8 +91,11 @@ import { createInitialTelemetrySession } from './utils/telemetry';
 import { loadUserPreferences, saveUserPreferences } from './utils/appPrefs';
 import {
   SAMPLE_OFFLINE_ANALYSIS_TEMPLATE,
+  extractMetaPatchesFromAttemptAnalysis,
+  extractMetaPatchesFromOfflineAnalysis,
   normalizeOfflineTestAnalysis,
 } from './utils/offlineAnalysis';
+import { mergeImportedMetaEntries } from './utils/mistakeNotebook';
 import {
   DEFAULT_DEVELOPER_NOTIFICATIONS,
   PYQ_YEARS,
@@ -154,6 +158,11 @@ export default function App() {
   const [bugReports, setBugReports] = useState<BugReport[]>([]);
   const [mistakeMeta, setMistakeMeta] = useState<MistakeMeta[]>([]);
   const [inProgress, setInProgress] = useState<InProgressExam | null>(null);
+  const [downloadingAllPyqs, setDownloadingAllPyqs] = useState(false);
+  const [pyqDownloadProgress, setPyqDownloadProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [storageSummary, setStorageSummary] = useState<StorageSummary>({
     paperCount: 0,
     attemptCount: 0,
@@ -192,18 +201,30 @@ export default function App() {
     });
   }, []);
 
-  // Apply selected display theme (light | warm | dark) immediately across the document
+  // Apply selected display theme (light | dark | system | warm) immediately across the document
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const mode = userPrefs.themeMode ?? 'light';
-    document.documentElement.setAttribute('data-theme', mode);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute(
-        'content',
-        mode === 'dark' ? '#0B1120' : mode === 'warm' ? '#F6EFE2' : '#2563EB'
-      );
-    }
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const pref = userPrefs.themeMode ?? 'light';
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+
+    const applyTheme = () => {
+      const resolved =
+        pref === 'system' ? (media?.matches ? 'dark' : 'light') : pref;
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.classList.toggle('dark', resolved === 'dark');
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute(
+          'content',
+          resolved === 'dark' ? '#0B1120' : resolved === 'warm' ? '#F6EFE2' : '#2563EB'
+        );
+      }
+    };
+
+    applyTheme();
+    if (pref !== 'system' || !media) return;
+    media.addEventListener('change', applyTheme);
+    return () => media.removeEventListener('change', applyTheme);
   }, [userPrefs.themeMode]);
 
   const syncHistory = useCallback(
@@ -862,11 +883,22 @@ export default function App() {
       const parsed = JSON.parse(text);
       const normalized = normalizeOfflineTestAnalysis(parsed);
       await saveOfflineAnalysis(normalized);
+      const patches = extractMetaPatchesFromOfflineAnalysis(normalized);
+      let syncedRemarksCount = 0;
+      if (patches.length > 0) {
+        const mergedMeta = mergeImportedMetaEntries(mistakeMeta, patches);
+        for (const metaEntry of mergedMeta) {
+          await saveMistakeMeta(metaEntry);
+        }
+        syncedRemarksCount = mergedMeta.length;
+      }
       await refreshAllFromDB();
       scheduleBackgroundSync();
       setFeedback({
         type: 'success',
-        text: `Imported offline test "${normalized.title}" (${normalized.totalScore}/${normalized.maxMarks}, ${normalized.accuracy.toFixed(1)}% accuracy).`,
+        text: `Imported offline test "${normalized.title}" (${normalized.totalScore}/${normalized.maxMarks}, ${normalized.accuracy.toFixed(1)}% accuracy)${
+          syncedRemarksCount > 0 ? ` · synced ${syncedRemarksCount} question notes to Mistakes.` : '.'
+        }`,
       });
       return { ok: true };
     } catch (err) {
@@ -961,6 +993,81 @@ export default function App() {
     },
     [refreshAllFromDB, syncHistory]
   );
+
+  const handleDownloadAll2026Pyqs = useCallback(async () => {
+    if (downloadingAllPyqs) return;
+    const targets = staticPyqCatalog.filter((e) => e.year === 2026 && e.filePath);
+    if (targets.length === 0) {
+      setFeedback({
+        type: 'warning',
+        text: 'No 2026 PYQ papers are available in the catalog yet.',
+      });
+      return;
+    }
+
+    setDownloadingAllPyqs(true);
+    setPyqDownloadProgress({ done: 0, total: targets.length });
+    setFeedback(null);
+
+    try {
+      const existingIds = new Set(papers.map((p) => p.testId));
+      const downloaded: TestPaper[] = [];
+      let failed = 0;
+      let done = 0;
+
+      for (const entry of targets) {
+        try {
+          if (!existingIds.has(entry.id) && entry.filePath) {
+            const res = await fetch(entry.filePath);
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status}`);
+            }
+            const raw = await res.json();
+            const normalized = {
+              ...validateAndNormalizePaper(raw),
+              importedAt: Date.now(),
+            };
+            downloaded.push(normalized);
+          }
+        } catch {
+          failed += 1;
+        } finally {
+          done += 1;
+          setPyqDownloadProgress({ done, total: targets.length });
+        }
+      }
+
+      if (downloaded.length > 0) {
+        await savePapersBatch(downloaded);
+        const downloadedMap = new Map(downloaded.map((p) => [p.testId, p]));
+        setStaticPyqCatalog((prev) =>
+          prev.map((item) => {
+            const found = downloadedMap.get(item.id);
+            return found ? { ...item, paper: found } : item;
+          })
+        );
+        await refreshAllFromDB();
+      }
+
+      if (failed === 0) {
+        setFeedback({
+          type: 'success',
+          text:
+            downloaded.length > 0
+              ? `Saved ${downloaded.length} new 2026 papers (${targets.length}/${targets.length} ready offline).`
+              : `All ${targets.length} 2026 papers are already saved offline.`,
+        });
+      } else {
+        setFeedback({
+          type: 'warning',
+          text: `Saved ${targets.length - failed}/${targets.length} 2026 papers offline. ${failed} could not be downloaded right now.`,
+        });
+      }
+    } finally {
+      setDownloadingAllPyqs(false);
+      window.setTimeout(() => setPyqDownloadProgress(null), 1500);
+    }
+  }, [downloadingAllPyqs, papers, refreshAllFromDB, staticPyqCatalog]);
 
   const handleLaunchExam = async (
     paper: TestPaper,
@@ -1162,11 +1269,28 @@ export default function App() {
       const parsed = JSON.parse(text);
       const analysis = normalizeImportedAnalysis(parsed, attemptId);
       await saveAnalysis(analysis);
+      const attempt = attempts.find((a) => a.attemptId === attemptId);
+      let syncedRemarksCount = 0;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const patches = extractMetaPatchesFromAttemptAnalysis(
+          parsed as Record<string, unknown>,
+          attempt?.testId
+        );
+        if (patches.length > 0) {
+          const mergedMeta = mergeImportedMetaEntries(mistakeMeta, patches);
+          for (const metaEntry of mergedMeta) {
+            await saveMistakeMeta(metaEntry);
+          }
+          syncedRemarksCount = mergedMeta.length;
+        }
+      }
       await refreshAllFromDB();
       scheduleBackgroundSync();
       setFeedback({
         type: 'success',
-        text: `Attached analysis "${analysis.title}" to attempt.`,
+        text: `Attached analysis "${analysis.title}" to attempt${
+          syncedRemarksCount > 0 ? ` · synced ${syncedRemarksCount} question notes to Mistakes.` : '.'
+        }`,
       });
     } catch (err) {
       setFeedback({
@@ -1347,6 +1471,9 @@ export default function App() {
           onStartPaper={handleStartPaperInstructions}
           onStartPublicPaper={(entry) => void handleStartPublicPaper(entry)}
           onStartPyqEntry={(entry) => void handleStartPyqEntry(entry)}
+          onDownloadAll2026Pyqs={handleDownloadAll2026Pyqs}
+          downloadingAllPyqs={downloadingAllPyqs}
+          pyqDownloadProgress={pyqDownloadProgress}
           onLaunchReattempt={handleLaunchReattempt}
           onSaveMistakeMeta={handleSaveMistakeMeta}
           onToggleAttemptIncludeInAnalysis={(id) => void handleToggleAttemptIncludeInAnalysis(id)}
@@ -1395,6 +1522,8 @@ export default function App() {
         <ExamInterface
           paper={view.paper}
           initialSession={view.session}
+          mistakeMeta={mistakeMeta}
+          onSaveMistakeMeta={handleSaveMistakeMeta}
           onExamSubmitted={(attempt) => void handleExamSubmitted(attempt)}
           backBlockedTick={examBackBlockedTick}
           onOpenBugReport={(ctx) => setBugReportContext({ view: 'exam', ...ctx })}

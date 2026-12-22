@@ -99,12 +99,38 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMistakeReasonTag(tag) {
+      return tag is string && tag in [
+        'Concept Gap',
+        'Silly Mistake',
+        'Calculation Error',
+        'Time Shortage',
+        'Forgot Formula',
+        'Misread Question',
+        'Guess / Unsure',
+        'Left Intentionally',
+        'Other'
+      ];
+    }
+
+    function isValidMistakeSrs(srs) {
+      return srs is map
+        && srs.keys().hasAll(['enabled', 'intervalDays', 'easeFactor', 'reps', 'dueAt', 'lastReviewedAt'])
+        && srs.keys().hasOnly(['enabled', 'intervalDays', 'easeFactor', 'reps', 'dueAt', 'lastReviewedAt'])
+        && srs.enabled is bool
+        && srs.intervalDays is number && srs.intervalDays >= 0 && srs.intervalDays <= 3650
+        && srs.easeFactor is number && srs.easeFactor >= 1.3 && srs.easeFactor <= 4.0
+        && srs.reps is number && srs.reps >= 0 && srs.reps <= 1000
+        && srs.dueAt is number && srs.dueAt >= 0
+        && srs.lastReviewedAt is number && srs.lastReviewedAt >= 0;
+    }
+
     function isValidMistakeMeta(data, userId, docId) {
       return data.keys().hasAll([
           'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'createdAt', 'updatedAt'
+          'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'reasonTag', 'remark', 'srs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.metaId is string && isValidId(data.metaId) && data.metaId == docId
@@ -113,6 +139,9 @@ service cloud.firestore {
         && data.bookmarked is bool
         && data.mastered is bool
         && data.note is string && data.note.size() <= 4000
+        && (!('reasonTag' in data) || isValidMistakeReasonTag(data.reasonTag))
+        && (!('remark' in data) || (data.remark is string && data.remark.size() <= 4000))
+        && (!('srs' in data) || isValidMistakeSrs(data.srs))
         && data.updatedAtMs is number && data.updatedAtMs >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -387,7 +416,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'updatedAt'
+            'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'reasonTag', 'remark', 'srs', 'updatedAtMs', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
       }

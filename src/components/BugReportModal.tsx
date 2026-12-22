@@ -27,7 +27,7 @@ export const BUG_REPORT_CATEGORIES: ReadonlyArray<{
   },
   {
     id: 'Math / Diagram Rendering',
-    hint: 'Broken KaTeX formula, clipped equation, or blank/misaligned SVG/image',
+    hint: 'Broken math equation, clipped equation, or blank/misaligned SVG/image',
   },
   {
     id: 'Timer / Strict Mode',

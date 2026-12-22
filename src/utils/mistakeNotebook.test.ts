@@ -1,13 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExamAttempt, MistakeMeta, TestPaper } from '../types/exam';
+import type { ExamAttempt, MistakeMeta, OfflineTestAnalysis, TestPaper } from '../types/exam';
 import {
   buildMistakeMetaId,
   buildMistakeNotebook,
   buildReattemptPaper,
+  clampDueAtToExamDate,
   computeDailyDrillQueue,
   computeMistakeSummary,
+  computeNextSrsState,
+  computeReasonBreakdown,
+  createInitialSrsState,
   filterMistakeItems,
+  groupMistakesBySubjectChapter,
+  isDueForSrs,
+  mergeImportedMetaEntries,
+  normalizeMistakeReasonTag,
+  shouldAutoMasterSrs,
+  sortAndCapDueQueue,
 } from './mistakeNotebook';
 
 function makePaper(): TestPaper {
@@ -231,4 +241,313 @@ test('computeDailyDrillQueue prioritizes repeat misses, starred, and overdue unm
   assert.equal(queue.dueItems[1].item.questionId, 'q2');
   assert.equal(queue.dueItems[1].reason, 'Starred');
 });
+
+test('createInitialSrsState and computeNextSrsState implement exam-optimized SM-2 with 30d cap and ease bounds', () => {
+  const DAY = 86_400_000;
+  const now = Date.UTC(2026, 0, 1);
+
+  const initial = createInitialSrsState(now);
+  assert.equal(initial.intervalDays, 1);
+  assert.equal(initial.easeFactor, 2.2);
+  assert.equal(initial.reps, 0);
+  assert.equal(initial.dueAt, now + 1 * DAY);
+
+  // Good progression: 1 -> 3 -> 7 -> round(7*2.2)=15 -> min(30, round(15*2.2))=30
+  const g1 = computeNextSrsState(undefined, 'good', now);
+  assert.equal(g1.reps, 1);
+  assert.equal(g1.intervalDays, 1);
+  assert.equal(g1.easeFactor, 2.2);
+  assert.equal(shouldAutoMasterSrs('good', g1), false);
+
+  const g2 = computeNextSrsState(g1, 'good', now);
+  assert.equal(g2.reps, 2);
+  assert.equal(g2.intervalDays, 3);
+
+  const g3 = computeNextSrsState(g2, 'good', now);
+  assert.equal(g3.reps, 3);
+  assert.equal(g3.intervalDays, 7);
+  assert.equal(shouldAutoMasterSrs('good', g3), true);
+
+  const g4 = computeNextSrsState(g3, 'good', now);
+  assert.equal(g4.reps, 4);
+  assert.equal(g4.intervalDays, 15);
+
+  const g5 = computeNextSrsState(g4, 'good', now);
+  assert.equal(g5.reps, 5);
+  assert.equal(g5.intervalDays, 30);
+
+  // Again resets reps to 0, intervalDays to 1, lowers easeFactor by 0.2 with 1.3 floor
+  const again = computeNextSrsState(g5, 'again', now);
+  assert.equal(again.reps, 0);
+  assert.equal(again.intervalDays, 1);
+  assert.equal(again.easeFactor, 2.0);
+  assert.equal(shouldAutoMasterSrs('again', again), false);
+
+  const floored = computeNextSrsState(
+    { enabled: true, intervalDays: 5, easeFactor: 1.35, reps: 2, dueAt: now, lastReviewedAt: now },
+    'again',
+    now
+  );
+  assert.equal(floored.easeFactor, 1.3);
+
+  // Hard rating: reps=1 -> 2d, reps>1 -> min(30, round(interval * 1.2)), easeFactor - 0.15 (floor 1.3)
+  const h1 = computeNextSrsState(undefined, 'hard', now);
+  assert.equal(h1.reps, 1);
+  assert.equal(h1.intervalDays, 2);
+  assert.equal(h1.easeFactor, 2.05);
+
+  const h2 = computeNextSrsState({ ...h1, intervalDays: 10 }, 'hard', now);
+  assert.equal(h2.reps, 2);
+  assert.equal(h2.intervalDays, 12);
+  assert.equal(h2.easeFactor, 1.9);
+  assert.equal(shouldAutoMasterSrs('hard', h2), false);
+
+  const hFloor = computeNextSrsState(
+    { enabled: true, intervalDays: 28, easeFactor: 1.32, reps: 3, dueAt: now, lastReviewedAt: now },
+    'hard',
+    now
+  );
+  assert.equal(hFloor.intervalDays, 30);
+  assert.equal(hFloor.easeFactor, 1.3);
+
+  // Easy rating: reps=1 -> 4d, reps>1 -> min(30, round(interval * ease * 1.3)), easeFactor + 0.15 (ceiling 2.8)
+  const e1 = computeNextSrsState(undefined, 'easy', now);
+  assert.equal(e1.reps, 1);
+  assert.equal(e1.intervalDays, 4);
+  assert.equal(e1.easeFactor, 2.35);
+
+  const e2 = computeNextSrsState(e1, 'easy', now);
+  assert.equal(e2.reps, 2);
+  assert.equal(e2.intervalDays, Math.min(30, Math.round(4 * 2.35 * 1.3)));
+  assert.equal(e2.easeFactor, 2.5);
+
+  const eCeil = computeNextSrsState(
+    { enabled: true, intervalDays: 20, easeFactor: 2.75, reps: 2, dueAt: now, lastReviewedAt: now },
+    'easy',
+    now
+  );
+  assert.equal(eCeil.intervalDays, 30);
+  assert.equal(eCeil.easeFactor, 2.8);
+  assert.equal(shouldAutoMasterSrs('easy', eCeil), true);
+
+  assert.equal(
+    isDueForSrs({ mastered: false, latestStatus: 'wrong', srs: e1, lastAttemptAt: now }, now),
+    false
+  );
+  assert.equal(
+    isDueForSrs(
+      { mastered: false, latestStatus: 'wrong', srs: e1, lastAttemptAt: now },
+      e1.dueAt + 1
+    ),
+    true
+  );
+});
+
+test('clampDueAtToExamDate caps due dates to examDate - 3 days or schedules tomorrow when within 3 days', () => {
+  const DAY = 86_400_000;
+  const now = Date.UTC(2026, 0, 1); // 2026-01-01
+
+  // Exam is 10 days away -> cap at 2026-01-08 (7 days from now)
+  const farCap = clampDueAtToExamDate(now + 20 * DAY, '2026-01-11', now);
+  assert.equal(farCap, Date.UTC(2026, 0, 8));
+
+  // Shorter interval before the cap stays untouched
+  const uncapped = clampDueAtToExamDate(now + 3 * DAY, '2026-01-11', now);
+  assert.equal(uncapped, now + 3 * DAY);
+
+  // Within 3 days of exam (2 days away) -> schedule for tomorrow
+  const nearExam = clampDueAtToExamDate(now + 14 * DAY, '2026-01-03', now);
+  assert.equal(nearExam, now + 1 * DAY);
+
+  // Applied inside computeNextSrsState as well
+  const srs = computeNextSrsState(
+    { enabled: true, intervalDays: 10, easeFactor: 2.2, reps: 3, dueAt: now, lastReviewedAt: now },
+    'good',
+    now,
+    '2026-01-11'
+  );
+  assert.equal(srs.dueAt, Date.UTC(2026, 0, 8));
+});
+
+test('sortAndCapDueQueue prioritizes overdue and Concept Gap / Wrong items and enforces daily limit', () => {
+  const DAY = 86_400_000;
+  const now = 50 * DAY;
+  const att = makeAttempt('a1', 10 * DAY, ['wrong', 'unattempted', 'wrong']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: false,
+      mastered: false,
+      note: '',
+      reasonTag: 'Silly Mistake',
+      updatedAt: 10 * DAY,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q2'),
+      testId: 'T-01',
+      questionId: 'q2',
+      bookmarked: false,
+      mastered: false,
+      note: '',
+      reasonTag: 'Concept Gap',
+      srs: {
+        enabled: true,
+        intervalDays: 1,
+        easeFactor: 2.2,
+        reps: 0,
+        dueAt: now - 2 * DAY,
+        lastReviewedAt: now - 3 * DAY,
+      },
+      updatedAt: 47 * DAY,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q3'),
+      testId: 'T-01',
+      questionId: 'q3',
+      bookmarked: false,
+      mastered: false,
+      note: '',
+      reasonTag: 'Concept Gap',
+      updatedAt: 10 * DAY,
+    },
+  ];
+
+  const items = buildMistakeNotebook([att], meta);
+  const all = sortAndCapDueQueue(items, 'all', now);
+  assert.equal(all.length, 3);
+  assert.equal(all[0].questionId, 'q2'); // Overdue + Concept Gap first
+  assert.equal(all[1].questionId, 'q3'); // Concept Gap + Wrong next
+  assert.equal(all[2].questionId, 'q1'); // Silly Mistake + Wrong last
+
+  const capped = sortAndCapDueQueue(items, 10, now);
+  assert.equal(capped.length, 3);
+});
+
+test('normalizeMistakeReasonTag, computeReasonBreakdown, and groupMistakesBySubjectChapter work end-to-end', () => {
+  assert.equal(normalizeMistakeReasonTag('silly sign error'), 'Silly Mistake');
+  assert.equal(normalizeMistakeReasonTag('forgot formula'), 'Forgot Formula');
+  assert.equal(normalizeMistakeReasonTag('Concept Gap'), 'Concept Gap');
+
+  const att = makeAttempt('a1', 5000, ['wrong', 'unattempted', 'wrong']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: true,
+      mastered: false,
+      note: 'Missed factor of 2',
+      reasonTag: 'Silly Mistake',
+      remark: 'Missed factor of 2',
+      updatedAt: 5100,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q3'),
+      testId: 'T-01',
+      questionId: 'q3',
+      bookmarked: false,
+      mastered: false,
+      note: 'Forgot mirror formula',
+      reasonTag: 'Silly Mistake',
+      remark: 'Forgot mirror formula',
+      updatedAt: 5200,
+    },
+  ];
+  const items = buildMistakeNotebook([att], meta);
+  const breakdown = computeReasonBreakdown(items);
+  assert.equal(breakdown[0].tag, 'Silly Mistake');
+  assert.equal(breakdown[0].count, 2);
+
+  const grouped = groupMistakesBySubjectChapter(items, 6000);
+  const phys = grouped.find((g) => g.subject === 'Physics');
+  assert.ok(phys);
+  assert.equal(phys.wrongCount, 2);
+  assert.equal(phys.bookmarkedCount, 1);
+  assert.equal(phys.chapters.length, 2);
+});
+
+test('mergeImportedMetaEntries preserves non-empty local remarks when imported remark is blank', () => {
+  const existing: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: false,
+      mastered: false,
+      note: 'Keep my local remark',
+      remark: 'Keep my local remark',
+      reasonTag: 'Concept Gap',
+      updatedAt: 1000,
+    },
+  ];
+
+  const merged = mergeImportedMetaEntries(
+    existing,
+    [
+      { testId: 'T-01', questionId: 'q1', remark: '   ', bookmarked: true },
+      { testId: 'T-01', questionId: 'q2', remark: 'Imported note', reasonTag: 'Time Shortage' },
+    ],
+    2000
+  );
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].remark, 'Keep my local remark');
+  assert.equal(merged[0].reasonTag, 'Concept Gap');
+  assert.equal(merged[0].bookmarked, true);
+  assert.equal(merged[1].remark, 'Imported note');
+  assert.equal(merged[1].reasonTag, 'Time Shortage');
+});
+
+test('buildMistakeNotebook includes offline analysis errors and live-exam paper bookmarks', () => {
+  const paper = makePaper();
+  const offline: OfflineTestAnalysis = {
+    id: 'OFF-1',
+    source: 'offline',
+    title: 'Coaching Mock',
+    testDate: 5000,
+    totalScore: 100,
+    maxMarks: 300,
+    accuracy: 60,
+    subjects: [],
+    chapters: [],
+    topics: [],
+    missedTopics: [],
+    questions: [
+      {
+        questionId: 'oq1',
+        qNo: 1,
+        subject: 'Mathematics',
+        chapter: 'Matrices',
+        status: 'wrong',
+        correctAnswer: 'C',
+        reasonTag: 'Calculation Error',
+        remark: 'Determinant sign flip',
+        bookmarked: true,
+      },
+    ],
+    importedAt: 5000,
+  };
+  const liveBookmark: MistakeMeta = {
+    metaId: buildMistakeMetaId(paper.testId, 'q2'),
+    testId: paper.testId,
+    questionId: 'q2',
+    bookmarked: true,
+    mastered: false,
+    note: '',
+    updatedAt: 6000,
+  };
+
+  const items = buildMistakeNotebook([], [liveBookmark], [offline], [paper]);
+  assert.equal(items.length, 2);
+  const offItem = items.find((i) => i.source === 'offline');
+  assert.equal(offItem?.subject, 'Mathematics');
+  assert.equal(offItem?.chapter, 'Matrices');
+  assert.equal(offItem?.bookmarked, true);
+  const paperItem = items.find((i) => i.source === 'paper');
+  assert.equal(paperItem?.questionId, 'q2');
+  assert.equal(paperItem?.bookmarked, true);
+});
+
 

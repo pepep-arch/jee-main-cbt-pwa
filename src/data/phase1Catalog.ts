@@ -33,16 +33,30 @@ export function getLocalPyqCatalog(): PyqCatalogEntry[] {
   return [];
 }
 
-/**
- * Loads the lightweight PYQ manifest from /pyqs/index.json (no full question payloads).
- */
-export async function fetchStaticPyqIndex(): Promise<PyqCatalogEntry[]> {
-  const res = await fetch('/pyqs/index.json', { cache: 'no-cache' });
-  if (!res.ok) {
-    throw new Error(`Failed to load PYQ catalog index (${res.status}).`);
+const PYQ_INDEX_CACHE_KEY = 'jee_cbt_pyq_index_cache_v1';
+
+export function getCachedPyqIndex(): PyqCatalogEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(PYQ_INDEX_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? normalizePyqIndexArray(parsed) : [];
+  } catch {
+    return [];
   }
-  const data = await res.json();
-  if (!Array.isArray(data)) return [];
+}
+
+function saveCachedPyqIndex(entries: PyqCatalogEntry[]): void {
+  if (typeof window === 'undefined' || entries.length === 0) return;
+  try {
+    window.localStorage.setItem(PYQ_INDEX_CACHE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function normalizePyqIndexArray(data: unknown[]): PyqCatalogEntry[] {
   const entries: PyqCatalogEntry[] = [];
   for (const raw of data) {
     if (!raw || typeof raw !== 'object') continue;
@@ -65,5 +79,28 @@ export async function fetchStaticPyqIndex(): Promise<PyqCatalogEntry[]> {
     });
   }
   return entries;
+}
+
+/**
+ * Loads the lightweight PYQ manifest from /pyqs/index.json and caches it locally for offline access.
+ */
+export async function fetchStaticPyqIndex(): Promise<PyqCatalogEntry[]> {
+  try {
+    const res = await fetch('/pyqs/index.json', { cache: 'no-cache' });
+    if (!res.ok) {
+      throw new Error(`Failed to load PYQ catalog index (${res.status}).`);
+    }
+    const data = await res.json();
+    if (!Array.isArray(data)) return getCachedPyqIndex();
+    const entries = normalizePyqIndexArray(data);
+    if (entries.length > 0) {
+      saveCachedPyqIndex(entries);
+    }
+    return entries;
+  } catch (err) {
+    const cached = getCachedPyqIndex();
+    if (cached.length > 0) return cached;
+    throw err;
+  }
 }
 

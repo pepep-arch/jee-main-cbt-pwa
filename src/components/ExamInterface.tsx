@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   BookOpen,
   Bug,
   Calculator,
@@ -28,10 +29,12 @@ import type {
   FocusExitEvent,
   InProgressExam,
   InProgressTelemetrySession,
+  MistakeMeta,
   Question,
   SubjectName,
   TestPaper,
 } from '../types/exam';
+import { buildMistakeMetaId } from '../utils/mistakeNotebook';
 import {
   FONT_SCALE_META,
   loadExamFontScale,
@@ -92,6 +95,8 @@ import { SubmitExamModal } from './SubmitExamModal';
 interface ExamInterfaceProps {
   paper: TestPaper;
   initialSession: InProgressExam;
+  mistakeMeta?: MistakeMeta[];
+  onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
   onExamSubmitted: (attempt: ExamAttempt) => void;
   backBlockedTick?: number;
   onOpenBugReport?: (ctx: {
@@ -108,6 +113,8 @@ const DOCKED_PALETTE_MEDIA_QUERY =
 export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   paper,
   initialSession,
+  mistakeMeta = [],
+  onSaveMistakeMeta,
   onExamSubmitted,
   backBlockedTick = 0,
   onOpenBugReport,
@@ -1653,6 +1660,46 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             +{markingRule.correct} / {markingRule.wrong}
             {markingRule.partial ? ' · Partial' : ''}
           </span>
+          {onSaveMistakeMeta && (() => {
+            const metaId = buildMistakeMetaId(paper.testId, currentQuestion.id);
+            const existing = mistakeMeta.find((m) => m.metaId === metaId);
+            const isBookmarked = Boolean(existing?.bookmarked);
+            return (
+              <button
+                type="button"
+                aria-pressed={isBookmarked}
+                title="Bookmark for Revision (saved to Mistakes → Marked)"
+                onClick={() => {
+                  void onSaveMistakeMeta({
+                    metaId,
+                    testId: paper.testId,
+                    questionId: currentQuestion.id,
+                    bookmarked: !isBookmarked,
+                    mastered: existing?.mastered ?? false,
+                    note: existing?.note ?? '',
+                    ...(existing?.reasonTag ? { reasonTag: existing.reasonTag } : {}),
+                    ...(existing?.remark !== undefined ? { remark: existing.remark } : {}),
+                    ...(existing?.srs ? { srs: existing.srs } : {}),
+                    updatedAt: Date.now(),
+                  });
+                }}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  isBookmarked
+                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Bookmark
+                  className={`h-3 w-3 ${isBookmarked ? 'fill-amber-400 text-amber-600' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">
+                  {isBookmarked ? 'Bookmarked' : 'Bookmark for Revision'}
+                </span>
+                <span className="sm:hidden">{isBookmarked ? 'Saved' : 'Save'}</span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 

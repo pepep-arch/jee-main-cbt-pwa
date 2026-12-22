@@ -11,7 +11,6 @@ import {
   Bug,
   Check,
   ChevronDown,
-  ChevronLeft,
   ClipboardCheck,
   Clock,
   Cloud,
@@ -20,6 +19,7 @@ import {
   FileUp,
   Layers,
   Loader2,
+  NotebookPen,
   RotateCcw,
   Settings,
   Smartphone,
@@ -81,9 +81,9 @@ import {
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import { BugReportsDrawer } from './BugReportsDrawer';
+import { buildMistakeNotebook, computeMistakeSummary } from '../utils/mistakeNotebook';
 import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
-import { CustomQuizBuilderModal } from './CustomQuizBuilderModal';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
 import { ExportResultModal } from './ExportResultModal';
 import { ImportFilesModal, type ImportActionResult } from './ImportFilesModal';
@@ -113,7 +113,10 @@ interface DashboardProps {
   syncingCloud: boolean;
   pyqCatalogIsLive: boolean;
   notificationsAreLive: boolean;
-  initialTab?: 'tests' | 'analysis' | 'profile';
+  initialTab?: 'tests' | 'analysis' | 'mistakes' | 'profile';
+  onDownloadAll2026Pyqs?: () => Promise<void>;
+  downloadingAllPyqs?: boolean;
+  pyqDownloadProgress?: { done: number; total: number } | null;
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
   onImportTestJson: (file: File) => Promise<ImportActionResult | void>;
   onImportOfflineAnalysis: (file: File) => Promise<ImportActionResult | void>;
@@ -189,8 +192,8 @@ interface DashboardProps {
   onDismissFeedback: () => void;
 }
 
-type BottomTab = 'tests' | 'analysis' | 'profile';
-type AnalysisSubView = 'overall' | 'chapters' | 'subject' | 'mistakes';
+type BottomTab = 'tests' | 'analysis' | 'mistakes' | 'profile';
+type AnalysisSubView = 'overall' | 'chapters' | 'subject';
 
 export const Dashboard: React.FC<DashboardProps> = ({
   papers,
@@ -213,6 +216,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   pyqCatalogIsLive,
   notificationsAreLive,
   initialTab = 'analysis',
+  onDownloadAll2026Pyqs,
+  downloadingAllPyqs = false,
+  pyqDownloadProgress = null,
   onUpdatePrefs,
   onImportTestJson,
   onImportOfflineAnalysis,
@@ -286,7 +292,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
-  const [customQuizOpen, setCustomQuizOpen] = useState(false);
 
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
@@ -358,10 +363,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [crossAnalytics]
   );
 
-  const bookmarkedCount = useMemo(
-    () => mistakeMeta.filter((m) => m.bookmarked).length,
-    [mistakeMeta]
+  const mistakeNotebookItems = useMemo(
+    () => buildMistakeNotebook(analysisAttempts, mistakeMeta, offlineAnalyses, papers),
+    [analysisAttempts, mistakeMeta, offlineAnalyses, papers]
   );
+
+  const mistakeSummary = useMemo(
+    () => computeMistakeSummary(mistakeNotebookItems),
+    [mistakeNotebookItems]
+  );
+
+  const mistakeBadgeCount = userPrefs.mistakeSrsEnabled
+    ? mistakeSummary.dueCount
+    : mistakeSummary.totalActive;
+
+  const bookmarkedCount = mistakeSummary.bookmarkedCount;
 
   const openMistakeLibrary = (opts?: {
     subject?: string;
@@ -371,8 +387,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setMistakePrefilter(opts?.subject ?? 'All');
     setMistakeChapterPrefilter(opts?.chapter ?? 'All');
     setMistakeStatusPrefilter(opts?.status ?? 'all');
-    setBottomTab('analysis');
-    setAnalysisView('mistakes');
+    setBottomTab('mistakes');
   };
 
   const handleExportSummaryPdf = async () => {
@@ -645,7 +660,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               setImportInitialMode('paper');
               setImportModalOpen(true);
             }}
-            onOpenCustomQuiz={() => setCustomQuizOpen(true)}
+            onDownloadAll2026Pyqs={onDownloadAll2026Pyqs}
+            downloadingAllPyqs={downloadingAllPyqs}
+            pyqDownloadProgress={pyqDownloadProgress}
             bookmarkedCount={bookmarkedCount}
             onOpenBookmarked={() => openMistakeLibrary({ status: 'bookmarked' })}
             onOpenProfileCloud={() => setBottomTab('profile')}
@@ -834,6 +851,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   points={trendPoints}
                   sourceFilter={trendFilter}
                   onSourceFilterChange={setTrendFilter}
+                  targetScore={userPrefs.targetScore}
                 />
               </div>
             </section>
@@ -1594,7 +1612,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onPracticeWeak={(subject, chapter) =>
               openMistakeLibrary({ subject, chapter: chapter ?? 'All', status: 'all' })
             }
-            onOpenCustomQuiz={() => setCustomQuizOpen(true)}
           />
         )}
 
@@ -1614,28 +1631,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
           />
         )}
 
-        {/* TAB: ANALYSIS — MISTAKE NOTEBOOK */}
-        {bottomTab === 'analysis' && analysisView === 'mistakes' && (
+        {/* TAB: MISTAKES (Dedicated Mistake Notebook & Revision Tab) */}
+        {bottomTab === 'mistakes' && (
           <div className="space-y-4 ui-fade-in">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setAnalysisView('subject')}
-                aria-label="Back to Subject Analysis"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E6ECF5] bg-white text-[#0F172A] shadow-xs hover:bg-[#F8FAFC]"
-              >
-                <ChevronLeft className="h-5 w-5" aria-hidden="true" />
-              </button>
-              <h1 className="font-display text-xl font-bold text-[#0F172A] sm:text-2xl">
-                Mistake Notebook
-              </h1>
-            </div>
             <MistakeNotebook
               attempts={analysisAttempts}
+              offlineAnalyses={offlineAnalyses}
+              papers={papers}
               mistakeMeta={mistakeMeta}
               initialSubject={mistakePrefilter}
               initialChapter={mistakeChapterPrefilter}
               initialStatus={mistakeStatusPrefilter}
+              srsEnabled={Boolean(userPrefs.mistakeSrsEnabled)}
+              onToggleSrs={(enabled) => onUpdatePrefs({ mistakeSrsEnabled: enabled })}
+              srsDailyLimit={userPrefs.srsDailyLimit ?? 20}
+              onChangeSrsDailyLimit={(limit) => onUpdatePrefs({ srsDailyLimit: limit })}
+              srsIntroDismissed={Boolean(userPrefs.srsIntroDismissed)}
+              onDismissSrsIntro={(dismissed) => onUpdatePrefs({ srsIntroDismissed: dismissed })}
+              targetExamDate={userPrefs.targetExamDate}
+              studentName={userPrefs.displayName}
               onSaveMeta={onSaveMistakeMeta}
               onLaunchReattempt={onLaunchReattempt}
             />
@@ -1681,12 +1695,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
       </main>
 
-      {/* Strictly 3-Tab Docked White Bottom Navigation Bar + Floating Tests Popup Menu */}
+      {/* Strictly 4-Tab Docked White Bottom Navigation Bar + Floating Tests Popup Menu */}
       <nav
         aria-label="Primary navigation"
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#E6ECF5] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
       >
-        <div className="relative mx-auto grid h-[68px] max-w-5xl grid-cols-3 items-center px-3 sm:px-6">
+        <div className="relative mx-auto grid h-[68px] max-w-5xl grid-cols-4 items-center px-2 sm:px-6">
           {/* Floating 3-option Pop-up Menu directly above Tests tab (Ref: Screen 3) */}
           {testsMenuOpen && (
             <div
@@ -1798,7 +1812,39 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </span>
           </button>
 
-          {/* Tab 3: Profile */}
+          {/* Tab 3: Mistakes */}
+          <button
+            type="button"
+            aria-current={bottomTab === 'mistakes' ? 'page' : undefined}
+            onClick={() => {
+              setTestsMenuOpen(false);
+              setBottomTab('mistakes');
+            }}
+            className="flex h-full items-center justify-center"
+          >
+            <span
+              className={`relative flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-2 py-1 transition-colors ${
+                bottomTab === 'mistakes'
+                  ? 'bg-[#EAF1FF] text-[#2563EB]'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              <span className="relative">
+                <NotebookPen className="h-5 w-5" aria-hidden="true" />
+                {mistakeBadgeCount > 0 && (
+                  <span
+                    aria-label={`${mistakeBadgeCount} ${userPrefs.mistakeSrsEnabled ? 'due' : 'active'} items`}
+                    className="absolute -right-3 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#DC2626] px-1 py-0.5 text-[9px] font-bold leading-none text-white shadow-xs"
+                  >
+                    {mistakeBadgeCount > 99 ? '99+' : mistakeBadgeCount}
+                  </span>
+                )}
+              </span>
+              <span className="mt-0.5 text-[11px] font-semibold">Mistakes</span>
+            </span>
+          </button>
+
+          {/* Tab 4: Profile */}
           <button
             type="button"
             aria-current={bottomTab === 'profile' ? 'page' : undefined}
@@ -1930,16 +1976,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onDownloadSampleTest={onDownloadSampleTest}
           onDownloadSampleAnalysis={onDownloadSampleAnalysis}
           onConsumeSampleTemplates={() => onUpdatePrefs({ hasUsedSampleTemplates: true })}
-        />
-      )}
-
-      {/* Custom Chapter & Weak-Topic Quiz Builder */}
-      {customQuizOpen && (
-        <CustomQuizBuilderModal
-          papers={papers}
-          attempts={attempts}
-          onClose={() => setCustomQuizOpen(false)}
-          onStartQuizPaper={onStartPaper}
         />
       )}
 

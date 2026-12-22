@@ -113,7 +113,7 @@
     },
     "BackupMistakeMeta": {
       "title": "BackupMistakeMeta",
-      "description": "Synced bookmark, mastered state, and personal note for a question.",
+      "description": "Synced bookmark, mastered state, reason tag, remark, SRS schedule, and personal note for a question.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -123,6 +123,33 @@
         "bookmarked": { "type": "boolean" },
         "mastered": { "type": "boolean" },
         "note": { "type": "string", "maxLength": 4000 },
+        "reasonTag": {
+          "type": "string",
+          "enum": [
+            "Concept Gap",
+            "Silly Mistake",
+            "Calculation Error",
+            "Time Shortage",
+            "Forgot Formula",
+            "Misread Question",
+            "Guess / Unsure",
+            "Left Intentionally",
+            "Other"
+          ]
+        },
+        "remark": { "type": "string", "maxLength": 4000 },
+        "srs": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "intervalDays": { "type": "number" },
+            "easeFactor": { "type": "number" },
+            "reps": { "type": "number" },
+            "dueAt": { "type": "number" },
+            "lastReviewedAt": { "type": "number" }
+          },
+          "required": ["enabled", "intervalDays", "easeFactor", "reps", "dueAt", "lastReviewedAt"]
+        },
         "updatedAtMs": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

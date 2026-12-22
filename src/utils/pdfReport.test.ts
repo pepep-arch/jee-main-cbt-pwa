@@ -8,6 +8,7 @@ import {
   formatTimeWindowLabel,
   generateAnalyticsSummaryPdfDocument,
   generateAttemptPdfDocument,
+  generateMistakesPdfDocument,
   pdfSafeText,
   slugifyPdfFilename,
 } from './pdfReport';
@@ -164,3 +165,63 @@ test('generateAnalyticsSummaryPdfDocument builds a valid PDF across combined sou
   assert.equal(pdfHeader(doc), '%PDF-');
   assert.ok(doc.output('arraybuffer').byteLength > 2500);
 });
+
+test('generateMistakesPdfDocument builds a valid PDF with chapter, status, key, reason tag, and remark', () => {
+  const attempt = makeAttempt();
+  const doc = generateMistakesPdfDocument({
+    title: 'Physics - Electrostatics',
+    filterSummary: 'Errors & Left · Physics · Electrostatics',
+    studentName: 'Suveash',
+    items: [
+      {
+        metaId: 'gtm-34__p2',
+        testId: 'gtm-34',
+        paperTitle: 'JEE Main GTM-34',
+        source: 'cbt',
+        questionId: 'p2',
+        qNo: 2,
+        subject: 'Physics',
+        section: 'A',
+        chapter: 'Electrostatics',
+        topic: 'Gauss Law',
+        type: 'MCQ',
+        latestStatus: 'wrong',
+        latestSelectedAnswer: 'B',
+        correctAnswer: 'C',
+        lastAttemptId: 'att-pdf-1',
+        lastAttemptAt: attempt.submittedAt,
+        timesMissed: 1,
+        timesWrong: 1,
+        timesSkipped: 0,
+        timesPartial: 0,
+        timesCorrectAfterMiss: 0,
+        avgTimeSeconds: 210,
+        bookmarked: true,
+        mastered: false,
+        note: 'Forgot solid angle factor',
+        reasonTag: 'Forgot Formula',
+        remark: 'Forgot solid angle factor',
+        question: {
+          id: 'p2',
+          qNo: 2,
+          subject: 'Physics',
+          section: 'A',
+          type: 'MCQ',
+          chapter: 'Electrostatics',
+          topic: 'Gauss Law',
+          sourceTag: 'GTM-34',
+          questionHtml: '<p>Electric flux through a hemisphere enclosing charge q?</p>',
+          options: [],
+          correctAnswer: 'C',
+          solutionHtml: '',
+        },
+        sourcePaper: attempt.paperSnapshot,
+      },
+    ],
+  });
+
+  assert.ok(doc.getNumberOfPages() >= 1);
+  assert.equal(pdfHeader(doc), '%PDF-');
+  assert.ok(doc.output('arraybuffer').byteLength > 2000);
+});
+

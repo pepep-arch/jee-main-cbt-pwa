@@ -29,7 +29,6 @@ interface ChapterTopicAnalyticsViewProps {
   onSwitchToOverall: () => void;
   onSwitchToSubject: () => void;
   onPracticeWeak: (subject: string, chapter?: string) => void;
-  onOpenCustomQuiz?: () => void;
 }
 
 function bandBarColor(band: MasteryBand): string {
@@ -82,7 +81,6 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
   onSwitchToOverall,
   onSwitchToSubject,
   onPracticeWeak,
-  onOpenCustomQuiz,
 }) => {
   const analytics = useMemo(() => computeCrossAttemptAnalytics(attempts), [attempts]);
   const [selectedSubject, setSelectedSubject] = useState<'All' | string>('All');
@@ -346,15 +344,6 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                       </p>
                     </div>
                   </div>
-                  {onOpenCustomQuiz && (
-                    <button
-                      type="button"
-                      onClick={onOpenCustomQuiz}
-                      className="rounded-full bg-[#EFF6FF] px-3 py-1 text-[11px] font-semibold text-[#2563EB] hover:bg-[#DBEAFE]"
-                    >
-                      Build Weak Quiz
-                    </button>
-                  )}
                 </div>
 
                 {focusSummary.weakChapters.length === 0 ? (
