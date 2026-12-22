@@ -273,7 +273,7 @@ export function computeNextSrsState(
       reps = baseReps + 1;
       intervalDays =
         reps === 1
-          ? 2
+          ? 1
           : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * 1.2));
       easeFactor = Math.max(SRS_MIN_EASE_FACTOR, Number((baseEase - 0.15).toFixed(2)));
       break;
@@ -281,12 +281,10 @@ export function computeNextSrsState(
       reps = baseReps + 1;
       intervalDays =
         reps === 1
-          ? 1
+          ? 3
           : reps === 2
-            ? 3
-            : reps === 3
-              ? 7
-              : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase));
+            ? 7
+            : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase));
       easeFactor = Math.min(
         SRS_MAX_EASE_FACTOR,
         Math.max(SRS_MIN_EASE_FACTOR, Number(baseEase.toFixed(2)))
@@ -296,7 +294,7 @@ export function computeNextSrsState(
       reps = baseReps + 1;
       intervalDays =
         reps === 1
-          ? 4
+          ? 5
           : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase * 1.3));
       easeFactor = Math.min(SRS_MAX_EASE_FACTOR, Number((baseEase + 0.15).toFixed(2)));
       break;

@@ -405,7 +405,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               );
             })()}
           </div>
-          {fullQ.solutionHtml && fullQ.solutionHtml.trim().length > 0 ? (
+          {fullQ.solutionHtml &&
+          fullQ.solutionHtml.trim().length > 0 &&
+          !/^solution not provided\.?$/i.test(fullQ.solutionHtml.trim()) ? (
             <MathContent html={fullQ.solutionHtml} className="min-w-0 text-sm" />
           ) : (
             <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-600">

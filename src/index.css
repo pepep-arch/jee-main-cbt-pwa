@@ -67,7 +67,8 @@
  * Math & diagram layout:
  * - No overflow-x on .math-content itself (prevents nested scrollbars on options and preserves vertical touch scrolling)
  * - Short inline .katex formulas stay together as an intact unit and wrap cleanly onto the next line
- * - Only wide individual .katex expressions scroll horizontally inside themselves without pushing surrounding text off-screen
+ * - Inline .katex formulas render with overflow: visible so short expressions like v_e never show scrollbars
+ * - Wide block .katex-display expressions scroll horizontally inside themselves without pushing surrounding text off-screen
  * - .katex-display gets compact vertical spacing and horizontal-only scroll so \begin{cases} never shows vertical scrollbars
  */
 .math-content {
@@ -78,8 +79,7 @@
 .math-content .katex {
   display: inline-block;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: visible;
   white-space: nowrap;
   vertical-align: middle;
   padding-block: 0.15em;

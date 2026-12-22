@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   Bookmark,
   CheckCircle2,
@@ -166,6 +167,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   // Interactive SRS Retry modal
   const [srsSession, setSrsSession] = useState<SrsSessionState | null>(null);
+  const [srsRatingBusy, setSrsRatingBusy] = useState(false);
+  const srsBodyRef = useRef<HTMLDivElement | null>(null);
   useBodyScrollLock(Boolean(srsSession));
 
   // Custom Mini-Test Generator Modal
@@ -445,32 +448,40 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   };
 
   const handleRateSrs = async (rating: MistakeSrsRating) => {
-    if (!srsSession) return;
+    if (!srsSession || srsRatingBusy) return;
     const current = srsSession.items[srsSession.index];
     if (!current) return;
 
-    const nextSrs = computeNextSrsState(current.srs, rating, Date.now(), targetExamDate);
-    const autoMastered = shouldAutoMasterSrs(rating, nextSrs);
-    await onSaveMeta(
-      buildMetaPayload(current, {
-        srs: nextSrs,
-        ...(autoMastered ? { mastered: true } : {}),
-      })
-    );
+    setSrsRatingBusy(true);
+    try {
+      const nextSrs = computeNextSrsState(current.srs, rating, Date.now(), targetExamDate);
+      const autoMastered = shouldAutoMasterSrs(rating, nextSrs);
+      await onSaveMeta(
+        buildMetaPayload(current, {
+          srs: nextSrs,
+          ...(autoMastered ? { mastered: true } : {}),
+        })
+      );
 
-    if (autoMastered) {
-      setSrsMasteredToast(`Q.${current.qNo} marked mastered after 3 solid reviews.`);
-      window.setTimeout(() => setSrsMasteredToast(null), 2600);
+      if (autoMastered) {
+        setSrsMasteredToast(`Q.${current.qNo} marked mastered after 3 solid reviews.`);
+        window.setTimeout(() => setSrsMasteredToast(null), 2600);
+      }
+
+      const nextIndex = srsSession.index + 1;
+      setSrsSession({
+        ...srsSession,
+        index: nextIndex,
+        revealed: false,
+        selectedOption: '',
+        reviewedCount: srsSession.reviewedCount + 1,
+      });
+      if (srsBodyRef.current) {
+        srsBodyRef.current.scrollTop = 0;
+      }
+    } finally {
+      setSrsRatingBusy(false);
     }
-
-    const nextIndex = srsSession.index + 1;
-    setSrsSession({
-      ...srsSession,
-      index: nextIndex,
-      revealed: false,
-      selectedOption: '',
-      reviewedCount: srsSession.reviewedCount + 1,
-    });
   };
 
   const startSrsFlow = (items: MistakeNotebookItem[], title: string) => {
@@ -507,7 +518,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     const selected = miniPool.slice(0, miniCount);
     const labelSource =
       miniSource === 'starred'
-        ? 'Marked'
+        ? 'Starred'
         : miniSource === 'wrong'
           ? 'Wrong'
           : miniSource === 'unattempted'
@@ -525,7 +536,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     setPdfNotice(null);
     try {
       const scopeParts: string[] = [];
-      scopeParts.push(viewMode === 'marked' ? 'Marked Questions' : 'Errors & Left');
+      scopeParts.push(viewMode === 'marked' ? 'Starred Questions' : 'Errors & Left');
       if (subjectFilter !== 'All') scopeParts.push(subjectFilter);
       if (chapterFilter !== 'All') scopeParts.push(chapterFilter);
       if (viewMode === 'mistakes' && statusFilter !== 'all') {
@@ -538,8 +549,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       const title =
         viewMode === 'marked'
           ? subjectFilter !== 'All'
-            ? `Marked Questions - ${subjectFilter}`
-            : 'Marked Questions'
+            ? `Starred Questions - ${subjectFilter}`
+            : 'Starred Questions'
           : subjectFilter !== 'All'
             ? chapterFilter !== 'All'
               ? `${subjectFilter} - ${chapterFilter}`
@@ -589,7 +600,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             <p className="text-xs text-[#64748B] font-mono tabular-nums">
               {summary.wrongCount} wrong · {summary.skippedCount} left
               {summary.partialCount > 0 ? ` · ${summary.partialCount} partial` : ''} ·{' '}
-              {summary.bookmarkedCount} marked
+              {summary.bookmarkedCount} starred
               {srsEnabled ? ` · ${summary.dueCount} due today` : ''}
             </p>
           </div>
@@ -660,7 +671,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </div>
         </div>
 
-        {/* Dedicated View Switch: Mistakes (Errors & Left) | Marked Questions */}
+        {/* Dedicated View Switch: Mistakes (Errors & Left) | Starred Questions */}
         <div
           className="grid grid-cols-2 gap-1 rounded-2xl bg-[#EEF2F8] p-1"
           role="tablist"
@@ -696,7 +707,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               }`}
               aria-hidden="true"
             />
-            Marked ({summary.bookmarkedCount})
+            Starred ({summary.bookmarkedCount})
           </button>
         </div>
 
@@ -920,7 +931,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search chapter, reason, remark..."
+                placeholder="Search chapter or remark..."
                 aria-label="Search mistakes"
                 className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-base sm:text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
               />
@@ -945,7 +956,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       {subjectGroups.length === 0 ? (
         <section className="app-card rounded-3xl p-8 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">
-            {viewMode === 'marked' ? 'No marked questions yet' : 'No matching questions'}
+            {viewMode === 'marked' ? 'No starred questions yet' : 'No matching questions'}
           </p>
           <p className="mt-1 text-xs text-[#64748B]">
             {viewMode === 'marked'
@@ -1142,7 +1153,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                         }`}
                                         aria-hidden="true"
                                       />
-                                      {item.bookmarked ? 'Marked' : 'Mark'}
+                                      {item.bookmarked ? 'Starred' : 'Star'}
                                     </button>
 
                                     <button
@@ -1260,7 +1271,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                     </div>
 
                                     {item.question.solutionHtml &&
-                                    item.question.solutionHtml.trim().length > 0 ? (
+                                    item.question.solutionHtml.trim().length > 0 &&
+                                    !/^solution not provided\.?$/i.test(
+                                      item.question.solutionHtml.trim()
+                                    ) ? (
                                       <div className="rounded-2xl bg-[#F8FAFC] p-3.5 text-sm">
                                         <p className="mb-1 text-xs font-bold text-[#1E3A8A]">
                                           Solution
@@ -1331,225 +1345,303 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             aria-label={srsSession.title}
             onClick={() => setSrsSession(null)}
           >
-            <div
-              className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#EEF2F8] px-5 pt-4 pb-3">
-                <div className="min-w-0">
-                  <h3 className="truncate font-display text-base font-bold text-[#0F172A] sm:text-lg">
-                    {srsSession.title}
-                  </h3>
-                  <p className="font-mono text-xs text-[#64748B] tabular-nums">
-                    {srsSession.index < srsSession.items.length
-                      ? `Question ${srsSession.index + 1} of ${srsSession.items.length}`
-                      : `Completed ${srsSession.reviewedCount} question${srsSession.reviewedCount === 1 ? '' : 's'}`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSrsSession(null)}
-                  aria-label="Close retry session"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              {srsSession.index >= srsSession.items.length ? (
-                <div className="p-8 text-center space-y-4">
-                  <CheckCircle2 className="mx-auto h-10 w-10 text-[#10B981]" aria-hidden="true" />
-                  <div>
-                    <h4 className="font-display text-lg font-bold text-[#0F172A]">
-                      Session Complete
-                    </h4>
-                    <p className="mt-1 text-sm text-[#64748B]">
-                      You reviewed {srsSession.reviewedCount} question
-                      {srsSession.reviewedCount === 1 ? '' : 's'}. Next due dates are saved.
-                    </p>
+            <MotionConfig reducedMotion="user">
+              <div
+                className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="shrink-0 border-b border-[#EEF2F8]">
+                  <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+                    <div className="min-w-0">
+                      <h3 className="truncate font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                        {srsSession.title}
+                      </h3>
+                      <p className="font-mono text-xs text-[#64748B] tabular-nums">
+                        {srsSession.index < srsSession.items.length
+                          ? `Question ${srsSession.index + 1} of ${srsSession.items.length}`
+                          : `Completed ${srsSession.reviewedCount} question${srsSession.reviewedCount === 1 ? '' : 's'}`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSrsSession(null)}
+                      aria-label="Close retry session"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSrsSession(null)}
-                    className="min-h-[44px] rounded-2xl bg-[#2563EB] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
-                  >
-                    Done
-                  </button>
+                  <div className="h-0.5 w-full bg-[#EEF2F8] overflow-hidden" aria-hidden="true">
+                    <div
+                      className="h-full bg-[#2563EB] transition-all duration-300 ease-out"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (srsSession.reviewedCount / Math.max(1, srsSession.items.length)) * 100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
                 </div>
-              ) : (
-                (() => {
-                  const current = srsSession.items[srsSession.index];
-                  return (
-                    <>
-                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-4 px-5 py-4">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 font-bold text-[#2563EB]">
-                            {current.subject}
-                          </span>
-                          <span className="font-semibold text-[#475569]">{current.chapter}</span>
-                          {current.reasonTag && (
-                            <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#DC2626]">
-                              {current.reasonTag}
-                            </span>
-                          )}
-                        </div>
 
-                        <MathContent
-                          html={current.question.questionHtml}
-                          className="text-sm sm:text-base"
-                        />
-
-                        {current.question.options.length > 0 && (
-                          <div className="space-y-2">
-                            {current.question.options.map((opt) => {
-                              const selected = srsSession.selectedOption === opt.key;
-                              const isCorrect =
-                                srsSession.revealed &&
-                                opt.key.toLowerCase() === current.correctAnswer.toLowerCase();
-                              const isWrongPick = srsSession.revealed && selected && !isCorrect;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  disabled={srsSession.revealed}
-                                  onClick={() =>
-                                    setSrsSession((prev) =>
-                                      prev ? { ...prev, selectedOption: opt.key } : prev
-                                    )
-                                  }
-                                  className={`flex w-full items-start gap-2.5 rounded-2xl border p-3 text-left text-sm transition-colors ${
-                                    isCorrect
-                                      ? 'border-[#10B981] bg-[#ECFDF5] text-[#065F46]'
-                                      : isWrongPick
-                                        ? 'border-[#EF4444] bg-[#FEF2F2] text-[#991B1B]'
-                                        : selected
-                                          ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
-                                          : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
-                                  }`}
-                                >
-                                  <span className="font-mono text-xs font-bold pt-0.5">
-                                    {opt.key}.
-                                  </span>
-                                  <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {current.remark && (
-                          <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-[#92400E]">
-                            <strong>Your remark:</strong> {current.remark}
-                          </p>
-                        )}
-
-                        {srsSession.revealed && (
-                          <div className="space-y-2 rounded-2xl border border-[#BFDBFE] bg-[#F8FBFF] p-4">
-                            <p className="font-mono text-xs font-bold text-[#1E3A8A]">
-                              Correct Answer: {current.correctAnswer || 'N/A'}
-                            </p>
-                            {current.question.solutionHtml?.trim() ? (
-                              <MathContent
-                                html={current.question.solutionHtml}
-                                className="text-sm"
-                              />
-                            ) : (
-                              <p className="text-xs text-[#475569]">
-                                Detailed solution is being added soon. Correct answer:{' '}
-                                <strong className="font-mono">{current.correctAnswer || 'N/A'}</strong>
-                              </p>
-                            )}
-                          </div>
-                        )}
+                <AnimatePresence mode="wait" initial={false}>
+                  {srsSession.index >= srsSession.items.length ? (
+                    <motion.div
+                      key="srs-complete"
+                      initial={{ opacity: 0, x: 40 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -40 }}
+                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      className="p-8 text-center space-y-4"
+                    >
+                      <CheckCircle2 className="mx-auto h-10 w-10 text-[#10B981]" aria-hidden="true" />
+                      <div>
+                        <h4 className="font-display text-lg font-bold text-[#0F172A]">
+                          Session Complete
+                        </h4>
+                        <p className="mt-1 text-sm text-[#64748B]">
+                          You reviewed {srsSession.reviewedCount} question
+                          {srsSession.reviewedCount === 1 ? '' : 's'}. Next due dates are saved.
+                        </p>
                       </div>
-
-                      <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-                        {!srsSession.revealed ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSrsSession((prev) => (prev ? { ...prev, revealed: true } : prev))
-                            }
-                            className="min-h-[46px] w-full rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                      <button
+                        type="button"
+                        onClick={() => setSrsSession(null)}
+                        className="min-h-[44px] rounded-2xl bg-[#2563EB] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                      >
+                        Done
+                      </button>
+                    </motion.div>
+                  ) : (
+                    (() => {
+                      const current = srsSession.items[srsSession.index];
+                      return (
+                        <motion.div
+                          key="srs-active"
+                          initial={{ opacity: 0, x: 24 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -40 }}
+                          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                          className="flex min-h-0 flex-1 flex-col"
+                        >
+                          <div
+                            ref={srsBodyRef}
+                            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 py-4"
                           >
-                            Reveal Answer &amp; Solution
-                          </button>
-                        ) : (
-                          <div className="space-y-2">
-                            {srsMasteredToast && (
-                              <p className="rounded-xl bg-[#ECFDF5] px-3 py-1.5 text-center text-xs font-semibold text-[#059669]">
-                                {srsMasteredToast}
-                              </p>
-                            )}
-                            <p className="text-center text-[11px] font-semibold text-[#64748B]">
-                              How well did you recall this question?
-                            </p>
-                            {(() => {
-                              const previewNow = Date.now();
-                              const againDays = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate).intervalDays;
-                              const hardDays = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate).intervalDays;
-                              const goodState = computeNextSrsState(current.srs, 'good', previewNow, targetExamDate);
-                              const easyState = computeNextSrsState(current.srs, 'easy', previewNow, targetExamDate);
-                              const goodAutoMaster = shouldAutoMasterSrs('good', goodState);
-                              const easyAutoMaster = shouldAutoMasterSrs('easy', easyState);
-
-                              return (
-                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleRateSrs('again')}
-                                    className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-center hover:bg-[#FEE2E2]"
-                                  >
-                                    <span className="block text-xs font-bold text-[#DC2626]">
-                                      Again · {formatSrsIntervalLabel(againDays)}
+                            <AnimatePresence mode="wait" initial={false}>
+                              <motion.div
+                                key={`${current.metaId}-${srsSession.index}`}
+                                initial={{ opacity: 0, x: 40 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                exit={{ opacity: 0, x: -40 }}
+                                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                                className="space-y-4 will-change-transform"
+                              >
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 font-bold text-[#2563EB]">
+                                    {current.subject}
+                                  </span>
+                                  <span className="font-semibold text-[#475569]">{current.chapter}</span>
+                                  {current.reasonTag && (
+                                    <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#DC2626]">
+                                      {current.reasonTag}
                                     </span>
-                                    <span className="font-mono text-[10px] text-[#991B1B]">Reset</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleRateSrs('hard')}
-                                    className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-center hover:bg-[#FEF3C7]"
-                                  >
-                                    <span className="block text-xs font-bold text-[#B45309]">
-                                      Hard · {formatSrsIntervalLabel(hardDays)}
-                                    </span>
-                                    <span className="font-mono text-[10px] text-[#92400E]">Tricky</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleRateSrs('good')}
-                                    className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-center hover:bg-[#DBEAFE]"
-                                  >
-                                    <span className="block text-xs font-bold text-[#2563EB]">
-                                      Good · {formatSrsIntervalLabel(goodState.intervalDays)}
-                                    </span>
-                                    <span className="font-mono text-[10px] text-[#1E3A8A]">
-                                      {goodAutoMaster ? 'Auto-master' : 'Solid'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleRateSrs('easy')}
-                                    className="rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-center hover:bg-[#D1FAE5]"
-                                  >
-                                    <span className="block text-xs font-bold text-[#059669]">
-                                      Easy · {formatSrsIntervalLabel(easyState.intervalDays)}
-                                    </span>
-                                    <span className="font-mono text-[10px] text-[#065F46]">
-                                      {easyAutoMaster ? 'Auto-master' : 'Confident'}
-                                    </span>
-                                  </button>
+                                  )}
                                 </div>
-                              );
-                            })()}
+
+                                <MathContent
+                                  html={current.question.questionHtml}
+                                  className="text-sm sm:text-base"
+                                />
+
+                                {current.question.options.length > 0 && (
+                                  <div className="space-y-2">
+                                    {current.question.options.map((opt) => {
+                                      const selected = srsSession.selectedOption === opt.key;
+                                      const isCorrect =
+                                        srsSession.revealed &&
+                                        opt.key.toLowerCase() === current.correctAnswer.toLowerCase();
+                                      const isWrongPick = srsSession.revealed && selected && !isCorrect;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          disabled={srsSession.revealed}
+                                          onClick={() =>
+                                            setSrsSession((prev) =>
+                                              prev ? { ...prev, selectedOption: opt.key } : prev
+                                            )
+                                          }
+                                          className={`flex w-full items-start gap-2.5 rounded-2xl border p-3 text-left text-sm transition-colors ${
+                                            isCorrect
+                                              ? 'border-[#10B981] bg-[#ECFDF5] text-[#065F46]'
+                                              : isWrongPick
+                                                ? 'border-[#EF4444] bg-[#FEF2F2] text-[#991B1B]'
+                                                : selected
+                                                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                                                  : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
+                                          }`}
+                                        >
+                                          <span className="font-mono text-xs font-bold pt-0.5">
+                                            {opt.key}.
+                                          </span>
+                                          <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {current.remark && (
+                                  <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-[#92400E]">
+                                    <strong>Your remark:</strong> {current.remark}
+                                  </p>
+                                )}
+
+                                {srsSession.revealed && (
+                                  <motion.div
+                                    initial={{ opacity: 0, y: 10 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                                    className="space-y-2 rounded-2xl border border-[#BFDBFE] bg-[#F8FBFF] p-4"
+                                  >
+                                    <p className="font-mono text-xs font-bold text-[#1E3A8A]">
+                                      Correct Answer: {current.correctAnswer || 'N/A'}
+                                    </p>
+                                    {current.question.solutionHtml?.trim() &&
+                                    !/^solution not provided\.?$/i.test(
+                                      current.question.solutionHtml.trim()
+                                    ) ? (
+                                      <MathContent
+                                        html={current.question.solutionHtml}
+                                        className="text-sm"
+                                      />
+                                    ) : (
+                                      <p className="text-xs text-[#475569]">
+                                        Detailed solution is being added soon. Correct answer:{' '}
+                                        <strong className="font-mono">{current.correctAnswer || 'N/A'}</strong>
+                                      </p>
+                                    )}
+                                  </motion.div>
+                                )}
+                              </motion.div>
+                            </AnimatePresence>
                           </div>
-                        )}
-                      </div>
-                    </>
-                  );
-                })()
-              )}
-            </div>
+
+                          <div className="shrink-0 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                            <AnimatePresence mode="wait" initial={false}>
+                              {!srsSession.revealed ? (
+                                <motion.div
+                                  key={`srs-reveal-${srsSession.index}`}
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  exit={{ opacity: 0, y: -6 }}
+                                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSrsSession((prev) =>
+                                        prev ? { ...prev, revealed: true } : prev
+                                      )
+                                    }
+                                    className="min-h-[46px] w-full rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                                  >
+                                    Reveal Answer &amp; Solution
+                                  </button>
+                                </motion.div>
+                              ) : (
+                                <motion.div
+                                  key={`srs-rate-${srsSession.index}`}
+                                  initial={{ opacity: 0, y: 8 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  exit={{ opacity: 0, y: -6 }}
+                                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                  className="space-y-2"
+                                >
+                                  {srsMasteredToast && (
+                                    <p className="rounded-xl bg-[#ECFDF5] px-3 py-1.5 text-center text-xs font-semibold text-[#059669]">
+                                      {srsMasteredToast}
+                                    </p>
+                                  )}
+                                  <p className="text-center text-[11px] font-semibold text-[#64748B]">
+                                    How well did you recall this question?
+                                  </p>
+                                  {(() => {
+                                    const previewNow = Date.now();
+                                    const againDays = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate).intervalDays;
+                                    const hardDays = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate).intervalDays;
+                                    const goodState = computeNextSrsState(current.srs, 'good', previewNow, targetExamDate);
+                                    const easyState = computeNextSrsState(current.srs, 'easy', previewNow, targetExamDate);
+                                    const goodAutoMaster = shouldAutoMasterSrs('good', goodState);
+                                    const easyAutoMaster = shouldAutoMasterSrs('easy', easyState);
+
+                                    return (
+                                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                        <button
+                                          type="button"
+                                          disabled={srsRatingBusy}
+                                          onClick={() => void handleRateSrs('again')}
+                                          className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-center transition-colors hover:bg-[#FEE2E2] disabled:opacity-60"
+                                        >
+                                          <span className="block text-xs font-bold text-[#DC2626]">
+                                            Again · {formatSrsIntervalLabel(againDays)}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-[#991B1B]">Reset</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={srsRatingBusy}
+                                          onClick={() => void handleRateSrs('hard')}
+                                          className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-center transition-colors hover:bg-[#FEF3C7] disabled:opacity-60"
+                                        >
+                                          <span className="block text-xs font-bold text-[#B45309]">
+                                            Hard · {formatSrsIntervalLabel(hardDays)}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-[#92400E]">Tricky</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={srsRatingBusy}
+                                          onClick={() => void handleRateSrs('good')}
+                                          className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-center transition-colors hover:bg-[#DBEAFE] disabled:opacity-60"
+                                        >
+                                          <span className="block text-xs font-bold text-[#2563EB]">
+                                            Good · {formatSrsIntervalLabel(goodState.intervalDays)}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-[#1E3A8A]">
+                                            {goodAutoMaster ? 'Auto-master' : 'Solid'}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={srsRatingBusy}
+                                          onClick={() => void handleRateSrs('easy')}
+                                          className="rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-center transition-colors hover:bg-[#D1FAE5] disabled:opacity-60"
+                                        >
+                                          <span className="block text-xs font-bold text-[#059669]">
+                                            Easy · {formatSrsIntervalLabel(easyState.intervalDays)}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-[#065F46]">
+                                            {easyAutoMaster ? 'Auto-master' : 'Confident'}
+                                          </span>
+                                        </button>
+                                      </div>
+                                    );
+                                  })()}
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        </motion.div>
+                      );
+                    })()
+                  )}
+                </AnimatePresence>
+              </div>
+            </MotionConfig>
           </div>,
           document.body
         )}
@@ -1595,7 +1687,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     {(
                       [
                         { id: 'all', label: 'All Mistakes' },
-                        { id: 'starred', label: 'Marked Only' },
+                        { id: 'starred', label: 'Starred Only' },
                         { id: 'wrong', label: 'Wrong Only' },
                         { id: 'unattempted', label: 'Left Only' },
                       ] as const
@@ -1608,7 +1700,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                         className={`min-h-[40px] rounded-2xl border px-3 text-xs font-semibold transition-colors ${
                           miniSource === opt.id
                             ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
-                            : 'border-[#E6ECF5] bg-white text-[#475569]'
+                            : 'border-slate-200 bg-white text-[#475569] hover:bg-slate-50'
                         }`}
                       >
                         {opt.label}

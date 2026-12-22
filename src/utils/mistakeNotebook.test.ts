@@ -252,32 +252,30 @@ test('createInitialSrsState and computeNextSrsState implement exam-optimized SM-
   assert.equal(initial.reps, 0);
   assert.equal(initial.dueAt, now + 1 * DAY);
 
-  // Good progression: 1 -> 3 -> 7 -> round(7*2.2)=15 -> min(30, round(15*2.2))=30
+  // Good progression: 3 -> 7 -> round(7*2.2)=15 -> min(30, round(15*2.2))=30
   const g1 = computeNextSrsState(undefined, 'good', now);
   assert.equal(g1.reps, 1);
-  assert.equal(g1.intervalDays, 1);
+  assert.equal(g1.intervalDays, 3);
   assert.equal(g1.easeFactor, 2.2);
   assert.equal(shouldAutoMasterSrs('good', g1), false);
 
   const g2 = computeNextSrsState(g1, 'good', now);
   assert.equal(g2.reps, 2);
-  assert.equal(g2.intervalDays, 3);
+  assert.equal(g2.intervalDays, 7);
+  assert.equal(shouldAutoMasterSrs('good', g2), false);
 
   const g3 = computeNextSrsState(g2, 'good', now);
   assert.equal(g3.reps, 3);
-  assert.equal(g3.intervalDays, 7);
+  assert.equal(g3.intervalDays, 15);
   assert.equal(shouldAutoMasterSrs('good', g3), true);
 
   const g4 = computeNextSrsState(g3, 'good', now);
   assert.equal(g4.reps, 4);
-  assert.equal(g4.intervalDays, 15);
-
-  const g5 = computeNextSrsState(g4, 'good', now);
-  assert.equal(g5.reps, 5);
-  assert.equal(g5.intervalDays, 30);
+  assert.equal(g4.intervalDays, 30);
 
   // Again resets reps to 0, intervalDays to 1, lowers easeFactor by 0.2 with 1.3 floor
-  const again = computeNextSrsState(g5, 'again', now);
+  const a1 = computeNextSrsState(undefined, 'again', now);
+  const again = computeNextSrsState(g4, 'again', now);
   assert.equal(again.reps, 0);
   assert.equal(again.intervalDays, 1);
   assert.equal(again.easeFactor, 2.0);
@@ -290,10 +288,10 @@ test('createInitialSrsState and computeNextSrsState implement exam-optimized SM-
   );
   assert.equal(floored.easeFactor, 1.3);
 
-  // Hard rating: reps=1 -> 2d, reps>1 -> min(30, round(interval * 1.2)), easeFactor - 0.15 (floor 1.3)
+  // Hard rating: reps=1 -> 1d, reps>1 -> min(30, round(interval * 1.2)), easeFactor - 0.15 (floor 1.3)
   const h1 = computeNextSrsState(undefined, 'hard', now);
   assert.equal(h1.reps, 1);
-  assert.equal(h1.intervalDays, 2);
+  assert.equal(h1.intervalDays, 1);
   assert.equal(h1.easeFactor, 2.05);
 
   const h2 = computeNextSrsState({ ...h1, intervalDays: 10 }, 'hard', now);
@@ -310,15 +308,20 @@ test('createInitialSrsState and computeNextSrsState implement exam-optimized SM-
   assert.equal(hFloor.intervalDays, 30);
   assert.equal(hFloor.easeFactor, 1.3);
 
-  // Easy rating: reps=1 -> 4d, reps>1 -> min(30, round(interval * ease * 1.3)), easeFactor + 0.15 (ceiling 2.8)
+  // Easy rating: reps=1 -> 5d, reps>1 -> min(30, round(interval * ease * 1.3)), easeFactor + 0.15 (ceiling 2.8)
   const e1 = computeNextSrsState(undefined, 'easy', now);
   assert.equal(e1.reps, 1);
-  assert.equal(e1.intervalDays, 4);
+  assert.equal(e1.intervalDays, 5);
   assert.equal(e1.easeFactor, 2.35);
+
+  // First-review monotonicity: Again <= Hard < Good < Easy (1 <= 1 < 3 < 5)
+  assert.ok(a1.intervalDays <= h1.intervalDays);
+  assert.ok(h1.intervalDays < g1.intervalDays);
+  assert.ok(g1.intervalDays < e1.intervalDays);
 
   const e2 = computeNextSrsState(e1, 'easy', now);
   assert.equal(e2.reps, 2);
-  assert.equal(e2.intervalDays, Math.min(30, Math.round(4 * 2.35 * 1.3)));
+  assert.equal(e2.intervalDays, Math.min(30, Math.round(5 * 2.35 * 1.3)));
   assert.equal(e2.easeFactor, 2.5);
 
   const eCeil = computeNextSrsState(

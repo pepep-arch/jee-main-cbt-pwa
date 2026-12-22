@@ -267,6 +267,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDismissFeedback,
 }) => {
   const [bottomTab, setBottomTab] = useState<BottomTab>(initialTab);
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [bottomTab]);
   const [testsMenuOpen, setTestsMenuOpen] = useState(false);
   const [testsSubView, setTestsSubView] = useState<TestsSubView>('pyqs');
   const [analysisView, setAnalysisView] = useState<AnalysisSubView>('overall');
@@ -949,7 +952,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           />
                         </div>
                         <p className="mt-2 text-[11px] font-medium text-[#64748B] tabular-nums">
-                          {sv.attempted}/{sv.totalQuestions} attempted · {sv.missedCount} missed
+                          {sv.attempted}/{sv.totalQuestions} attempted · {sv.wrongCount} wrong ·{' '}
+                          {sv.unattemptedCount} skipped
                         </p>
                       </motion.button>
                     );

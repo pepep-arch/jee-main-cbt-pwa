@@ -69,6 +69,8 @@ export interface CombinedSubjectView {
   accuracy: number;
   attempted: number;
   totalQuestions: number;
+  wrongCount: number;
+  unattemptedCount: number;
   missedCount: number;
   accuracyDelta: number | null;
   negativeLeak: SubjectNegativeLeakRow | null;
@@ -627,6 +629,8 @@ export function buildCombinedSubjectBreakdown(
     accCount: number;
     attempted: number;
     totalQuestions: number;
+    wrongCount: number;
+    unattemptedCount: number;
     missedCount: number;
     chapters: Map<
       string,
@@ -658,6 +662,8 @@ export function buildCombinedSubjectBreakdown(
         accCount: 0,
         attempted: 0,
         totalQuestions: 0,
+        wrongCount: 0,
+        unattemptedCount: 0,
         missedCount: 0,
         chapters: new Map(),
         topics: new Map(),
@@ -675,6 +681,8 @@ export function buildCombinedSubjectBreakdown(
     const att = s.correct + s.wrong + (s.partial ?? 0);
     e.attempted += att;
     e.totalQuestions += s.totalQuestions;
+    e.wrongCount += s.wrong;
+    e.unattemptedCount += s.unattempted;
     e.missedCount += s.wrong + s.unattempted;
     e.accWeightedSum += s.accuracy;
     e.accCount += 1;
@@ -738,6 +746,8 @@ export function buildCombinedSubjectBreakdown(
       const att = (s.correct ?? 0) + (s.wrong ?? 0);
       e.attempted += att;
       e.totalQuestions += att + (s.unattempted ?? 0);
+      e.wrongCount += s.wrong ?? 0;
+      e.unattemptedCount += s.unattempted ?? 0;
       e.missedCount += s.missedCount ?? (s.wrong ?? 0) + (s.unattempted ?? 0);
       e.accWeightedSum += s.accuracy;
       e.accCount += 1;
@@ -835,6 +845,8 @@ export function buildCombinedSubjectBreakdown(
       accuracy,
       attempted: e.attempted,
       totalQuestions: e.totalQuestions,
+      wrongCount: e.wrongCount,
+      unattemptedCount: Math.max(0, e.totalQuestions - e.attempted),
       missedCount: e.missedCount,
       accuracyDelta: deltaBySubject.get(subjLower) ?? null,
       negativeLeak: leakBySubject.get(subjLower) ?? null,

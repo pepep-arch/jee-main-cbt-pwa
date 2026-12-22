@@ -832,7 +832,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       ...(typeof q.negativeMarks === 'number' && Number.isFinite(q.negativeMarks)
         ? { negativeMarks: q.negativeMarks }
         : {}),
-      solutionHtml: String(q.solutionHtml || 'Solution not provided.'),
+      solutionHtml: String(q.solutionHtml ?? '').trim(),
     };
   });
 

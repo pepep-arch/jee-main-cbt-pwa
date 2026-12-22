@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Cloud,
   CloudCog,
+  Coffee,
   Database,
   Download,
   FileJson2,
@@ -561,20 +562,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <section className="app-card rounded-3xl p-5 space-y-4">
         <h2 className="font-display text-base font-bold text-[#0F172A]">Exam Experience</h2>
 
-        {/* Display Theme Switcher (Light | Dark | System) */}
+        {/* Display Theme Switcher (Light | Dark | Warm | System) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-[#0F172A]">Display Theme</span>
             <span className="text-[11px] font-medium text-[#64748B]">
               {prefs.themeMode === 'dark'
                 ? 'Dark Mode'
-                : prefs.themeMode === 'system'
-                  ? 'Matches Device'
-                  : 'Light Mode'}
+                : prefs.themeMode === 'warm'
+                  ? 'Warm Mode'
+                  : prefs.themeMode === 'system'
+                    ? 'Matches Device'
+                    : 'Light Mode'}
             </span>
           </div>
           <div
-            className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#EEF2F8] p-1"
+            className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#EEF2F8] p-1 sm:grid-cols-4"
             role="group"
             aria-label="Display theme"
           >
@@ -582,6 +585,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               [
                 { id: 'light', label: 'Light', Icon: Sun },
                 { id: 'dark', label: 'Dark', Icon: Moon },
+                { id: 'warm', label: 'Warm', Icon: Coffee },
                 { id: 'system', label: 'System', Icon: Monitor },
               ] as Array<{ id: ThemeMode; label: string; Icon: React.ComponentType<{ className?: string }> }>
             ).map(({ id, label, Icon }) => {

@@ -1107,7 +1107,7 @@ export default function App() {
       }
     }
 
-    const activeSubject = paperSubjects[0] ?? paper.questions[0]?.subject ?? 'General';
+    const activeSubject = paper.questions[0]?.subject ?? paperSubjects[0] ?? 'General';
     const allowCalculator = Boolean(
       timerConfig?.allowCalculator ?? paper.allowCalculator ?? false
     );
@@ -1525,6 +1525,10 @@ export default function App() {
           mistakeMeta={mistakeMeta}
           onSaveMistakeMeta={handleSaveMistakeMeta}
           onExamSubmitted={(attempt) => void handleExamSubmitted(attempt)}
+          onSaveAndExit={() => {
+            void refreshAllFromDB();
+            navigateBackToDashboard();
+          }}
           backBlockedTick={examBackBlockedTick}
           onOpenBugReport={(ctx) => setBugReportContext({ view: 'exam', ...ctx })}
         />

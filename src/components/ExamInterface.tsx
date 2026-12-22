@@ -14,6 +14,7 @@ import {
   Keyboard,
   LayoutGrid,
   Lock,
+  LogOut,
   Pause,
   PenTool,
   Play,
@@ -98,6 +99,7 @@ interface ExamInterfaceProps {
   mistakeMeta?: MistakeMeta[];
   onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
   onExamSubmitted: (attempt: ExamAttempt) => void;
+  onSaveAndExit?: () => void;
   backBlockedTick?: number;
   onOpenBugReport?: (ctx: {
     testId: string;
@@ -116,6 +118,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   mistakeMeta = [],
   onSaveMistakeMeta,
   onExamSubmitted,
+  onSaveAndExit,
   backBlockedTick = 0,
   onOpenBugReport,
 }) => {
@@ -125,12 +128,23 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
   const hasSubjects = paperSubjects.length > 0;
 
-  const [session, setSession] = useState<InProgressExam>(() => ({
-    ...initialSession,
-    remainingSeconds: isUntimed
-      ? 0
-      : computeRemainingSeconds(initialSession.startedAt, initialSession.durationSeconds),
-  }));
+  const [session, setSession] = useState<InProgressExam>(() => {
+    const firstQ = paper.questions[initialSession.currentQuestionIndex] ?? paper.questions[0];
+    const hasAnyAnswer = Object.values(initialSession.questionStates).some(
+      (st) => Boolean(st.selectedAnswer) || st.activeTimeSeconds > 0
+    );
+    const resolvedActiveSubject =
+      initialSession.currentQuestionIndex === 0 && !hasAnyAnswer && firstQ?.subject
+        ? firstQ.subject
+        : initialSession.activeSubject;
+    return {
+      ...initialSession,
+      activeSubject: resolvedActiveSubject,
+      remainingSeconds: isUntimed
+        ? 0
+        : computeRemainingSeconds(initialSession.startedAt, initialSession.durationSeconds),
+    };
+  });
   const [draftAnswer, setDraftAnswer] = useState<string>(() => {
     const q = paper.questions[initialSession.currentQuestionIndex] ?? paper.questions[0];
     return q ? sanitizeSavedAnswer(initialSession.questionStates[q.id]?.selectedAnswer, q.type) : '';
@@ -1621,12 +1635,19 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             >
               A−
             </button>
-            <span
-              className="border-x border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 tabular-nums"
+            <button
+              type="button"
+              onClick={() => {
+                setFontScale('md');
+                saveExamFontScale('md');
+              }}
+              aria-label={`Text size ${fontMeta.label}. Click to reset to 100%`}
+              title="Reset text size to 100%"
               aria-live="polite"
+              className="border-x border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 tabular-nums transition-colors hover:bg-slate-100 hover:text-slate-900"
             >
               {fontMeta.label}
-            </span>
+            </button>
             <button
               type="button"
               onClick={() => handleStepFont(1)}
@@ -1668,7 +1689,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               <button
                 type="button"
                 aria-pressed={isBookmarked}
-                title="Bookmark for Revision (saved to Mistakes → Marked)"
+                title="Bookmark for Revision (saved to Mistakes → Starred)"
                 onClick={() => {
                   void onSaveMistakeMeta({
                     metaId,
@@ -1694,9 +1715,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   aria-hidden="true"
                 />
                 <span className="hidden sm:inline">
-                  {isBookmarked ? 'Bookmarked' : 'Bookmark for Revision'}
+                  {isBookmarked ? 'Starred' : 'Bookmark for Revision'}
                 </span>
-                <span className="sm:hidden">{isBookmarked ? 'Saved' : 'Save'}</span>
+                <span className="sm:hidden">{isBookmarked ? 'Starred' : 'Star'}</span>
               </button>
             );
           })()}
@@ -2362,14 +2383,35 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             <p className="mt-1 text-xs text-slate-600">
               Your stopwatch and active question timer are frozen. Progress is saved on this device.
             </p>
-            <button
-              type="button"
-              onClick={toggleUntimedPause}
-              className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#172D6E]"
-            >
-              <Play className="h-4 w-4" aria-hidden="true" />
-              Resume Practice
-            </button>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={toggleUntimedPause}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#172D6E]"
+              >
+                <Play className="h-4 w-4" aria-hidden="true" />
+                Resume Practice
+              </button>
+              {onSaveAndExit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const snap = buildMergedSessionSnapshot(sessionRef.current, Date.now());
+                    void saveInProgressExam({
+                      ...snap,
+                      pausedAt: snap.pausedAt ?? Date.now(),
+                      lastSavedAt: Date.now(),
+                    }).finally(() => {
+                      onSaveAndExit();
+                    });
+                  }}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Save &amp; Exit
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
