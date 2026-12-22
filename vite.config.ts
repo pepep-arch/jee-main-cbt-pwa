@@ -5,12 +5,29 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
     plugins: [
+      {
+        name: 'noop-dev-pwa-entry',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if (req.url && req.url.startsWith('/@vite-plugin-pwa/pwa-entry-point-loaded')) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end('export default function registerDevSW() {}\n');
+              return;
+            }
+            next();
+          });
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
+        disable: command === 'serve',
         registerType: 'prompt',
         includeAssets: [
           'icon.svg',

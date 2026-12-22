@@ -6,24 +6,40 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 import { pwaUpdateController } from './utils/pwaUpdate';
 
-// Register offline-first Service Worker without reloading during an active exam.
-// New deployments stay waiting until after exam submission or the next launch.
+// Register offline-first Service Worker only in production builds so dev HMR-less
+// preview never runs a stale dev SW. In dev, unregister any leftover SW automatically.
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  const updateSW = registerSW({
-    immediate: true,
-    onNeedRefresh() {
-      pwaUpdateController.notifyNeedRefresh();
-    },
-    onNeedReload() {
-      pwaUpdateController.notifyNeedReload();
-    },
-    onRegisteredSW(_swUrl, registration) {
-      if (registration?.waiting) {
-        pwaUpdateController.notifyWaitingOnLaunch();
-      }
-    },
-  });
-  pwaUpdateController.setUpdateServiceWorker(() => updateSW(true));
+  if (import.meta.env.PROD) {
+    const updateSW = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        pwaUpdateController.notifyNeedRefresh();
+      },
+      onNeedReload() {
+        pwaUpdateController.notifyNeedReload();
+      },
+      onRegisteredSW(_swUrl, registration) {
+        if (registration?.waiting) {
+          pwaUpdateController.notifyWaitingOnLaunch();
+        }
+      },
+    });
+    pwaUpdateController.setUpdateServiceWorker(() => updateSW(true));
+  } else {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        for (const reg of regs) {
+          const url = reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+          if (url.includes('dev-sw') || url.includes('sw.js')) {
+            void reg.unregister();
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore SW cleanup errors in restricted browser contexts
+      });
+  }
 }
 
 createRoot(document.getElementById('root')!).render(
