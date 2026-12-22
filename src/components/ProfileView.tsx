@@ -51,7 +51,7 @@ import {
   loadExamFontScale,
   saveExamFontScale,
 } from '../utils/examPrefs';
-import { friendlyAuthError } from '../utils/cloudSync';
+import { friendlyAuthError, sendPasswordReset } from '../utils/cloudSync';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { scrollFieldIntoViewOnFocus, useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
@@ -196,7 +196,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [draftPassword, setDraftPassword] = useState('');
   const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authResetMessage, setAuthResetMessage] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
   const [draftTargetExam, setDraftTargetExam] = useState<TargetExamType>(prefs.targetExam);
   const [draftTargetYear, setDraftTargetYear] = useState(prefs.targetYear);
   const [draftTargetScore, setDraftTargetScore] = useState(prefs.targetScore);
@@ -248,6 +250,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setDraftEmail(prefs.email);
     setDraftPassword('');
     setAuthError(null);
+    setAuthResetMessage(null);
     setSheet('cloud_auth');
   };
 
@@ -339,6 +342,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleCloudFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthResetMessage(null);
     const cleanEmail = draftEmail.trim();
     const cleanUser = sanitizeUsername(draftUsername || cleanEmail.split('@')[0] || 'jee_aspirant');
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -373,8 +377,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const handleForgotPassword = async () => {
+    setAuthError(null);
+    setAuthResetMessage(null);
+    const cleanEmail = draftEmail.trim();
+    if (!cleanEmail) {
+      setAuthError('Enter your email address above first.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setAuthError('Enter a valid email address.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await sendPasswordReset(cleanEmail);
+      setAuthResetMessage('Password reset link sent. Check your inbox (and spam folder).');
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   const handleGoogleClick = async () => {
     setAuthError(null);
+    setAuthResetMessage(null);
     setAuthBusy(true);
     try {
       await onGoogleSignIn();
@@ -1127,6 +1155,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         onClick={() => {
                           setAuthMode('signup');
                           setAuthError(null);
+                          setAuthResetMessage(null);
                         }}
                         className={`min-h-[38px] rounded-lg py-1.5 text-xs font-semibold ${
                           authMode === 'signup'
@@ -1141,6 +1170,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         onClick={() => {
                           setAuthMode('login');
                           setAuthError(null);
+                          setAuthResetMessage(null);
                         }}
                         className={`min-h-[38px] rounded-lg py-1.5 text-xs font-semibold ${
                           authMode === 'login'
@@ -1195,23 +1225,49 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       />
                     </label>
 
-                    <label className="block text-xs font-semibold text-[#64748B]">
-                      Password
-                      <input
-                        type="password"
-                        required
-                        autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
-                        value={draftPassword}
-                        onFocus={scrollFieldIntoViewOnFocus}
-                        onChange={(e) => setDraftPassword(e.target.value)}
-                        placeholder="At least 6 characters"
-                        className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A]"
-                      />
-                    </label>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#64748B]">
+                        Password
+                        <input
+                          type="password"
+                          required
+                          autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                          value={draftPassword}
+                          onFocus={scrollFieldIntoViewOnFocus}
+                          onChange={(e) => setDraftPassword(e.target.value)}
+                          placeholder="At least 6 characters"
+                          className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A]"
+                        />
+                      </label>
+                      {authMode === 'login' && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={authBusy || resetBusy}
+                            onClick={() => void handleForgotPassword()}
+                            className="text-xs font-medium text-[#2563EB] transition-colors hover:text-[#1D4ED8] hover:underline disabled:opacity-50"
+                          >
+                            {resetBusy ? 'Sending reset link...' : 'Forgot password?'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
                     {authError && (
-                      <p className="rounded-xl bg-[#FEF2F2] p-2.5 text-xs font-medium text-[#DC2626]">
+                      <p
+                        role="alert"
+                        className="rounded-xl bg-[#FEF2F2] p-2.5 text-xs font-medium text-[#DC2626]"
+                      >
                         {authError}
+                      </p>
+                    )}
+
+                    {authResetMessage && (
+                      <p
+                        role="status"
+                        className="rounded-xl bg-[#ECFDF5] p-2.5 text-xs font-medium text-[#047857]"
+                      >
+                        {authResetMessage}
                       </p>
                     )}
 

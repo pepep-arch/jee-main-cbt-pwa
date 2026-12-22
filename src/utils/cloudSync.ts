@@ -1,6 +1,7 @@
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -206,7 +207,7 @@ export function friendlyAuthError(err: unknown): string {
   if (msg.includes('auth/weak-password')) {
     return 'Password should be at least 6 characters long.';
   }
-  if (msg.includes('auth/invalid-email')) {
+  if (msg.includes('auth/invalid-email') || msg.includes('auth/missing-email')) {
     return 'Please enter a valid email address.';
   }
   if (msg.includes('auth/operation-not-allowed')) {
@@ -263,6 +264,22 @@ export async function signInWithEmailPassword(params: {
 
 export async function sendVerificationEmailToUser(user: User): Promise<void> {
   await sendEmailVerification(user);
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+  } catch (err) {
+    const codeMsg = err instanceof Error ? err.message : String(err);
+    if (codeMsg.includes('auth/user-not-found')) {
+      throw new Error('No account was found with this email address.');
+    }
+    throw new Error(friendlyAuthError(err));
+  }
 }
 
 export async function signOutFromBackup(): Promise<void> {
