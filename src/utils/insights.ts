@@ -182,10 +182,15 @@ export function deriveAttemptSubjectOrder(attempt: ExamAttempt): string[] {
     const visits = row.visitTelemetry?.visits;
     const steps = row.visitTelemetry?.globalVisitSteps;
     if (visits && visits.length > 0) {
-      const firstEntered = Math.min(...visits.map((v) => v.enteredAtSec));
-      visitedCandidates.push({ subject: row.subject, sortKey: firstEntered });
+      const finiteEntered = visits.map((v) => v.enteredAtSec).filter(Number.isFinite);
+      if (finiteEntered.length > 0) {
+        visitedCandidates.push({ subject: row.subject, sortKey: Math.min(...finiteEntered) });
+      }
     } else if (steps && steps.length > 0) {
-      visitedCandidates.push({ subject: row.subject, sortKey: Math.min(...steps) });
+      const finiteSteps = steps.filter(Number.isFinite);
+      if (finiteSteps.length > 0) {
+        visitedCandidates.push({ subject: row.subject, sortKey: Math.min(...finiteSteps) });
+      }
     }
   }
   if (visitedCandidates.length > 0) {

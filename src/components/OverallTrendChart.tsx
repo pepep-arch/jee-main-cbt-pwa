@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import type { CombinedTrendPoint } from '../utils/offlineAnalysis';
 
 interface OverallTrendChartProps {
@@ -28,6 +28,9 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   targetScore,
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const gradIdPrefix = useId().replace(/:/g, '');
+  const scoreGradId = `${gradIdPrefix}-score`;
+  const accGradId = `${gradIdPrefix}-acc`;
 
   const width = 560;
   const height = 210;
@@ -61,15 +64,16 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
 
   const goalScore =
     typeof targetScore === 'number' && Number.isFinite(targetScore) && targetScore > 0
-      ? Math.min(300, Math.round(targetScore))
+      ? Math.min(360, Math.round(targetScore))
       : null;
   const referenceMaxMarks =
     points.length > 0 && points[points.length - 1].maxMarks > 0
       ? points[points.length - 1].maxMarks
       : 300;
+  const goalExceedsPaper = goalScore !== null && goalScore > referenceMaxMarks;
   const goalPct =
-    goalScore !== null
-      ? Math.max(0, Math.min(100, (goalScore / Math.max(goalScore, referenceMaxMarks)) * 100))
+    goalScore !== null && !goalExceedsPaper
+      ? Math.max(0, Math.min(100, (goalScore / referenceMaxMarks) * 100))
       : null;
   const goalY = goalPct !== null ? yFor(goalPct) : null;
   const goalLabelText =
@@ -116,11 +120,11 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
               aria-label={`Score and accuracy trend across ${points.length} tests${goalScore ? ` with target score goal ${goalScore}` : ''}`}
             >
               <defs>
-                <linearGradient id="scoreAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id={scoreGradId} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#2563EB" stopOpacity="0.18" />
                   <stop offset="100%" stopColor="#2563EB" stopOpacity="0.01" />
                 </linearGradient>
-                <linearGradient id="accAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id={accGradId} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#10B981" stopOpacity="0.2" />
                   <stop offset="100%" stopColor="#10B981" stopOpacity="0.01" />
                 </linearGradient>
@@ -191,8 +195,8 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                 />
               )}
 
-              {scoreArea && <path d={scoreArea} fill="url(#scoreAreaGrad)" />}
-              {accArea && <path d={accArea} fill="url(#accAreaGrad)" />}
+              {scoreArea && <path d={scoreArea} fill={`url(#${scoreGradId})`} />}
+              {accArea && <path d={accArea} fill={`url(#${accGradId})`} />}
 
               {points.length > 1 && (
                 <>
@@ -205,7 +209,8 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                 const x = xFor(i);
                 const scoreY = yFor(p.scorePercent);
                 const accY = yFor(p.accuracy);
-                const showLabel = points.length <= 8 || i === 0 || i === points.length - 1 || i % 2 === 0;
+                const labelStep = points.length > 16 ? Math.ceil(points.length / 8) : points.length > 8 ? 2 : 1;
+                const showLabel = i === 0 || i === points.length - 1 || i % labelStep === 0;
                 const isSingle = points.length === 1;
                 return (
                   <g
@@ -357,7 +362,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
           {goalScore !== null && (
             <span className="inline-flex items-center gap-1.5 text-[#D97706]">
               <span className="h-0 w-3.5 border-t-2 border-dashed border-[#D97706]" />
-              Goal ({goalScore})
+              Goal ({goalScore}{goalExceedsPaper ? ` > ${referenceMaxMarks} max` : ''})
             </span>
           )}
         </div>

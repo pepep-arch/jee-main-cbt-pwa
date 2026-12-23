@@ -118,6 +118,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
       if (sortBy === 'time_total') return b.activeTimeSeconds - a.activeTimeSeconds || a.accuracy - b.accuracy;
       if (sortBy === 'time_avg') return b.avgTimePerQuestionSec - a.avgTimePerQuestionSec || a.accuracy - b.accuracy;
       if (sortBy === 'wrong') return b.wrong - a.wrong || a.accuracy - b.accuracy;
+      const aAtt = a.correct + a.wrong + a.partial;
+      const bAtt = b.correct + b.wrong + b.partial;
+      if ((aAtt > 0) !== (bAtt > 0)) return aAtt > 0 ? -1 : 1;
       return a.accuracy - b.accuracy || b.wrong - a.wrong || b.activeTimeSeconds - a.activeTimeSeconds;
     });
   }, [analytics.chapterRows, safeSubject, bandFilter, sortBy, query]);
@@ -141,6 +144,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
       if (sortBy === 'time_total') return b.activeTimeSeconds - a.activeTimeSeconds || a.accuracy - b.accuracy;
       if (sortBy === 'time_avg') return b.avgTimePerQuestionSec - a.avgTimePerQuestionSec || a.accuracy - b.accuracy;
       if (sortBy === 'wrong') return b.wrong - a.wrong || a.accuracy - b.accuracy;
+      const aAtt = a.correct + a.wrong + a.partial;
+      const bAtt = b.correct + b.wrong + b.partial;
+      if ((aAtt > 0) !== (bAtt > 0)) return aAtt > 0 ? -1 : 1;
       return a.accuracy - b.accuracy || b.wrong - a.wrong || b.activeTimeSeconds - a.activeTimeSeconds;
     });
   }, [analytics.topicRows, safeSubject, bandFilter, sortBy, query]);
@@ -156,7 +162,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
           ? 'topics'
           : 'chapters';
 
-  const weakCount = analytics.chapterRows.filter((c) => c.band === 'weak').length;
+  const weakCount = filterRowsBySubject(analytics.chapterRows, safeSubject).filter(
+    (c) => c.band === 'weak'
+  ).length;
   const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
   return (

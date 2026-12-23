@@ -36,28 +36,47 @@ function wrapText(
   maxLines: number
 ): string[] {
   const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [text];
   const lines: string[] = [];
   let current = '';
-  for (const word of words) {
+  let idx = 0;
+
+  while (idx < words.length) {
+    const word = words[idx];
     const candidate = current ? `${current} ${word}` : word;
     if (ctx.measureText(candidate).width <= maxWidth) {
       current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = word;
-      if (lines.length === maxLines - 1) break;
+      idx += 1;
+      continue;
     }
-  }
-  if (current && lines.length < maxLines) {
-    let tail = current;
-    if (words.join(' ').length > [...lines, tail].join(' ').length) {
-      while (tail.length > 1 && ctx.measureText(`${tail}…`).width > maxWidth) {
-        tail = tail.slice(0, -1);
+
+    if (lines.length === maxLines - 1) {
+      // On the last allowed line, truncate the remaining text with an ellipsis
+      const rest = [current, ...words.slice(idx)].filter(Boolean).join(' ');
+      let clipped = rest;
+      while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+        clipped = clipped.slice(0, -1);
       }
-      tail = `${tail}…`;
+      lines.push(`${clipped.trimEnd()}…`);
+      return lines;
     }
-    lines.push(tail);
+
+    if (current) {
+      lines.push(current);
+      current = word;
+      idx += 1;
+    } else {
+      let chunk = word;
+      while (chunk.length > 1 && ctx.measureText(`${chunk}…`).width > maxWidth) {
+        chunk = chunk.slice(0, -1);
+      }
+      lines.push(`${chunk}…`);
+      idx += 1;
+      current = '';
+    }
   }
+
+  if (current) lines.push(current);
   return lines.length > 0 ? lines : [text];
 }
 
@@ -242,19 +261,27 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
     ctx.fillText('Single-section attempt recorded.', cardX + 52, barY + 10);
   } else {
     for (const s of visibleSubjects) {
+      const rightLabel = `${s.score}/${s.maxMarks}  ·  ${s.accuracy.toFixed(0)}%`;
+      ctx.font = '700 20px system-ui, -apple-system, sans-serif';
+      const rightW = ctx.measureText(rightLabel).width;
+
       ctx.fillStyle = '#0F172A';
       ctx.font = '700 22px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(s.subject, cardX + 52, barY);
+      const maxSubjectW = Math.max(80, cardW - 104 - rightW - 24);
+      let subjLabel = s.subject;
+      if (ctx.measureText(subjLabel).width > maxSubjectW) {
+        while (subjLabel.length > 1 && ctx.measureText(`${subjLabel}…`).width > maxSubjectW) {
+          subjLabel = subjLabel.slice(0, -1);
+        }
+        subjLabel = `${subjLabel.trimEnd()}…`;
+      }
+      ctx.fillText(subjLabel, cardX + 52, barY);
 
       ctx.textAlign = 'right';
       ctx.fillStyle = '#334155';
       ctx.font = '700 20px system-ui, -apple-system, sans-serif';
-      ctx.fillText(
-        `${s.score}/${s.maxMarks}  ·  ${s.accuracy.toFixed(0)}%`,
-        cardX + cardW - 52,
-        barY
-      );
+      ctx.fillText(rightLabel, cardX + cardW - 52, barY);
 
       // Bar track
       const trackW = cardW - 104;
@@ -265,7 +292,7 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
       if (s.accuracy > 0) {
         const fillPct = Math.max(0.03, Math.min(1, s.accuracy / 100));
         drawRoundedRect(ctx, cardX + 52, barY + 16, trackW * fillPct, 20, 10);
-        ctx.fillStyle = s.accuracy >= 70 ? '#10B981' : s.accuracy >= 45 ? '#F59E0B' : '#EF4444';
+        ctx.fillStyle = s.accuracy >= 75 ? '#10B981' : s.accuracy >= 50 ? '#F59E0B' : '#EF4444';
         ctx.fill();
       }
 

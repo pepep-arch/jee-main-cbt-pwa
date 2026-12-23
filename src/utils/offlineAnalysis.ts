@@ -300,17 +300,31 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
           ? q.id.trim()
           : `Q${qNo}`;
     const rawStatus = String(q.status ?? '').trim().toLowerCase();
-    let status: QuestionResultStatus = 'wrong';
+    let status: QuestionResultStatus = 'unattempted';
     if (rawStatus === 'correct' || rawStatus === 'right') status = 'correct';
-    else if (
+    else if (rawStatus === 'partial') {
+      status = 'partial';
+    } else if (
+      rawStatus === 'wrong' ||
+      rawStatus === 'incorrect' ||
+      rawStatus === 'negative'
+    ) {
+      status = 'wrong';
+    } else if (
       rawStatus === 'unattempted' ||
+      rawStatus === 'unanswered' ||
+      rawStatus === 'not answered' ||
+      rawStatus === 'not_answered' ||
+      rawStatus === 'not_attempted' ||
       rawStatus === 'left' ||
       rawStatus === 'skipped' ||
-      rawStatus === 'not_attempted'
+      rawStatus === 'blank' ||
+      rawStatus === 'omitted' ||
+      rawStatus === 'na' ||
+      rawStatus === 'n/a' ||
+      rawStatus === ''
     ) {
       status = 'unattempted';
-    } else if (rawStatus === 'partial') {
-      status = 'partial';
     }
     const rawType = String(q.type ?? '').trim().toUpperCase();
     const type: QuestionType =
@@ -464,7 +478,10 @@ export function buildCombinedTrendPoints(
 
   if (filter === 'all' || filter === 'cbt') {
     for (const a of attempts) {
-      const pct = a.maxMarks > 0 ? clampPercent((a.totalScore / a.maxMarks) * 100) : 0;
+      const pct =
+        a.maxMarks > 0
+          ? Math.max(-100, Math.min(100, Number(((a.totalScore / a.maxMarks) * 100).toFixed(1))))
+          : 0;
       points.push({
         id: a.attemptId,
         source: 'cbt',
@@ -480,7 +497,10 @@ export function buildCombinedTrendPoints(
 
   if (filter === 'all' || filter === 'offline') {
     for (const o of offlineAnalyses) {
-      const pct = o.maxMarks > 0 ? clampPercent((o.totalScore / o.maxMarks) * 100) : 0;
+      const pct =
+        o.maxMarks > 0
+          ? Math.max(-100, Math.min(100, Number(((o.totalScore / o.maxMarks) * 100).toFixed(1))))
+          : 0;
       points.push({
         id: o.id,
         source: 'offline',
@@ -645,12 +665,19 @@ export function buildCombinedSubjectBreakdown(
       }
     >;
     topics: Map<string, { label: string; chapter?: string; accSum: number; count: number; attempted: number }>;
-    weakTopics: Set<string>;
+    weakTopics: Map<string, string>;
+  };
+
+  const normalizeSubjectDisplay = (raw: string): string => {
+    const clean = raw.trim() || 'General';
+    const lower = clean.toLowerCase();
+    if (lower === 'maths' || lower === 'math' || lower === 'mathematics') return 'Mathematics';
+    return clean;
   };
 
   const map = new Map<string, SubjectAcc>();
   const ensure = (subject: string): SubjectAcc => {
-    const clean = subject.trim() || 'General';
+    const clean = normalizeSubjectDisplay(subject);
     const key = clean.toLowerCase();
     let entry = map.get(key);
     if (!entry) {
@@ -667,11 +694,17 @@ export function buildCombinedSubjectBreakdown(
         missedCount: 0,
         chapters: new Map(),
         topics: new Map(),
-        weakTopics: new Set(),
+        weakTopics: new Map(),
       };
       map.set(key, entry);
     }
     return entry;
+  };
+
+  const addWeakTopic = (entry: SubjectAcc, rawTopic: string) => {
+    const k = normalizeChapterKey(rawTopic);
+    const prev = entry.weakTopics.get(k);
+    entry.weakTopics.set(k, prev ? pickPreferredChapterLabel(prev, rawTopic) : rawTopic);
   };
 
   for (const s of cbt.subjectRows) {
@@ -684,19 +717,25 @@ export function buildCombinedSubjectBreakdown(
     e.wrongCount += s.wrong;
     e.unattemptedCount += s.unattempted;
     e.missedCount += s.wrong + s.unattempted;
-    e.accWeightedSum += s.accuracy;
-    e.accCount += 1;
+    if (att > 0) {
+      e.accWeightedSum += s.accuracy * att;
+      e.accCount += att;
+    }
   }
 
   for (const ch of cbt.chapterRows) {
     const e = ensure(ch.subject);
     const k = ch.normalizedKey || normalizeChapterKey(ch.chapter);
+    const att = ch.correct + ch.wrong + ch.partial;
+    const w = att > 0 ? att : 0;
     const existing = e.chapters.get(k);
     if (existing) {
       existing.label = pickPreferredChapterLabel(existing.label, ch.chapter);
-      existing.accSum += ch.accuracy;
-      existing.count += 1;
-      existing.attempted += ch.correct + ch.wrong + ch.partial;
+      if (w > 0) {
+        existing.accSum += ch.accuracy * w;
+        existing.count += w;
+      }
+      existing.attempted += att;
       existing.score += ch.score;
       existing.maxMarks += ch.maxMarks;
       if (existing.accuracyDelta === null && ch.accuracyDelta !== null) {
@@ -705,9 +744,9 @@ export function buildCombinedSubjectBreakdown(
     } else {
       e.chapters.set(k, {
         label: ch.chapter,
-        accSum: ch.accuracy,
-        count: 1,
-        attempted: ch.correct + ch.wrong + ch.partial,
+        accSum: w > 0 ? ch.accuracy * w : 0,
+        count: w,
+        attempted: att,
         score: ch.score,
         maxMarks: ch.maxMarks,
         accuracyDelta: ch.accuracyDelta,
@@ -718,23 +757,27 @@ export function buildCombinedSubjectBreakdown(
   for (const tp of cbt.topicRows) {
     const e = ensure(tp.subject);
     const k = normalizeChapterKey(tp.topic);
+    const att = tp.correct + tp.wrong + tp.partial;
+    const w = att > 0 ? att : 0;
     const existing = e.topics.get(k);
     if (existing) {
       existing.label = pickPreferredChapterLabel(existing.label, tp.topic);
-      existing.accSum += tp.accuracy;
-      existing.count += 1;
-      existing.attempted += tp.correct + tp.wrong + tp.partial;
+      if (w > 0) {
+        existing.accSum += tp.accuracy * w;
+        existing.count += w;
+      }
+      existing.attempted += att;
     } else {
       e.topics.set(k, {
         label: tp.topic,
         chapter: tp.chapter,
-        accSum: tp.accuracy,
-        count: 1,
-        attempted: tp.correct + tp.wrong + tp.partial,
+        accSum: w > 0 ? tp.accuracy * w : 0,
+        count: w,
+        attempted: att,
       });
     }
     if (tp.accuracy < 65 && (tp.wrong > 0 || tp.unattempted > 0)) {
-      e.weakTopics.add(tp.topic);
+      addWeakTopic(e, tp.topic);
     }
   }
 
@@ -749,27 +792,31 @@ export function buildCombinedSubjectBreakdown(
       e.wrongCount += s.wrong ?? 0;
       e.unattemptedCount += s.unattempted ?? 0;
       e.missedCount += s.missedCount ?? (s.wrong ?? 0) + (s.unattempted ?? 0);
-      e.accWeightedSum += s.accuracy;
-      e.accCount += 1;
+      if (att > 0) {
+        e.accWeightedSum += s.accuracy * att;
+        e.accCount += att;
+      }
     }
 
     for (const ch of off.chapters) {
       const e = ensure(ch.subject);
       const k = normalizeChapterKey(ch.chapter);
+      const att = (ch.correct ?? 0) + (ch.wrong ?? 0);
+      const w = att > 0 ? att : 1;
       const existing = e.chapters.get(k);
       if (existing) {
         existing.label = pickPreferredChapterLabel(existing.label, ch.chapter);
-        existing.accSum += ch.accuracy;
-        existing.count += 1;
-        existing.attempted += (ch.correct ?? 0) + (ch.wrong ?? 0);
+        existing.accSum += ch.accuracy * w;
+        existing.count += w;
+        existing.attempted += att;
         existing.score += ch.score ?? 0;
         existing.maxMarks += ch.maxMarks ?? 0;
       } else {
         e.chapters.set(k, {
           label: ch.chapter,
-          accSum: ch.accuracy,
-          count: 1,
-          attempted: (ch.correct ?? 0) + (ch.wrong ?? 0),
+          accSum: ch.accuracy * w,
+          count: w,
+          attempted: att,
           score: ch.score ?? 0,
           maxMarks: ch.maxMarks ?? 0,
           accuracyDelta: null,
@@ -796,21 +843,25 @@ export function buildCombinedSubjectBreakdown(
         });
       }
       if (tp.missed || tp.accuracy < 65) {
-        e.weakTopics.add(tp.topic);
+        addWeakTopic(e, tp.topic);
       }
     }
 
     for (const mt of off.missedTopics) {
       const e = ensure(mt.subject);
-      e.weakTopics.add(mt.topic);
+      addWeakTopic(e, mt.topic);
     }
   }
+
+  const quadrantsLower = new Map(
+    Object.entries(cbt.quadrantsBySubject).map(([k, v]) => [normalizeSubjectDisplay(k).toLowerCase(), v])
+  );
 
   const result = Array.from(map.values()).map((e) => {
     const accuracy = e.accCount > 0 ? clampPercent(e.accWeightedSum / e.accCount) : 0;
     const chapters: CombinedMasteryBar[] = Array.from(e.chapters.values())
       .map((c) => {
-        const avgAcc = clampPercent(c.accSum / c.count);
+        const avgAcc = c.count > 0 ? clampPercent(c.accSum / c.count) : 0;
         return {
           label: c.label,
           subject: e.subject,
@@ -825,7 +876,7 @@ export function buildCombinedSubjectBreakdown(
 
     const topics: CombinedMasteryBar[] = Array.from(e.topics.values())
       .map((t) => {
-        const avgAcc = clampPercent(t.accSum / t.count);
+        const avgAcc = t.count > 0 ? clampPercent(t.accSum / t.count) : 0;
         return {
           label: t.label,
           subject: e.subject,
@@ -850,10 +901,10 @@ export function buildCombinedSubjectBreakdown(
       missedCount: e.missedCount,
       accuracyDelta: deltaBySubject.get(subjLower) ?? null,
       negativeLeak: leakBySubject.get(subjLower) ?? null,
-      quadrants: cbt.quadrantsBySubject[e.subject] ?? null,
+      quadrants: quadrantsLower.get(subjLower) ?? cbt.quadrantsBySubject[e.subject] ?? null,
       chapters,
       topics,
-      weakTopics: Array.from(e.weakTopics).slice(0, 8),
+      weakTopics: Array.from(e.weakTopics.values()).slice(0, 8),
     };
   });
 

@@ -446,14 +446,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const greeting = getTimeGreeting(new Date().getHours());
   const dateLabel = formatFriendlyDate(new Date());
 
+  const allTimeMetrics = useMemo(
+    () => computeCombinedDashboardMetrics(attempts, offlineAnalyses),
+    [attempts, offlineAnalyses]
+  );
+
   // 4th customizable KPI stat value
   const fourthStatLabel = FOURTH_STAT_META[userPrefs.fourthStatKind].shortLabel;
   const fourthStatValue = (() => {
     switch (userPrefs.fourthStatKind) {
       case 'best_score':
-        return metrics.bestScore !== null ? `${metrics.bestScore}` : '—';
+        return metrics.bestScore !== null ? `${metrics.bestScore}/${metrics.bestMaxMarks}` : '—';
       case 'study_streak':
-        return `${metrics.studyStreak}d`;
+        return `${allTimeMetrics.studyStreak}d`;
       case 'focus_exits':
         return metrics.meanFocusExits.toFixed(1);
       case 'target_score':

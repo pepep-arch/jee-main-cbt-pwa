@@ -97,12 +97,16 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
     [attempts, active]
   );
 
-  // Donut geometry
+  // Donut geometry (green = accuracy, red = wrong share of attempted, track = remaining)
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const accVal = active ? Math.max(0, Math.min(100, active.accuracy)) : 0;
   const greenLen = (accVal / 100) * circumference;
-  const amberLen = Math.min(circumference - greenLen, circumference * 0.14);
+  const wrongPct =
+    active && active.attempted > 0
+      ? Math.max(0, Math.min(100 - accVal, (active.wrongCount / active.attempted) * 100))
+      : 0;
+  const wrongLen = (wrongPct / 100) * circumference;
 
   const hasChapters = Boolean(active && active.chapters.length > 0);
   const hasTopics = Boolean(active && active.topics.length > 0);
@@ -269,15 +273,15 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                   stroke="#EEF2F8"
                   strokeWidth="12"
                 />
-                {amberLen > 0 && accVal < 100 && (
+                {wrongLen > 0.5 && accVal < 100 && (
                   <motion.circle
                     cx="55"
                     cy="55"
                     r={radius}
                     fill="none"
-                    stroke="#F59E0B"
+                    stroke="#F87171"
                     strokeWidth="12"
-                    strokeDasharray={`${amberLen} ${circumference}`}
+                    strokeDasharray={`${wrongLen} ${circumference}`}
                     strokeDashoffset={-greenLen}
                     strokeLinecap="round"
                     initial={{ opacity: 0 }}

@@ -22,6 +22,7 @@ export interface CrossAttemptSubjectTrendPoint {
   accuracy: number;
   correct: number;
   wrong: number;
+  partial?: number;
   unattempted: number;
   activeTimeSeconds: number;
 }
@@ -602,13 +603,21 @@ export function computeCrossAttemptAnalytics(
     }
   >();
 
+  const canonicalSubjectKey = (subj: string): string => {
+    const lower = (subj.trim() || 'General').toLowerCase();
+    return lower === 'maths' || lower === 'math' || lower === 'mathematics'
+      ? 'mathematics'
+      : lower;
+  };
+
   const ensureSubjectBucket = (subj: string) => {
     const clean = subj.trim() || 'General';
-    if (!seenSubjects.has(clean)) {
-      seenSubjects.add(clean);
+    const key = canonicalSubjectKey(clean);
+    if (!seenSubjects.has(key)) {
+      seenSubjects.add(key);
       subjectOrder.push(clean);
     }
-    let bucket = subjectMap.get(clean);
+    let bucket = subjectMap.get(key);
     if (!bucket) {
       bucket = {
         subject: clean,
@@ -626,7 +635,7 @@ export function computeCrossAttemptAnalytics(
         trend: [],
         quadrants: createEmptyQuadrant(speedThreshold),
       };
-      subjectMap.set(clean, bucket);
+      subjectMap.set(key, bucket);
     }
     return bucket;
   };
@@ -675,8 +684,10 @@ export function computeCrossAttemptAnalytics(
     const perAttemptSubjSeen = new Set<string>();
     for (const s of attSubjects) {
       const clean = s.trim();
-      if (clean && !seenSubjects.has(clean)) {
-        seenSubjects.add(clean);
+      if (!clean) continue;
+      const key = canonicalSubjectKey(clean);
+      if (!seenSubjects.has(key)) {
+        seenSubjects.add(key);
         subjectOrder.push(clean);
       }
     }
@@ -705,6 +716,7 @@ export function computeCrossAttemptAnalytics(
         accuracy: sStat.accuracy,
         correct: sStat.correct,
         wrong: sStat.wrong,
+        partial: sStat.partial ?? 0,
         unattempted: sStat.unattempted,
         activeTimeSeconds: sStat.activeTimeSeconds,
       });
@@ -842,12 +854,12 @@ export function computeCrossAttemptAnalytics(
   const quadrantsBySubject: Record<string, SpeedAccuracyQuadrantSummary> = {};
 
   for (const subj of subjectOrder) {
-    const b = subjectMap.get(subj);
+    const b = subjectMap.get(canonicalSubjectKey(subj));
     if (!b) continue;
     const fin = finalizeRowsWithBand(b);
     const deltaPoints = b.trend.map((pt) => ({
       correct: pt.correct,
-      attempted: pt.correct + pt.wrong,
+      attempted: pt.correct + pt.wrong + (pt.partial ?? 0),
     }));
     subjectRows.push({
       subject: b.subject,
@@ -1079,8 +1091,11 @@ function classifyFocusReason(params: {
   }
   return {
     reason: 'needs_practice',
-    reasonLabel: 'Needs practice',
-    recommendation: 'Close to strong mastery — review missed questions to push past 75%.',
+    reasonLabel: accuracy >= 75 ? 'Polish' : 'Needs practice',
+    recommendation:
+      accuracy >= 75
+        ? 'Already strong accuracy — review the few missed questions to aim for 95%+.'
+        : 'Close to strong mastery — review missed questions to push past 75%.',
   };
 }
 

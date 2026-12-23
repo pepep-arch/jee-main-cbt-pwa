@@ -59,16 +59,46 @@ export function formatTimeWindowLabel(window: AnalysisTimeWindow): string {
 export function pdfSafeText(text: string | number | null | undefined): string {
   if (text === null || text === undefined) return '';
   return String(text)
+    .replace(/[−‐‑]/g, '-')
     .replace(/[→⇒]/g, '->')
     .replace(/[←⇐]/g, '<-')
+    .replace(/[↔⇔]/g, '<->')
     .replace(/[↑]/g, '+')
     .replace(/[↓]/g, '-')
     .replace(/[—–]/g, '-')
     .replace(/[·•]/g, '|')
     .replace(/[≤]/g, '<=')
     .replace(/[≥]/g, '>=')
+    .replace(/[≠]/g, '!=')
+    .replace(/[≈]/g, '~=')
+    .replace(/[∑]/g, 'sum')
+    .replace(/[∞]/g, 'inf')
+    .replace(/[°]/g, ' deg')
+    .replace(/[√]/g, 'sqrt')
     .replace(/[×]/g, 'x')
     .replace(/[÷]/g, '/')
+    .replace(/α/g, 'alpha')
+    .replace(/β/g, 'beta')
+    .replace(/γ/g, 'gamma')
+    .replace(/[Δδ]/g, 'delta')
+    .replace(/ε/g, 'eps')
+    .replace(/θ/g, 'theta')
+    .replace(/λ/g, 'lambda')
+    .replace(/[μµ]/g, 'mu')
+    .replace(/π/g, 'pi')
+    .replace(/σ/g, 'sigma')
+    .replace(/ω/g, 'omega')
+    .replace(/Ω/g, 'ohm')
+    .replace(/₀/g, '0')
+    .replace(/₁/g, '1')
+    .replace(/₂/g, '2')
+    .replace(/₃/g, '3')
+    .replace(/₄/g, '4')
+    .replace(/₅/g, '5')
+    .replace(/₆/g, '6')
+    .replace(/₇/g, '7')
+    .replace(/₈/g, '8')
+    .replace(/₉/g, '9')
     .replace(/[’‘]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
@@ -399,7 +429,7 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
   // Chapter Breakdown (if chapter metadata exists)
   const chapterMap = new Map<
     string,
-    { subject: string; chapter: string; correct: number; wrong: number; unattempted: number; timeSec: number }
+    { subject: string; chapter: string; correct: number; wrong: number; partial: number; unattempted: number; timeSec: number }
   >();
   for (const row of attempt.questionTelemetry) {
     const ch = row.chapter?.trim();
@@ -410,11 +440,13 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
       chapter: ch,
       correct: 0,
       wrong: 0,
+      partial: 0,
       unattempted: 0,
       timeSec: 0,
     };
     if (row.status === 'correct') entry.correct += 1;
     else if (row.status === 'wrong') entry.wrong += 1;
+    else if (row.status === 'partial') entry.partial += 1;
     else entry.unattempted += 1;
     entry.timeSec += Math.max(0, row.activeTimeSeconds);
     chapterMap.set(key, entry);
@@ -422,7 +454,7 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
 
   const chapterRows = Array.from(chapterMap.values())
     .map((c) => {
-      const att = c.correct + c.wrong;
+      const att = c.correct + c.wrong + c.partial;
       return {
         ...c,
         accuracy: att > 0 ? Number(((c.correct / att) * 100).toFixed(1)) : 0,
@@ -749,7 +781,11 @@ export function generateAnalyticsSummaryPdfDocument(input: AnalyticsSummaryPdfIn
     doc.setFontSize(7.6);
     doc.setTextColor(...COLOR_SLATE);
     doc.text(
-      `From ${nl.wrongNegativeCount} wrong penalized Qs | Potential score: ${nl.potentialScoreWithoutNegatives}`,
+      truncateText(
+        doc,
+        `From ${nl.wrongNegativeCount} wrong penalized Qs | Potential score: ${nl.potentialScoreWithoutNegatives}`,
+        halfW - 8
+      ),
       MARGIN + 4,
       y + 20.5
     );
@@ -757,8 +793,10 @@ export function generateAnalyticsSummaryPdfDocument(input: AnalyticsSummaryPdfIn
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(...COLOR_NAVY);
       doc.text(
-        pdfSafeText(
-          `Biggest leak: ${nl.worstSubject.subject} (-${nl.worstSubject.marksLost} marks)`
+        truncateText(
+          doc,
+          `Biggest leak: ${nl.worstSubject.subject} (-${nl.worstSubject.marksLost} marks)`,
+          halfW - 8
         ),
         MARGIN + 4,
         y + 25.8
@@ -968,7 +1006,7 @@ export function generateAnalyticsSummaryPdfDocument(input: AnalyticsSummaryPdfIn
 export async function shareOrDownloadPdfDocument(
   doc: jsPDF,
   filename: string
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const blob = doc.output('blob');
 
   if (typeof navigator !== 'undefined' && typeof File !== 'undefined' && navigator.share) {
@@ -984,7 +1022,7 @@ export async function shareOrDownloadPdfDocument(
     } catch (err) {
       // User canceled share sheet -> don't force an extra download
       if (err instanceof DOMException && err.name === 'AbortError') {
-        return 'shared';
+        return 'cancelled';
       }
       // Fall through to standard download on unsupported environments
     }
@@ -1004,7 +1042,7 @@ export async function shareOrDownloadPdfDocument(
 
 export async function exportAttemptPdfReport(
   attempt: ExamAttempt
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const doc = generateAttemptPdfDocument(attempt);
   const filename = slugifyPdfFilename(attempt.paperTitle, 'attempt-report');
   return shareOrDownloadPdfDocument(doc, filename);
@@ -1012,7 +1050,7 @@ export async function exportAttemptPdfReport(
 
 export async function exportAnalyticsSummaryPdfReport(
   input: AnalyticsSummaryPdfInput
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const doc = generateAnalyticsSummaryPdfDocument(input);
   const suffix = `analytics-${input.timeWindow.replace(/_/g, '-')}`;
   const filename = slugifyPdfFilename(`${input.displayName}-jee`, suffix);
@@ -1214,7 +1252,7 @@ export function generateMistakesPdfDocument(input: MistakesPdfInput): jsPDF {
 
 export async function exportMistakesPdfReport(
   input: MistakesPdfInput
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const doc = generateMistakesPdfDocument(input);
   const filename = slugifyPdfFilename(input.title || 'mistakes', 'revision-sheet');
   return shareOrDownloadPdfDocument(doc, filename);

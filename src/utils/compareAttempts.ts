@@ -149,13 +149,23 @@ export function buildAttemptComparison(
   const a = summarizeAttempt(baselineAttempt);
   const b = summarizeAttempt(targetAttempt);
 
-  const aMap = new Map(baselineAttempt.subjectStats.map((s) => [s.subject, s]));
-  const bMap = new Map(targetAttempt.subjectStats.map((s) => [s.subject, s]));
-  const allSubjects = sortSubjects(Array.from(new Set([...aMap.keys(), ...bMap.keys()])));
+  const normSubj = (s: string) => {
+    const clean = s.trim() || 'General';
+    const lower = clean.toLowerCase();
+    if (lower === 'maths' || lower === 'math' || lower === 'mathematics') return 'Mathematics';
+    return clean;
+  };
+  const aMap = new Map(baselineAttempt.subjectStats.map((s) => [normSubj(s.subject).toLowerCase(), { ...s, subject: normSubj(s.subject) }]));
+  const bMap = new Map(targetAttempt.subjectStats.map((s) => [normSubj(s.subject).toLowerCase(), { ...s, subject: normSubj(s.subject) }]));
+  const labelByKey = new Map<string, string>();
+  for (const [k, v] of aMap.entries()) labelByKey.set(k, v.subject);
+  for (const [k, v] of bMap.entries()) if (!labelByKey.has(k)) labelByKey.set(k, v.subject);
+  const allSubjects = sortSubjects(Array.from(labelByKey.values()));
 
   const subjects: SubjectComparisonRow[] = allSubjects.map((subject) => {
-    const sa = aMap.get(subject) ?? null;
-    const sb = bMap.get(subject) ?? null;
+    const key = subject.toLowerCase();
+    const sa = aMap.get(key) ?? null;
+    const sb = bMap.get(key) ?? null;
     return {
       subject,
       aScore: sa ? sa.score : null,
