@@ -52,6 +52,9 @@ import {
   savePapersBatch,
 } from './utils/db';
 import {
+  deleteCloudAttempt,
+  deleteCloudOfflineAnalysis,
+  deleteCloudPaper,
   deleteDeveloperNotification,
   deletePublicPaper,
   deletePublicPyq,
@@ -67,7 +70,6 @@ import {
   publishPublicPaper,
   pullCloudBackupRecords,
   pushLocalBackupToCloud,
-  saveUserProfileToCloud,
   sendVerificationEmailToUser,
   setPublicPaperHidden,
   signInWithEmailPassword,
@@ -374,6 +376,7 @@ export default function App() {
         } else if (mounted && initial.active) {
           // CRITICAL: Never show opening animation when resuming/returning to an active exam!
           const matchedPaper =
+            initial.active.paperSnapshot ??
             initial.papers.find((x) => x.testId === initial.active?.testId) ??
             pyqCatalogRef.current.find((entry) => entry.paper?.testId === initial.active?.testId)?.paper;
           setSplashDone(true);
@@ -445,7 +448,9 @@ export default function App() {
   }, []);
 
   // Load live PYQ catalog, Public Developer Papers & Developer Notifications from Firestore (clean offline fallback)
-  const isAdminSignedIn = Boolean(authUser && isAdminEmail(authUser.email));
+  const isAdminSignedIn = Boolean(
+    authUser && isAdminEmail(authUser.email) && authUser.emailVerified
+  );
   useEffect(() => {
     let active = true;
     async function loadLiveCatalog() {
@@ -520,12 +525,30 @@ export default function App() {
       try {
         const local = await refreshAllFromDB();
         const curPrefs = userPrefsRef.current;
+        const cloudProfile = await fetchUserProfileFromCloud(targetUser.uid);
+        const mergedPrefs: UserPreferences = {
+          ...curPrefs,
+          ...(cloudProfile?.preferences ?? {}),
+          ...(overrideProfile?.displayName
+            ? { displayName: overrideProfile.displayName }
+            : cloudProfile?.displayName && !curPrefs.hasCompletedOnboarding
+              ? { displayName: cloudProfile.displayName }
+              : {}),
+          ...(overrideProfile?.username
+            ? { username: overrideProfile.username }
+            : cloudProfile?.username && !curPrefs.hasCompletedOnboarding
+              ? { username: cloudProfile.username }
+              : {}),
+        };
         const resolvedDisplayName =
-          overrideProfile?.displayName ?? curPrefs.displayName ?? targetUser.displayName ?? 'Student';
-        const resolvedUsername = overrideProfile?.username ?? curPrefs.username;
+          overrideProfile?.displayName ??
+          mergedPrefs.displayName ??
+          targetUser.displayName ??
+          'Student';
+        const resolvedUsername = overrideProfile?.username ?? mergedPrefs.username;
         const resolvedStorageMode: StorageMode = overrideProfile?.storageMode ?? 'cloud';
 
-        // 1. Push local papers, attempts, mistakeMeta, analyses, offlineAnalyses & profile
+        // 1. Push local papers, attempts, mistakeMeta, analyses, offlineAnalyses & merged profile
         const pushRes = await pushLocalBackupToCloud({
           user: targetUser,
           papers: local.papers,
@@ -537,34 +560,22 @@ export default function App() {
             displayName: resolvedDisplayName,
             username: resolvedUsername,
             storageMode: resolvedStorageMode,
-            preferences: curPrefs,
+            preferences: mergedPrefs,
           },
         });
 
         // 2. Pull cloud records & merge into local IndexedDB
         const pulled = await pullCloudBackupRecords(targetUser.uid);
         const merged = await mergeLocalRecords(pulled);
-        const cloudProfile = await fetchUserProfileFromCloud(targetUser.uid);
 
-        if (cloudProfile) {
-          const prefsPatch: Partial<UserPreferences> = {
-            cloudSignedIn: true,
-            storageMode: resolvedStorageMode,
-            displayName: overrideProfile?.displayName ?? cloudProfile.displayName ?? curPrefs.displayName,
-            username: overrideProfile?.username ?? cloudProfile.username ?? curPrefs.username,
-            email: targetUser.email ?? cloudProfile.email ?? curPrefs.email,
-            ...(cloudProfile.preferences ?? {}),
-          };
-          updatePrefs(prefsPatch);
-        } else {
-          updatePrefs({
-            cloudSignedIn: true,
-            storageMode: resolvedStorageMode,
-            displayName: resolvedDisplayName,
-            username: resolvedUsername,
-            email: targetUser.email ?? curPrefs.email,
-          });
-        }
+        updatePrefs({
+          ...mergedPrefs,
+          cloudSignedIn: true,
+          storageMode: resolvedStorageMode,
+          displayName: resolvedDisplayName,
+          username: resolvedUsername,
+          email: targetUser.email ?? cloudProfile?.email ?? curPrefs.email,
+        });
 
         await refreshAllFromDB();
         const skippedNote =
@@ -662,13 +673,6 @@ export default function App() {
         email: params.email,
         password: params.password,
         displayName: params.displayName,
-      });
-      await saveUserProfileToCloud({
-        user,
-        displayName: params.displayName,
-        username: params.username,
-        storageMode: 'cloud',
-        preferences: userPrefsRef.current,
       });
       updatePrefs({
         displayName: params.displayName,
@@ -913,6 +917,10 @@ export default function App() {
 
   const handleDeleteOfflineAnalysis = async (id: string) => {
     await deleteOfflineAnalysis(id);
+    const activeUser = authUserRef.current;
+    if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
+      void deleteCloudOfflineAnalysis(activeUser.uid, id).catch(() => {});
+    }
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Offline test analysis removed.' });
   };
@@ -1151,6 +1159,7 @@ export default function App() {
       focusExitEvents: [],
       questionStates,
       telemetrySession,
+      paperSnapshot: paper,
     };
     await saveInProgressExam(newSession);
     await refreshAllFromDB();
@@ -1163,6 +1172,7 @@ export default function App() {
   const handleResumeExam = () => {
     if (!inProgress) return;
     const paper =
+      inProgress.paperSnapshot ??
       papers.find((p) => p.testId === inProgress.testId) ??
       pyqCatalog.find((e) => e.paper?.testId === inProgress.testId)?.paper;
     if (!paper) {
@@ -1198,12 +1208,20 @@ export default function App() {
 
   const handleDeletePaper = async (testId: string) => {
     await deletePaper(testId);
+    const activeUser = authUserRef.current;
+    if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
+      void deleteCloudPaper(activeUser.uid, testId).catch(() => {});
+    }
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Paper deleted from local device storage.' });
   };
 
   const handleDeleteAttempt = async (attemptId: string) => {
     await deleteAttempt(attemptId);
+    const activeUser = authUserRef.current;
+    if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
+      void deleteCloudAttempt(activeUser.uid, attemptId).catch(() => {});
+    }
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Attempt and linked analyses deleted.' });
   };

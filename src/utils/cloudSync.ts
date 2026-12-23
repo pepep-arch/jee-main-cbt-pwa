@@ -11,6 +11,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -44,7 +45,8 @@ import { sanitizeUsername } from './appPrefs';
 import { validateAndNormalizePaper } from './scoring';
 
 const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
-const LIST_LIMIT = 200;
+const LIST_LIMIT = 500;
+const MISTAKE_META_LIST_LIMIT = 2000;
 
 export interface CloudBackupSummary {
   paperCount: number;
@@ -139,6 +141,12 @@ function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<str
     prefs.defaultTimerMode === 'untimed'
   ) {
     out.defaultTimerMode = prefs.defaultTimerMode;
+  }
+  if (typeof prefs.defaultAllowScratchpad === 'boolean') {
+    out.defaultAllowScratchpad = prefs.defaultAllowScratchpad;
+  }
+  if (typeof prefs.softPacingAlertEnabled === 'boolean') {
+    out.softPacingAlertEnabled = prefs.softPacingAlertEnabled;
   }
   if (typeof prefs.hasCompletedOnboarding === 'boolean') {
     out.hasCompletedOnboarding = prefs.hasCompletedOnboarding;
@@ -276,7 +284,8 @@ export async function sendPasswordReset(email: string): Promise<void> {
   } catch (err) {
     const codeMsg = err instanceof Error ? err.message : String(err);
     if (codeMsg.includes('auth/user-not-found')) {
-      throw new Error('No account was found with this email address.');
+      // Return silently so strangers cannot probe which emails are registered.
+      return;
     }
     throw new Error(friendlyAuthError(err));
   }
@@ -412,6 +421,22 @@ export async function pushLocalBackupToCloud(params: {
   let analysesSynced = 0;
   let offlineAnalysesSynced = 0;
 
+  const fetchIds = async (sub: string, cap: number): Promise<Set<string>> => {
+    const snap = await getDocs(
+      query(collection(db, `users/${uid}/${sub}`), where('ownerId', '==', uid), limit(cap))
+    );
+    return new Set(snap.docs.map((d) => d.id));
+  };
+
+  const [existingPaperIds, existingAttemptIds, existingMetaIds, existingAnalysisIds, existingOfflineIds] =
+    await Promise.all([
+      papers.length > 0 ? fetchIds('papers', LIST_LIMIT) : Promise.resolve(new Set<string>()),
+      attempts.length > 0 ? fetchIds('attempts', LIST_LIMIT) : Promise.resolve(new Set<string>()),
+      mistakeMeta.length > 0 ? fetchIds('mistakeMeta', MISTAKE_META_LIST_LIMIT) : Promise.resolve(new Set<string>()),
+      analyses.length > 0 ? fetchIds('analyses', LIST_LIMIT) : Promise.resolve(new Set<string>()),
+      offlineAnalyses.length > 0 ? fetchIds('offlineAnalyses', LIST_LIMIT) : Promise.resolve(new Set<string>()),
+    ]);
+
   onProgress?.('Syncing papers...');
   for (const paper of papers) {
     const docId = toSafeDocId(paper.testId);
@@ -423,8 +448,7 @@ export async function pushLocalBackupToCloud(params: {
     const path = `users/${uid}/papers/${docId}`;
     try {
       const ref = doc(db, 'users', uid, 'papers', docId);
-      const existingSnap = await getDoc(ref);
-      if (existingSnap.exists()) {
+      if (existingPaperIds.has(docId)) {
         await setDoc(
           ref,
           {
@@ -465,8 +489,7 @@ export async function pushLocalBackupToCloud(params: {
     const path = `users/${uid}/attempts/${docId}`;
     try {
       const ref = doc(db, 'users', uid, 'attempts', docId);
-      const existingSnap = await getDoc(ref);
-      if (existingSnap.exists()) {
+      if (existingAttemptIds.has(docId)) {
         await setDoc(
           ref,
           {
@@ -530,8 +553,7 @@ export async function pushLocalBackupToCloud(params: {
     }
     try {
       const ref = doc(db, 'users', uid, 'mistakeMeta', docId);
-      const existingSnap = await getDoc(ref);
-      if (existingSnap.exists()) {
+      if (existingMetaIds.has(docId)) {
         await setDoc(
           ref,
           {
@@ -541,6 +563,8 @@ export async function pushLocalBackupToCloud(params: {
             mastered: Boolean(meta.mastered),
             note: (meta.note ?? '').slice(0, 4000),
             ...optionalFields,
+            ...(!('reasonTag' in optionalFields) ? { reasonTag: deleteField() } : {}),
+            ...(!('remark' in optionalFields) ? { remark: deleteField() } : {}),
             updatedAtMs: meta.updatedAt,
             updatedAt: serverTimestamp(),
           },
@@ -578,8 +602,7 @@ export async function pushLocalBackupToCloud(params: {
     const path = `users/${uid}/analyses/${docId}`;
     try {
       const ref = doc(db, 'users', uid, 'analyses', docId);
-      const existingSnap = await getDoc(ref);
-      if (existingSnap.exists()) {
+      if (existingAnalysisIds.has(docId)) {
         await setDoc(
           ref,
           {
@@ -620,8 +643,7 @@ export async function pushLocalBackupToCloud(params: {
     const path = `users/${uid}/offlineAnalyses/${docId}`;
     try {
       const ref = doc(db, 'users', uid, 'offlineAnalyses', docId);
-      const existingSnap = await getDoc(ref);
-      if (existingSnap.exists()) {
+      if (existingOfflineIds.has(docId)) {
         await setDoc(
           ref,
           {
@@ -711,7 +733,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       getDocs(
         query(collection(db, attemptsPath), where('ownerId', '==', userId), limit(LIST_LIMIT))
       ),
-      getDocs(query(collection(db, metaPath), where('ownerId', '==', userId), limit(500))),
+      getDocs(query(collection(db, metaPath), where('ownerId', '==', userId), limit(MISTAKE_META_LIST_LIMIT))),
       getDocs(
         query(collection(db, analysesPath), where('ownerId', '==', userId), limit(LIST_LIMIT))
       ),
@@ -778,6 +800,21 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `users/${userId}`);
   }
+}
+
+export async function deleteCloudPaper(userId: string, testId: string): Promise<void> {
+  const docId = toSafeDocId(testId);
+  await deleteDoc(doc(db, 'users', userId, 'papers', docId));
+}
+
+export async function deleteCloudAttempt(userId: string, attemptId: string): Promise<void> {
+  const docId = toSafeDocId(attemptId);
+  await deleteDoc(doc(db, 'users', userId, 'attempts', docId));
+}
+
+export async function deleteCloudOfflineAnalysis(userId: string, id: string): Promise<void> {
+  const docId = toSafeDocId(id);
+  await deleteDoc(doc(db, 'users', userId, 'offlineAnalyses', docId));
 }
 
 // ─── Live Public PYQs Catalog (Firestore) ────────────────────────────────────
@@ -1131,6 +1168,7 @@ export async function deleteUserRequest(requestId: string): Promise<void> {
 
 export const PUBLIC_PAPER_INLINE_LIMIT_BYTES = 700_000;
 export const PUBLIC_PAPER_CHUNK_CHARS = 550_000;
+export const PUBLIC_PAPER_CHUNK_MAX_BYTES = 550_000;
 
 export function splitJsonIntoChunks(jsonStr: string, chunkChars: number = PUBLIC_PAPER_CHUNK_CHARS): string[] {
   const size = Math.max(1, chunkChars);
@@ -1141,13 +1179,53 @@ export function splitJsonIntoChunks(jsonStr: string, chunkChars: number = PUBLIC
   return chunks;
 }
 
+/**
+ * Splits a JSON string into chunks guaranteed to stay within `maxBytes` UTF-8 bytes
+ * (important for papers heavy with math symbols or non-ASCII text).
+ */
+export function splitJsonIntoUtf8Chunks(
+  jsonStr: string,
+  maxBytes: number = PUBLIC_PAPER_CHUNK_MAX_BYTES
+): string[] {
+  const limitBytes = Math.max(4, maxBytes);
+  const encoder = new TextEncoder();
+  const chunks: string[] = [];
+  let start = 0;
+  let bytes = 0;
+
+  for (let i = 0; i < jsonStr.length; i += 1) {
+    const code = jsonStr.charCodeAt(i);
+    // Avoid splitting UTF-16 surrogate pairs
+    const isHighSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < jsonStr.length;
+    const charSlice = isHighSurrogate ? jsonStr.slice(i, i + 2) : jsonStr[i];
+    const charBytes = encoder.encode(charSlice).length;
+    if (bytes + charBytes > limitBytes && i > start) {
+      chunks.push(jsonStr.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += charBytes;
+    if (isHighSurrogate) {
+      i += 1;
+    }
+  }
+  if (start < jsonStr.length) {
+    chunks.push(jsonStr.slice(start));
+  }
+  return chunks;
+}
+
 export async function fetchPublicPapers(options?: {
   includeHidden?: boolean;
 }): Promise<PublicPaperEntry[]> {
   const path = 'public_papers';
   const includeHidden = Boolean(options?.includeHidden);
   try {
-    const q = query(collection(db, path), orderBy('publishedAt', 'desc'), limit(150));
+    // Non-admin queries explicitly filter isHidden == false so Firestore security rules
+    // allow the list query; sorting happens client-side to avoid requiring a composite index.
+    const q = includeHidden
+      ? query(collection(db, path), orderBy('publishedAt', 'desc'), limit(150))
+      : query(collection(db, path), where('isHidden', '==', false), limit(150));
     const snap = await getDocs(q);
     const entries: PublicPaperEntry[] = [];
     for (const docSnap of snap.docs) {
@@ -1211,7 +1289,7 @@ export async function fetchPublicPapers(options?: {
         ...(inlinePaper ? { paper: inlinePaper } : {}),
       });
     }
-    return entries;
+    return entries.sort((a, b) => b.publishedAtMs - a.publishedAtMs);
   } catch (error) {
     console.warn('Could not load live public_papers:', error);
     throw error;
@@ -1240,6 +1318,11 @@ export async function loadFullPublicPaper(entry: PublicPaperEntry): Promise<Test
   const snap = await getDocs(q);
   if (snap.empty) {
     throw new Error('Paper chunks could not be found in Firestore.');
+  }
+  if (entry.chunkCount > 0 && snap.size !== entry.chunkCount) {
+    throw new Error(
+      `Published paper is incomplete (${snap.size}/${entry.chunkCount} parts available).`
+    );
   }
   const assembled = snap.docs
     .map((d) => ({
@@ -1321,13 +1404,24 @@ export async function publishPublicPaper(params: {
   const serialized = JSON.stringify(cleanPaper);
   const sizeBytes = estimateByteSize(cleanPaper);
   const shouldChunk = sizeBytes > PUBLIC_PAPER_INLINE_LIMIT_BYTES;
-  const chunks = shouldChunk ? splitJsonIntoChunks(serialized, PUBLIC_PAPER_CHUNK_CHARS) : [];
+  const chunks = shouldChunk ? splitJsonIntoUtf8Chunks(serialized, PUBLIC_PAPER_CHUNK_MAX_BYTES) : [];
   const subjects = Array.from(
     new Set(cleanPaper.questions.map((q) => (q.subject || '').trim()).filter(Boolean))
   ).slice(0, 12);
   const questionCount = Math.max(1, cleanPaper.questions.length);
   const durationMinutes = Math.max(0, Math.min(600, Math.round(cleanPaper.durationMinutes ?? 0)));
   const markingLabel = formatMarkingLabelFromPaper(cleanPaper).slice(0, 32);
+
+  const uploadedChunkIndices: number[] = [];
+  const rollbackChunks = async () => {
+    for (const idx of uploadedChunkIndices) {
+      try {
+        await deleteDoc(doc(db, 'public_papers', paperId, 'chunks', String(idx)));
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  };
 
   if (shouldChunk) {
     for (let i = 0; i < chunks.length; i += 1) {
@@ -1343,7 +1437,9 @@ export async function publishPublicPaper(params: {
           }),
           `part ${i + 1}/${chunks.length}`
         );
+        uploadedChunkIndices.push(i);
       } catch (error) {
+        await rollbackChunks();
         handleFirestoreError(enrichFirestoreErrorMessage(error), OperationType.CREATE, chunkPath);
       }
     }
@@ -1377,6 +1473,7 @@ export async function publishPublicPaper(params: {
       `paper "${cleanTitle}"`
     );
   } catch (error) {
+    await rollbackChunks();
     handleFirestoreError(enrichFirestoreErrorMessage(error), OperationType.CREATE, metaPath);
   }
 

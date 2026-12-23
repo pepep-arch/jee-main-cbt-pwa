@@ -271,14 +271,31 @@ service cloud.firestore {
       allow delete: if isValidId(pyqId) && isAdmin();
     }
 
-    // Publicly readable developer-published papers (PYQs & Public Mocks, incl. >1 MB chunks); admin-only writes
+    // Publicly readable developer-published papers (PYQs & Public Mocks, incl. >1 MB chunks);
+    // hidden papers/chunks are strictly admin-only.
     match /public_papers/{paperId} {
-      allow read: if true;
-      allow create, update, delete: if isValidId(paperId) && isAdmin();
+      allow read: if resource.data.isHidden != true || isAdmin();
+      allow create: if isValidId(paperId)
+        && isAdmin()
+        && incoming().paperId == paperId
+        && incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 240
+        && incoming().isHidden is bool
+        && incoming().isChunked is bool
+        && incoming().chunkCount is number && incoming().chunkCount >= 0 && incoming().chunkCount <= 200
+        && incoming().publishedBy == request.auth.uid;
+      allow update: if isValidId(paperId)
+        && isAdmin()
+        && incoming().isHidden is bool;
+      allow delete: if isValidId(paperId) && isAdmin();
 
       match /chunks/{chunkId} {
-        allow read: if true;
-        allow create, update, delete: if isValidId(paperId) && isAdmin();
+        allow read: if get(/databases/$(database)/documents/public_papers/$(paperId)).data.isHidden != true || isAdmin();
+        allow create, update: if isValidId(paperId)
+          && isValidId(chunkId)
+          && isAdmin()
+          && incoming().index is number && incoming().index >= 0 && incoming().index < 200
+          && incoming().data is string && incoming().data.size() <= 800000;
+        allow delete: if isValidId(paperId) && isValidId(chunkId) && isAdmin();
       }
     }
 
@@ -313,6 +330,7 @@ service cloud.firestore {
         && isSignedIn()
         && isValidUserRequest(incoming(), requestId)
         && incoming().requesterUid == request.auth.uid
+        && (!('requesterEmail' in incoming()) || incoming().requesterEmail == request.auth.token.email)
         && incoming().status == 'open'
         && !('adminNote' in incoming())
         && incoming().createdAt == request.time
