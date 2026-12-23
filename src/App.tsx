@@ -135,10 +135,29 @@ function downloadJsonFile(filename: string, payload: unknown) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+type DashboardTab = 'tests' | 'analysis' | 'mistakes' | 'profile';
+const VALID_DASHBOARD_TABS = new Set<DashboardTab>(['tests', 'analysis', 'mistakes', 'profile']);
+
+function readInitialTabFromUrl(): DashboardTab | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const raw = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase() ?? '';
+  return VALID_DASHBOARD_TABS.has(raw as DashboardTab) ? (raw as DashboardTab) : undefined;
+}
+
 export default function App() {
+  const [initialDashboardTab] = useState<DashboardTab | undefined>(() => readInitialTabFromUrl());
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const [loading, setLoading] = useState(true);
   const [splashDone, setSplashDone] = useState(false);
+
+  // Clear ?tab= after capturing it so refreshing the page does not force the shortcut tab again
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('tab')) return;
+    url.searchParams.delete('tab');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [publicPapers, setPublicPapers] = useState<PublicPaperEntry[]>([]);
@@ -1526,6 +1545,7 @@ export default function App() {
           syncingCloud={syncingCloud}
           pyqCatalogIsLive={pyqCatalogIsLive}
           notificationsAreLive={notificationsAreLive}
+          initialTab={initialDashboardTab}
           onUpdatePrefs={updatePrefs}
           onImportTestJson={handleImportTestJson}
           onImportOfflineAnalysis={handleImportOfflineAnalysis}

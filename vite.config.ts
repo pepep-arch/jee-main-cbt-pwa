@@ -67,6 +67,56 @@ export default defineConfig(({ command }) => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Tests & PYQs',
+              short_name: 'Tests',
+              url: '/?tab=tests',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+            {
+              name: 'Mistake Notebook',
+              short_name: 'Mistakes',
+              url: '/?tab=mistakes',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+            {
+              name: 'Analysis',
+              short_name: 'Analysis',
+              url: '/?tab=analysis',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+            {
+              name: 'Profile',
+              short_name: 'Profile',
+              url: '/?tab=profile',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+          ],
         },
         workbox: {
           cleanupOutdatedCaches: true,
@@ -75,6 +125,7 @@ export default defineConfig(({ command }) => {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}'],
           globIgnores: ['**/googlea38518705a27d11b.html'],
+          navigateFallback: 'index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/googlea38518705a27d11b\.html$/,
