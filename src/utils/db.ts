@@ -80,6 +80,16 @@ function getDB(): Promise<IDBPDatabase<JEECbtDB>> {
           db.createObjectStore('offlineAnalyses', { keyPath: 'id' });
         }
       },
+      blocking() {
+        dbPromise?.then((db) => db.close()).catch(() => {});
+        dbPromise = null;
+      },
+      terminated() {
+        dbPromise = null;
+      },
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;
@@ -141,7 +151,17 @@ export async function savePapersBatch(papers: TestPaper[]): Promise<void> {
 
 export async function deletePaper(testId: string): Promise<void> {
   const db = await getDB();
-  await db.delete('papers', testId);
+  const active = await db.get('inProgress', 'active');
+  const tx = db.transaction(['papers', 'inProgress'], 'readwrite');
+  await tx.objectStore('papers').delete(testId);
+  const shouldClearActive = active && active.testId === testId && !active.paperSnapshot;
+  if (shouldClearActive) {
+    await tx.objectStore('inProgress').delete('active');
+  }
+  await tx.done;
+  if (shouldClearActive) {
+    setStrictExitTimestamp('', null);
+  }
 }
 
 export async function getInProgressExam(): Promise<InProgressExam | null> {
@@ -569,6 +589,7 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
     await tx.objectStore('inProgress').put(prepared.inProgress);
   }
   await tx.done;
+  setStrictExitTimestamp('', null);
 
   const summary = await getStorageSummary();
   return {

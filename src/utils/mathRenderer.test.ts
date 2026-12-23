@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderLatexOutsideTags } from './mathRenderer';
+import {
+  renderLatexOutsideTags,
+  stripDangerousClassTokens,
+  stripDangerousInlineStyle,
+} from './mathRenderer';
 
 test('renderLatexOutsideTags renders math inequalities with < and > without mistaking them for HTML tags', () => {
   const input = 'If $x^2 < 25$ and $y > 3$, find the range of $0 < x + y < 10$.';
@@ -77,4 +81,19 @@ test('renderLatexOutsideTags preserves real HTML tags, base64 images, and inline
   );
   assert.equal((output.match(/class="katex"/g) ?? []).length, 2);
   assert.equal(output.includes('$a<b$ and'), false);
+});
+
+test('stripDangerousInlineStyle and stripDangerousClassTokens block full-page overlay styles', () => {
+  assert.equal(
+    stripDangerousInlineStyle('position: fixed; inset: 0; z-index: 9999; color: red; font-weight: bold'),
+    'color: red; font-weight: bold'
+  );
+  assert.equal(
+    stripDangerousInlineStyle('background: url(https://evil.test/x.png); text-align: center'),
+    'text-align: center'
+  );
+  assert.equal(
+    stripDangerousClassTokens('fixed sm:fixed inset-0 z-50 my-3 flex justify-center h-screen'),
+    'my-3 flex justify-center'
+  );
 });

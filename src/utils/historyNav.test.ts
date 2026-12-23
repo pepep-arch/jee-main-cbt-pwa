@@ -113,7 +113,7 @@ test('direct overlay handoff replaces dismissed overlay entry without racing his
 
     assert.equal(env.getBackCalls(), 0);
     assert.equal(env.stack.length, 2);
-    assert.deepEqual(env.stack[1], { jeeCbtOverlay: 'submit-exam-modal' });
+    assert.deepEqual(env.stack[1], { jeeCbtView: 'dashboard', jeeCbtOverlay: 'submit-exam-modal' });
     assert.equal(drawerClosed, false);
 
     // Single Back press closes submit-exam-modal and returns directly to base view

@@ -111,6 +111,21 @@ export default defineConfig(({ command }) => {
               },
             },
             {
+              urlPattern: /\/pyqs\/index\.json$/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'pyqs-index-cache',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 2,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /\/pyqs\/.*\.json$/i,
               handler: 'CacheFirst',
               options: {
@@ -138,8 +153,8 @@ export default defineConfig(({ command }) => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
@@ -149,7 +164,7 @@ export default defineConfig(({ command }) => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     optimizeDeps: {

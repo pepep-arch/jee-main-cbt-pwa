@@ -172,13 +172,63 @@ export function renderLatexOutsideTags(rawHtml: string): string {
   return out;
 }
 
+const DANGEROUS_STYLE_PROP_RE =
+  /^\s*(?:position|top|right|bottom|left|inset|inset-block|inset-inline|z-index|transform-origin|pointer-events)\s*$/i;
+const DANGEROUS_CLASS_TOKEN_RE =
+  /^(?:fixed|sticky|inset-|top-|right-|bottom-|left-|z-|h-screen|w-screen|min-h-screen|max-h-screen|min-w-screen|pointer-events-)/i;
+
+export function stripDangerousInlineStyle(styleValue: string): string {
+  return styleValue
+    .split(';')
+    .map((decl) => decl.trim())
+    .filter(Boolean)
+    .filter((decl) => {
+      const colonIdx = decl.indexOf(':');
+      if (colonIdx <= 0) return false;
+      const prop = decl.slice(0, colonIdx).trim();
+      const val = decl.slice(colonIdx + 1).trim();
+      if (DANGEROUS_STYLE_PROP_RE.test(prop)) return false;
+      if (/url\s*\(|expression\s*\(/i.test(val)) return false;
+      return true;
+    })
+    .join('; ');
+}
+
+export function stripDangerousClassTokens(classValue: string): string {
+  return classValue
+    .split(/\s+/)
+    .map((tok) => tok.trim())
+    .filter(Boolean)
+    .filter((tok) => !DANGEROUS_CLASS_TOKEN_RE.test(tok.replace(/^[a-z0-9-]+:/i, '')))
+    .join(' ');
+}
+
+let purifyHooksRegistered = false;
+
+function ensurePurifyOverlayHooks(): void {
+  if (purifyHooksRegistered || typeof DOMPurify?.addHook !== 'function') return;
+  purifyHooksRegistered = true;
+  DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+    const isKatexNode =
+      node instanceof Element &&
+      Boolean(node.closest('.katex, .katex-display, math'));
+    if (isKatexNode) return;
+    if (data.attrName === 'style' && typeof data.attrValue === 'string') {
+      data.attrValue = stripDangerousInlineStyle(data.attrValue);
+    } else if (data.attrName === 'class' && typeof data.attrValue === 'string') {
+      data.attrValue = stripDangerousClassTokens(data.attrValue);
+    }
+  });
+}
+
 /**
  * Renders inline ($...$, \(...\)) and display ($$...$$, \[...\]) LaTeX expressions
  * while preserving embedded HTML, <svg> diagrams, and base64 <img> tags, then
- * sanitizes the final HTML with DOMPurify to block XSS vectors.
+ * sanitizes the final HTML with DOMPurify to block XSS and UI-overlay vectors.
  */
 export function renderMathHtml(rawHtml: string): string {
   if (!rawHtml) return '';
+  ensurePurifyOverlayHooks();
   const processed = renderLatexOutsideTags(rawHtml);
 
   // Strict DOMPurify sanitization supporting KaTeX MathML/HTML, inline SVG diagrams, and base64 data images

@@ -55,11 +55,17 @@ export function generateAutoTestId(title: string, questions: unknown[]): string 
       .replace(/[^A-Z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 20) || 'TEST';
-  const firstQ =
-    questions[0] && typeof questions[0] === 'object'
-      ? JSON.stringify(questions[0]).slice(0, 120)
-      : '';
-  const hash = stableShortHash(`${title}:${questions.length}:${firstQ}`);
+  let fingerprint = '';
+  for (let i = 0; i < questions.length; i += 1) {
+    const q = questions[i];
+    if (q && typeof q === 'object') {
+      const obj = q as { id?: unknown; qNo?: unknown; questionHtml?: unknown; correctAnswer?: unknown };
+      fingerprint += `|${String(obj.id ?? '')}:${String(obj.qNo ?? i)}:${String(obj.questionHtml ?? '').slice(0, 80)}:${String(obj.correctAnswer ?? '')}`;
+    } else {
+      fingerprint += `|${String(q ?? '')}`;
+    }
+  }
+  const hash = stableShortHash(`${title}:${questions.length}:${fingerprint}`);
   return `${slug}-${hash}`;
 }
 
@@ -638,7 +644,7 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
     let questionHtml = String(q.questionHtml ?? '');
     if (typeof q.image === 'string' && q.image.trim()) {
       const trimmedImage = q.image.trim();
-      if (trimmedImage.startsWith('<svg')) {
+      if (/^<svg\b/i.test(trimmedImage)) {
         if (!questionHtml.includes(trimmedImage)) {
           questionHtml = `${questionHtml}<div class="my-3 flex justify-center">${trimmedImage}</div>`;
         }

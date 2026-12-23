@@ -68,11 +68,29 @@ function stripHtmlPlain(html: string): string {
     .trim();
 }
 
+function getUtf8ByteLength(str: string): number {
+  try {
+    return new TextEncoder().encode(str).length;
+  } catch {
+    return str.length;
+  }
+}
+
 function parseJsonWithLocation(rawText: string): { ok: true; data: unknown } | { ok: false; issue: ValidationIssue } {
   try {
     return { ok: true, data: JSON.parse(rawText) };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'Invalid JSON syntax.';
+    const lineColMatch = rawMsg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
+    if (lineColMatch) {
+      return {
+        ok: false,
+        issue: {
+          location: `Line ${lineColMatch[1]}, Col ${lineColMatch[2]}`,
+          message: rawMsg,
+        },
+      };
+    }
     const posMatch = rawMsg.match(/position\s+(\d+)/i);
     if (posMatch) {
       const idx = Number(posMatch[1]);
@@ -106,7 +124,7 @@ function parseJsonWithLocation(rawText: string): { ok: true; data: unknown } | {
  */
 export function inspectTestPaperJson(
   rawText: string,
-  fileSizeBytes: number = rawText.length
+  fileSizeBytes: number = getUtf8ByteLength(rawText)
 ): PaperValidationResult {
   const parsed = parseJsonWithLocation(rawText);
   if (!parsed.ok) {
@@ -222,7 +240,7 @@ export function inspectTestPaperJson(
  */
 export function inspectOfflineAnalysisJson(
   rawText: string,
-  fileSizeBytes: number = rawText.length
+  fileSizeBytes: number = getUtf8ByteLength(rawText)
 ): OfflineValidationResult {
   const parsed = parseJsonWithLocation(rawText);
   if (!parsed.ok) {

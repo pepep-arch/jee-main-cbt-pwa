@@ -20,16 +20,19 @@ export function registerOverlayBackHandler(id: string, onClose: () => void): () 
   overlayStack.push(entry);
 
   try {
-    const curOverlay = (
-      window.history.state as { jeeCbtOverlay?: string } | null
-    )?.jeeCbtOverlay;
+    const existingState =
+      window.history.state && typeof window.history.state === 'object'
+        ? (window.history.state as Record<string, unknown>)
+        : {};
+    const curOverlay = existingState.jeeCbtOverlay as string | undefined;
     const curStillActive = Boolean(
       curOverlay && overlayStack.some((e) => e !== entry && e.id === curOverlay)
     );
+    const nextState = { ...existingState, jeeCbtOverlay: id };
     if (curOverlay && !curStillActive) {
-      window.history.replaceState({ jeeCbtOverlay: id }, '');
+      window.history.replaceState(nextState, '');
     } else {
-      window.history.pushState({ jeeCbtOverlay: id }, '');
+      window.history.pushState(nextState, '');
     }
   } catch {
     // Ignore history restrictions in sandboxed environments

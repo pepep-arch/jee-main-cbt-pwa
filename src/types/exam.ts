@@ -417,6 +417,7 @@ export interface InProgressExam {
   focusExitEvents: FocusExitEvent[];
   questionStates: Record<string, QuestionRuntimeState>;
   telemetrySession?: InProgressTelemetrySession;
+  paperSnapshot?: TestPaper;
 }
 
 export type QuestionResultStatus = 'correct' | 'wrong' | 'partial' | 'unattempted';
