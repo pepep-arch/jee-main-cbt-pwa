@@ -288,23 +288,39 @@ test('createInitialSrsState and computeNextSrsState implement exam-optimized SM-
   );
   assert.equal(floored.easeFactor, 1.3);
 
-  // Hard rating: reps=1 -> 1d, reps>1 -> min(30, round(interval * 1.2)), easeFactor - 0.15 (floor 1.3)
+  // Hard rating: resets consecutive Good/Easy mastery streak (reps=0),
+  // keeps interval 1d on first/short cards, gently grows existing intervals (*1.2, cap 30d), easeFactor - 0.15 (floor 1.3)
   const h1 = computeNextSrsState(undefined, 'hard', now);
-  assert.equal(h1.reps, 1);
+  assert.equal(h1.reps, 0);
   assert.equal(h1.intervalDays, 1);
   assert.equal(h1.easeFactor, 2.05);
+  assert.equal(shouldAutoMasterSrs('hard', h1), false);
 
   const h2 = computeNextSrsState({ ...h1, intervalDays: 10 }, 'hard', now);
-  assert.equal(h2.reps, 2);
+  assert.equal(h2.reps, 0);
   assert.equal(h2.intervalDays, 12);
   assert.equal(h2.easeFactor, 1.9);
   assert.equal(shouldAutoMasterSrs('hard', h2), false);
+
+  // Proof: Hard -> Hard -> Good does NOT auto-master (streak is only 1, not 3)
+  const hhg = computeNextSrsState(h2, 'good', now);
+  assert.equal(hhg.reps, 1);
+  assert.equal(shouldAutoMasterSrs('good', hhg), false);
+
+  // Proof: Good -> Good -> Hard -> Good does NOT auto-master (Hard resets streak)
+  const ggh = computeNextSrsState(g2, 'hard', now);
+  assert.equal(ggh.reps, 0);
+  assert.equal(shouldAutoMasterSrs('hard', ggh), false);
+  const gghg = computeNextSrsState(ggh, 'good', now);
+  assert.equal(gghg.reps, 1);
+  assert.equal(shouldAutoMasterSrs('good', gghg), false);
 
   const hFloor = computeNextSrsState(
     { enabled: true, intervalDays: 28, easeFactor: 1.32, reps: 3, dueAt: now, lastReviewedAt: now },
     'hard',
     now
   );
+  assert.equal(hFloor.reps, 0);
   assert.equal(hFloor.intervalDays, 30);
   assert.equal(hFloor.easeFactor, 1.3);
 

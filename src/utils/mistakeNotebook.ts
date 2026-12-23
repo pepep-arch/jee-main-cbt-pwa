@@ -270,9 +270,10 @@ export function computeNextSrsState(
       easeFactor = Math.max(SRS_MIN_EASE_FACTOR, Number((baseEase - 0.2).toFixed(2)));
       break;
     case 'hard':
-      reps = baseReps + 1;
+      // Reset consecutive Good/Easy streak so Hard->Hard->Good never triggers premature auto-mastery.
+      reps = 0;
       intervalDays =
-        reps === 1
+        !prev || baseInterval <= 1
           ? 1
           : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * 1.2));
       easeFactor = Math.max(SRS_MIN_EASE_FACTOR, Number((baseEase - 0.15).toFixed(2)));

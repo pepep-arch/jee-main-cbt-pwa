@@ -139,7 +139,7 @@ export function applyCalculatorPercent(state: CalculatorState): CalculatorState 
   return {
     ...state,
     display: cleanFloatPrecision(nextVal),
-    waitingForOperand: false,
+    waitingForOperand: true,
   };
 }
 

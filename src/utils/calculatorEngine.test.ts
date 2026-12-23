@@ -69,6 +69,9 @@ test('calculator supports chaining, sign toggle, backspace, and percent', () => 
   pct = enterNumber(pct, '25');
   pct = applyCalculatorPercent(pct);
   assert.equal(pct.display, '0.25');
+  // Typing a digit right after % should start a new number instead of producing "0.257"
+  pct = inputCalculatorDigit(pct, '7');
+  assert.equal(pct.display, '7');
 });
 
 test('formatCalculatorInsertValue expands small scientific-notation results to plain decimals', () => {

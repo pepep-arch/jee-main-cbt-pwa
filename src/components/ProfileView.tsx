@@ -48,6 +48,7 @@ import {
 } from '../utils/appPrefs';
 import { ADMIN_EMAIL, isAdminEmail } from '../utils/adminConfig';
 import {
+  FONT_SCALE_META,
   loadExamFontScale,
   saveExamFontScale,
 } from '../utils/examPrefs';
@@ -641,18 +642,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-[#0F172A]">Question Font Size</span>
             <span className="font-mono text-[11px] text-[#64748B]">
-              {fontScale === 'sm' ? '90%' : fontScale === 'lg' || fontScale === 'xl' ? '115%' : '100%'}
+              {FONT_SCALE_META[fontScale].label}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[#EEF2F8] p-1" role="group" aria-label="Question font size">
+          <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#EEF2F8] p-1" role="group" aria-label="Question font size">
             {(
               [
                 { id: 'sm', label: 'Small' },
                 { id: 'md', label: 'Default' },
                 { id: 'lg', label: 'Large' },
+                { id: 'xl', label: 'XL' },
               ] as const
             ).map((opt) => {
-              const active = opt.id === 'lg' ? fontScale === 'lg' || fontScale === 'xl' : fontScale === opt.id;
+              const active = fontScale === opt.id;
               return (
                 <button
                   key={opt.id}
@@ -822,40 +824,47 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="profile-target-score" className="text-xs font-semibold text-[#64748B]">
-                Target Score Goal (0–300)
-              </label>
-              <span className="font-mono text-[11px] font-semibold text-[#2563EB] tabular-nums">
-                {prefs.targetScore > 0 ? `${prefs.targetScore} / 300` : 'Off'}
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <input
-                type="range"
-                min={0}
-                max={300}
-                step={5}
-                aria-label="Target score slider"
-                value={Math.min(300, Math.max(0, prefs.targetScore))}
-                onChange={(e) => onUpdatePrefs({ targetScore: Number(e.target.value) })}
-                className="h-2 flex-1 cursor-pointer accent-[#2563EB]"
-              />
-              <input
-                id="profile-target-score"
-                type="number"
-                min={0}
-                max={300}
-                value={prefs.targetScore}
-                onFocus={scrollFieldIntoViewOnFocus}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (!Number.isFinite(val)) return;
-                  onUpdatePrefs({ targetScore: Math.max(0, Math.min(300, Math.round(val))) });
-                }}
-                className="w-20 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-center font-mono text-sm font-semibold text-[#0F172A] tabular-nums"
-              />
-            </div>
+            {(() => {
+              const maxScore = prefs.targetExam === 'JEE Advanced' ? 360 : 300;
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="profile-target-score" className="text-xs font-semibold text-[#64748B]">
+                      Target Score Goal (0–{maxScore})
+                    </label>
+                    <span className="font-mono text-[11px] font-semibold text-[#2563EB] tabular-nums">
+                      {prefs.targetScore > 0 ? `${prefs.targetScore} / ${maxScore}` : 'Off'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={0}
+                      max={maxScore}
+                      step={5}
+                      aria-label="Target score slider"
+                      value={Math.min(maxScore, Math.max(0, prefs.targetScore))}
+                      onChange={(e) => onUpdatePrefs({ targetScore: Number(e.target.value) })}
+                      className="h-2 flex-1 cursor-pointer accent-[#2563EB]"
+                    />
+                    <input
+                      id="profile-target-score"
+                      type="number"
+                      min={0}
+                      max={maxScore}
+                      value={prefs.targetScore}
+                      onFocus={scrollFieldIntoViewOnFocus}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!Number.isFinite(val)) return;
+                        onUpdatePrefs({ targetScore: Math.max(0, Math.min(maxScore, Math.round(val))) });
+                      }}
+                      className="w-20 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-center font-mono text-sm font-semibold text-[#0F172A] tabular-nums"
+                    />
+                  </div>
+                </>
+              );
+            })()}
             <p className="text-[11px] text-[#64748B]">
               Shown as a dashed goal line on your Analysis trend chart (set 0 to hide).
             </p>
@@ -1085,17 +1094,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         />
                       </label>
                       <label className="block text-xs font-semibold text-[#64748B]">
-                        Target Score (0–300)
+                        Target Score (0–{draftTargetExam === 'JEE Advanced' ? 360 : 300})
                         <input
                           type="number"
                           min={0}
-                          max={300}
+                          max={draftTargetExam === 'JEE Advanced' ? 360 : 300}
                           value={draftTargetScore}
                           onFocus={scrollFieldIntoViewOnFocus}
                           onChange={(e) => {
+                            const maxScore = draftTargetExam === 'JEE Advanced' ? 360 : 300;
                             const val = Number(e.target.value);
                             setDraftTargetScore(
-                              Number.isFinite(val) ? Math.max(0, Math.min(300, Math.round(val))) : 0
+                              Number.isFinite(val) ? Math.max(0, Math.min(maxScore, Math.round(val))) : 0
                             );
                           }}
                           className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A] font-mono"
@@ -1525,10 +1535,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const maxScore = draftTargetExam === 'JEE Advanced' ? 360 : 300;
                       onUpdatePrefs({
                         targetExam: draftTargetExam,
                         targetYear: Math.max(2025, Math.min(2035, Math.round(draftTargetYear))),
-                        targetScore: Math.max(0, Math.min(300, Math.round(draftTargetScore))),
+                        targetScore: Math.max(0, Math.min(maxScore, Math.round(draftTargetScore))),
                       });
                       setSheet(null);
                     }}
