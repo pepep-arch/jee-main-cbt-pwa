@@ -5,7 +5,8 @@ import type {
   QuestionType,
 } from '../types/exam';
 
-const INCOMPLETE_NUMERICAL_ANSWERS = new Set(['-', '.', '-.']);
+const INCOMPLETE_NUMERICAL_ANSWERS = new Set(['-', '+', '.', '-.', '+.', '..']);
+const INCOMPLETE_EXPONENT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)[eE][+-]?$/;
 
 export function sanitizeSavedAnswer(
   rawAnswer: string | undefined | null,
@@ -13,7 +14,12 @@ export function sanitizeSavedAnswer(
 ): string {
   const trimmed = String(rawAnswer ?? '').trim();
   if (!trimmed) return '';
-  if (type !== 'TEXT' && INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed)) {
+  if (
+    type !== 'TEXT' &&
+    type !== 'MCQ' &&
+    type !== 'MSQ' &&
+    (INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed) || INCOMPLETE_EXPONENT_RE.test(trimmed))
+  ) {
     return '';
   }
   return trimmed;
@@ -91,12 +97,12 @@ export function evaluateQuestionResponse(
           .filter(Boolean)
       )
     );
+    const rawCorrect =
+      question.correctAnswers && question.correctAnswers.length > 0
+        ? question.correctAnswers
+        : question.correctAnswer.split(',');
     const correctTokens = Array.from(
-      new Set(
-        (question.correctAnswers ?? question.correctAnswer.split(','))
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean)
-      )
+      new Set(rawCorrect.map((s) => s.trim().toUpperCase()).filter(Boolean))
     );
     const correctSet = new Set(correctTokens);
 
@@ -117,6 +123,9 @@ export function evaluateQuestionResponse(
       const partialMarks = Number(
         Math.min(rule.correct, selectedTokens.length * perOption).toFixed(2)
       );
+      if (partialMarks >= rule.correct) {
+        return { status: 'correct', marks: partialMarks };
+      }
       return { status: 'partial', marks: partialMarks };
     }
 

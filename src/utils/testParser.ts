@@ -372,7 +372,7 @@ export function computePaperMaxMarks(
   const grouped = new Map<string, { subject: string; section: string; marksList: number[] }>();
 
   for (const q of questions) {
-    const key = `${q.subject}::${q.section}`;
+    const key = `${q.subject.trim().toLowerCase()}::${q.section.trim().toLowerCase()}`;
     let entry = grouped.get(key);
     if (!entry) {
       entry = { subject: q.subject, section: q.section, marksList: [] };
@@ -480,7 +480,12 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       : 0;
 
   let durationMinutes: number | null = 180;
-  if (data.durationMinutes === 0 || data.durationMinutes === null) {
+  if (
+    data.durationMinutes === null ||
+    (typeof data.durationMinutes === 'number' &&
+      Number.isFinite(data.durationMinutes) &&
+      data.durationMinutes <= 0)
+  ) {
     durationMinutes = null;
   } else if (
     typeof data.durationMinutes === 'number' &&
@@ -723,6 +728,34 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
           numericalRange.min === numericalRange.max
             ? String(numericalRange.min)
             : `${numericalRange.min}–${numericalRange.max}`;
+      } else if (
+        isNumericalRangeObject((q as unknown as { numericalRange?: unknown }).numericalRange)
+      ) {
+        const existingRange = (q as unknown as { numericalRange: NumericalRange }).numericalRange;
+        if (existingRange.min > existingRange.max) {
+          throw new Error(
+            `Question ${qNo}: numerical range min (${existingRange.min}) cannot exceed max (${existingRange.max}).`
+          );
+        }
+        numericalRange = { min: existingRange.min, max: existingRange.max };
+        correctAnswer =
+          numericalRange.min === numericalRange.max
+            ? String(numericalRange.min)
+            : `${numericalRange.min}–${numericalRange.max}`;
+      } else if (
+        Array.isArray(
+          (q as unknown as { acceptedNumericalValues?: unknown }).acceptedNumericalValues
+        ) &&
+        (q as unknown as { acceptedNumericalValues: unknown[] }).acceptedNumericalValues.length >
+          0 &&
+        (q as unknown as { acceptedNumericalValues: unknown[] }).acceptedNumericalValues.every(
+          (v) => typeof v === 'number' && Number.isFinite(v)
+        )
+      ) {
+        const existingVals = (q as unknown as { acceptedNumericalValues: number[] })
+          .acceptedNumericalValues;
+        acceptedNumericalValues = [...existingVals];
+        correctAnswer = existingVals.map(String).join(' or ');
       } else if (Array.isArray(q.correctAnswer)) {
         const parsedVals: number[] = [];
         const displayTokens: string[] = [];
@@ -759,11 +792,15 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       }
     } else {
       // TEXT
-      const rawTexts = Array.isArray(q.correctAnswer)
-        ? q.correctAnswer.map((v) => String(v ?? '').trim()).filter(Boolean)
-        : typeof q.correctAnswer === 'string' || typeof q.correctAnswer === 'number'
-          ? [String(q.correctAnswer).trim()].filter(Boolean)
-          : [];
+      const existingAcceptedTexts = (q as { acceptedTextAnswers?: unknown }).acceptedTextAnswers;
+      const rawTexts =
+        Array.isArray(existingAcceptedTexts) && existingAcceptedTexts.length > 0
+          ? existingAcceptedTexts.map((v) => String(v ?? '').trim()).filter(Boolean)
+          : Array.isArray(q.correctAnswer)
+            ? q.correctAnswer.map((v) => String(v ?? '').trim()).filter(Boolean)
+            : typeof q.correctAnswer === 'string' || typeof q.correctAnswer === 'number'
+              ? [String(q.correctAnswer).trim()].filter(Boolean)
+              : [];
       if (rawTexts.length === 0) {
         throw new Error(
           `Question ${qNo}: text correctAnswer must be a non-blank string or array of strings.`

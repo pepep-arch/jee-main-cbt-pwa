@@ -180,7 +180,11 @@ export function evaluateExamAttempt(params: {
   const focusExitCount = Math.max(session.focusExitCount, focusExitEvents.length);
 
   const isUntimed = session.timerMode === 'untimed' || session.durationSeconds <= 0;
-  const elapsedSubmitSec = computeElapsedSecFromStart(session.startedAt, submittedAt);
+  const activePauseMs =
+    isUntimed && session.pausedAt ? Math.max(0, submittedAt - session.pausedAt) : 0;
+  const pausedTotalMs = isUntimed ? Math.max(0, session.totalPausedMs ?? 0) + activePauseMs : 0;
+  const effectiveEndMs = Math.max(session.startedAt, submittedAt - pausedTotalMs);
+  const elapsedSubmitSec = computeElapsedSecFromStart(session.startedAt, effectiveEndMs);
   const clampedSubmitSec = isUntimed
     ? elapsedSubmitSec
     : Math.min(session.durationSeconds, elapsedSubmitSec);
@@ -245,7 +249,7 @@ export function evaluateExamAttempt(params: {
     };
 
     const rule = resolveQuestionMarkingScheme(q, paper);
-    const secKey = `${q.subject}::${q.section}`;
+    const secKey = `${q.subject.trim().toLowerCase()}::${q.section.trim().toLowerCase()}`;
     const secRule = getSectionRule(paper.sections, q.subject, q.section);
 
     if (hasSubjects) {
@@ -378,7 +382,10 @@ export function evaluateExamAttempt(params: {
   const accuracy =
     totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0;
 
-  const rawElapsed = Math.max(1, Math.round((submittedAt - session.startedAt) / 1000));
+  const rawElapsed = Math.max(
+    1,
+    Math.round((submittedAt - session.startedAt - pausedTotalMs) / 1000)
+  );
   const totalTimeSeconds = isUntimed ? rawElapsed : Math.min(session.durationSeconds, rawElapsed);
 
   const totalActiveQuestionTimeSeconds = questionTelemetry.reduce(

@@ -321,18 +321,53 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       dismissOverlaySilently('mobile-palette-drawer');
       dismissOverlaySilently('bug-report-modal');
       dismissOverlaySilently('diagram-lightbox');
+      dismissOverlaySilently('exam-shortcuts-modal');
+      dismissOverlaySilently('scratchpad-overlay');
       calcOpenRef.current = false;
       setShowSubmitModal(false);
       setMobileDrawerOpen(false);
       setCalcOpen(false);
+      setShortcutsOpen(false);
+      setScratchpadOpen(false);
 
       const now = Date.now();
       const atSec = getElapsedSec(now);
       const currentQ = paper.questions[sessionRef.current.currentQuestionIndex];
+      const baseSnap = buildMergedSessionSnapshot(sessionRef.current, now);
+      let snap = baseSnap;
       if (currentQ) {
+        const draftClean = sanitizeSavedAnswer(draftAnswerRef.current, currentQ.type);
+        const existingState = baseSnap.questionStates[currentQ.id];
+        if (
+          draftClean.length > 0 &&
+          existingState &&
+          sanitizeSavedAnswer(existingState.selectedAnswer, currentQ.type) !== draftClean
+        ) {
+          const nextMeta = computeNextPaletteStatus('save', true, existingState.status);
+          snap = {
+            ...baseSnap,
+            questionStates: {
+              ...baseSnap.questionStates,
+              [currentQ.id]: {
+                ...existingState,
+                selectedAnswer: draftClean,
+                status:
+                  existingState.status === 'marked_for_review' ||
+                  existingState.status === 'answered_and_marked'
+                    ? 'answered_and_marked'
+                    : nextMeta.status,
+                markedForReview:
+                  existingState.status === 'marked_for_review' ||
+                  existingState.status === 'answered_and_marked'
+                    ? true
+                    : nextMeta.markedForReview,
+              },
+            },
+          };
+        }
         const committedVal =
           sanitizeSavedAnswer(
-            sessionRef.current.questionStates[currentQ.id]?.selectedAnswer,
+            snap.questionStates[currentQ.id]?.selectedAnswer,
             currentQ.type
           ) || null;
         recordAnswerChange(telemetryRef.current, {
@@ -343,7 +378,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         });
       }
 
-      const snap = buildMergedSessionSnapshot(sessionRef.current, now);
       sessionRef.current = snap;
       setStrictExitTimestamp(snap.sessionId, null);
 
@@ -376,9 +410,35 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   }, [finalizeSubmit, isUntimed]);
 
   const openSubmitModal = useCallback(() => {
-    applySessionUpdate((prev) => buildMergedSessionSnapshot(prev, Date.now()), true);
+    applySessionUpdate((prev) => {
+      const merged = buildMergedSessionSnapshot(prev, Date.now());
+      const currentQ = paper.questions[merged.currentQuestionIndex];
+      if (!currentQ) return merged;
+      const draftClean = sanitizeSavedAnswer(draftAnswerRef.current, currentQ.type);
+      const prevSt = merged.questionStates[currentQ.id];
+      if (
+        draftClean.length > 0 &&
+        prevSt &&
+        sanitizeSavedAnswer(prevSt.selectedAnswer, currentQ.type) !== draftClean
+      ) {
+        const nextMeta = computeNextPaletteStatus('save', true, prevSt.status);
+        return {
+          ...merged,
+          questionStates: {
+            ...merged.questionStates,
+            [currentQ.id]: {
+              ...prevSt,
+              selectedAnswer: draftClean,
+              status: nextMeta.status,
+              markedForReview: nextMeta.markedForReview,
+            },
+          },
+        };
+      }
+      return merged;
+    }, true);
     setShowSubmitModal(true);
-  }, [applySessionUpdate, buildMergedSessionSnapshot]);
+  }, [applySessionUpdate, buildMergedSessionSnapshot, paper.questions]);
 
   useEffect(() => {
     mainScrollRef.current?.scrollTo({
@@ -393,9 +453,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
   useEffect(() => {
     if (!mobileDrawerOpen) return;
-    return registerOverlayBackHandler('mobile-palette-drawer', () => {
+    const mq =
+      typeof window !== 'undefined' ? window.matchMedia(DOCKED_PALETTE_MEDIA_QUERY) : null;
+    const onMqChange = () => {
+      if (mq?.matches) setMobileDrawerOpen(false);
+    };
+    if (mq?.matches) setMobileDrawerOpen(false);
+    mq?.addEventListener('change', onMqChange);
+    const unregister = registerOverlayBackHandler('mobile-palette-drawer', () => {
       setMobileDrawerOpen(false);
     });
+    return () => {
+      mq?.removeEventListener('change', onMqChange);
+      unregister();
+    };
   }, [mobileDrawerOpen]);
 
   useEffect(() => {
@@ -621,11 +692,17 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     const mountNow = Date.now();
     lastTickMsRef.current = mountNow;
 
-    const rawMountSec = computeElapsedSecFromStart(snap.startedAt, mountNow);
+    const activePauseMs =
+      snap.pausedAt && mountNow > snap.pausedAt ? mountNow - snap.pausedAt : 0;
+    const pausedMs = (snap.totalPausedMs ?? 0) + activePauseMs;
+    const rawMountSec = computeElapsedSecFromStart(snap.startedAt, Math.max(snap.startedAt, mountNow - pausedMs));
     const clampedMountSec = isUntimed
       ? rawMountSec
       : Math.min(snap.durationSeconds, rawMountSec);
-    const rawLastSavedSec = computeElapsedSecFromStart(snap.startedAt, snap.lastSavedAt);
+    const rawLastSavedSec = computeElapsedSecFromStart(
+      snap.startedAt,
+      Math.max(snap.startedAt, snap.lastSavedAt - (snap.totalPausedMs ?? 0))
+    );
     const clampedLastSavedSec = isUntimed
       ? rawLastSavedSec
       : Math.min(snap.durationSeconds, rawLastSavedSec);
@@ -1285,6 +1362,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     });
   }, [shortcutsOpen]);
 
+  useEffect(() => {
+    if (!scratchpadOpen) return;
+    return registerOverlayBackHandler('scratchpad-overlay', () => {
+      setScratchpadOpen(false);
+    });
+  }, [scratchpadOpen]);
+
   const shortcutCtxRef = useRef({
     currentQuestion,
     modalOpen: false,
@@ -1297,7 +1381,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   });
   shortcutCtxRef.current = {
     currentQuestion,
-    modalOpen: showSubmitModal || mobileDrawerOpen || shortcutsOpen,
+    modalOpen:
+      showSubmitModal ||
+      mobileDrawerOpen ||
+      shortcutsOpen ||
+      calcOpen ||
+      scratchpadOpen ||
+      isPaused,
     calculatorEnabled: Boolean(session.allowCalculator ?? paper.allowCalculator),
     selectMcqOption,
     toggleMsqOption,
@@ -1567,7 +1657,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                       label={q.qNo}
                       isCurrent={index === session.currentQuestionIndex}
                       ariaLabel={`Jump to Question ${q.qNo}, ${q.subject}, status ${st.replace(/_/g, ' ')}`}
-                      onClick={() => navigateToQuestion(index, 'PALETTE_CLICK', 'PALETTE_JUMP')}
+                      onClick={() => {
+                        navigateToQuestion(index, 'PALETTE_CLICK', 'PALETTE_JUMP');
+                        if (mobileDrawerOpen) {
+                          setMobileDrawerOpen(false);
+                        }
+                      }}
                     />
                   );
                 })}
@@ -1841,17 +1936,17 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
       {/* Top CBT Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E3A8A] text-white">
-        <div className="exam-header-inner flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-2.5 py-2 sm:flex-nowrap sm:px-5 sm:py-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <img
               src="/assets/aistudio/1796991996817_b594f91a.png"
               alt="CBT Engine logo"
               className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
             />
-            <h1 className="truncate text-sm font-bold sm:text-base">{paper.title}</h1>
+            <h1 className="truncate text-xs font-bold sm:text-base">{paper.title}</h1>
             {session.strictMode && (
-              <span className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white whitespace-nowrap shrink-0">
-                <ShieldAlert className="h-3.5 w-3.5" />
+              <span className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap shrink-0 sm:px-2 sm:text-[11px]">
+                <ShieldAlert className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                 <span className="sm:hidden">Strict</span>
                 <span className="hidden sm:inline">Strict Mode</span>
               </span>
@@ -1861,10 +1956,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
             {activeSectionRemaining !== null && !isUntimed && (
               <span
-                className={`hidden rounded-lg px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums sm:inline-flex ${
+                className={`inline-flex rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tabular-nums sm:px-2.5 sm:py-1.5 sm:text-xs ${
                   activeSectionRemaining <= 120
                     ? 'bg-amber-400 text-slate-950'
                     : 'bg-white/15 text-blue-100'
@@ -2253,8 +2348,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Question Palette Drawer"
+          onClick={() => setMobileDrawerOpen(false)}
         >
-          <div className="flex h-[100dvh] w-80 max-w-[88vw] flex-col bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl">
+          <div
+            className="flex h-[100dvh] w-80 max-w-[88vw] flex-col bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#1E3A8A] px-4 py-3 text-white">
               <span className="text-sm font-bold">Question Palette</span>
               <button
@@ -2309,7 +2408,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       )}
       {shortcutsOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-label="Keyboard Shortcuts"
@@ -2392,15 +2491,40 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 <Play className="h-4 w-4" aria-hidden="true" />
                 Resume Practice
               </button>
-              {onSaveAndExit && (
+              {onSaveAndExit && !session.strictMode && (
                 <button
                   type="button"
                   onClick={() => {
-                    const snap = buildMergedSessionSnapshot(sessionRef.current, Date.now());
+                    const now = Date.now();
+                    let snap = buildMergedSessionSnapshot(sessionRef.current, now);
+                    const currentQ = paper.questions[snap.currentQuestionIndex];
+                    if (currentQ) {
+                      const draftClean = sanitizeSavedAnswer(draftAnswerRef.current, currentQ.type);
+                      const prevSt = snap.questionStates[currentQ.id];
+                      if (
+                        draftClean.length > 0 &&
+                        prevSt &&
+                        sanitizeSavedAnswer(prevSt.selectedAnswer, currentQ.type) !== draftClean
+                      ) {
+                        const nextMeta = computeNextPaletteStatus('save', true, prevSt.status);
+                        snap = {
+                          ...snap,
+                          questionStates: {
+                            ...snap.questionStates,
+                            [currentQ.id]: {
+                              ...prevSt,
+                              selectedAnswer: draftClean,
+                              status: nextMeta.status,
+                              markedForReview: nextMeta.markedForReview,
+                            },
+                          },
+                        };
+                      }
+                    }
                     void saveInProgressExam({
                       ...snap,
-                      pausedAt: snap.pausedAt ?? Date.now(),
-                      lastSavedAt: Date.now(),
+                      pausedAt: snap.pausedAt ?? now,
+                      lastSavedAt: now,
                     }).finally(() => {
                       onSaveAndExit();
                     });

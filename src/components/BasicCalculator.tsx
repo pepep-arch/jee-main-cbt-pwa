@@ -69,6 +69,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    containerRef.current?.focus({ preventScroll: true });
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -172,9 +173,8 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   const handleCopy = async () => {
     if (!isValidNumericInsertValue(calcState.display)) return;
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(calcState.display);
-      }
+      if (!navigator.clipboard?.writeText) return;
+      await navigator.clipboard.writeText(calcState.display);
       setCopied(true);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
@@ -193,36 +193,47 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
     if (minimized) return;
     if (/^[0-9]$/.test(e.key)) {
       e.preventDefault();
+      e.stopPropagation();
       handleDigit(e.key);
     } else if (e.key === '.') {
       e.preventDefault();
+      e.stopPropagation();
       handleDecimal();
     } else if (e.key === '+') {
       e.preventDefault();
+      e.stopPropagation();
       handleOperator('+');
     } else if (e.key === '-') {
       e.preventDefault();
+      e.stopPropagation();
       handleOperator('-');
     } else if (e.key === '*') {
       e.preventDefault();
+      e.stopPropagation();
       handleOperator('×');
     } else if (e.key === '/') {
       e.preventDefault();
+      e.stopPropagation();
       handleOperator('÷');
     } else if (e.key === '%') {
       e.preventDefault();
+      e.stopPropagation();
       handlePercent();
     } else if (e.key === 'Enter' || e.key === '=') {
       e.preventDefault();
+      e.stopPropagation();
       handleEquals();
     } else if (e.key === 'Backspace') {
       e.preventDefault();
+      e.stopPropagation();
       handleBackspace();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       onClose();
     } else if (e.key === 'Delete' || e.key.toLowerCase() === 'c') {
       e.preventDefault();
+      e.stopPropagation();
       handleClear();
     }
   };

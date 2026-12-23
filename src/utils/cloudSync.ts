@@ -565,6 +565,7 @@ export async function pushLocalBackupToCloud(params: {
             ...optionalFields,
             ...(!('reasonTag' in optionalFields) ? { reasonTag: deleteField() } : {}),
             ...(!('remark' in optionalFields) ? { remark: deleteField() } : {}),
+            ...(!('srs' in optionalFields) ? { srs: deleteField() } : {}),
             updatedAtMs: meta.updatedAt,
             updatedAt: serverTimestamp(),
           },

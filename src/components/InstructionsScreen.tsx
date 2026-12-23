@@ -231,7 +231,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   };
 
   const handleStartClick = async () => {
-    if (!agreed || !strictChoice) return;
+    if (starting || !agreed || !strictChoice) return;
     if (timerMode === 'custom' && !customMinutesValid) return;
 
     const timerConfig = buildLaunchConfig();
@@ -246,6 +246,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
       }
       onStartExam(true, timerConfig);
     } else {
+      setStarting(true);
       onStartExam(false, timerConfig);
     }
   };
@@ -479,6 +480,11 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                 onChange={(e) => setCustomMinutesInput(e.target.value)}
                 className="w-28 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm font-semibold text-slate-900 tabular-nums focus:border-[#1E3A8A] focus:outline-none"
               />
+              {hasSectionTimers && (
+                <p className="w-full text-[11px] font-medium text-amber-800">
+                  Note: Custom Timer disables per-section timers and uses one shared countdown instead.
+                </p>
+              )}
               {!customMinutesValid && (
                 <span className="text-xs font-medium text-[#DC2626]">
                   Enter a duration between 1 and 600 minutes.

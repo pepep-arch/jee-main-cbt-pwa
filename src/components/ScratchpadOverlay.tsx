@@ -43,6 +43,7 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesByQuestionRef = useRef<Record<string, Stroke[]>>({});
   const activeStrokeRef = useRef<Stroke | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
 
   const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].hex);
   const [eraser, setEraser] = useState(false);
@@ -60,7 +61,8 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
 
     // Subtle ruled grid background for neat rough math
     ctx.strokeStyle = '#E2E8F0';
@@ -128,6 +130,19 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     setStrokeCount((strokesByQuestionRef.current[questionKey] ?? []).length);
     const frame = window.requestAnimationFrame(resizeAndRedraw);
     window.addEventListener('resize', resizeAndRedraw);
@@ -143,6 +158,8 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (activePointerIdRef.current !== null) return;
+    activePointerIdRef.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     const stroke: Stroke = {
       color: penColor,
@@ -155,12 +172,16 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!activeStrokeRef.current) return;
+    if (!activeStrokeRef.current || activePointerIdRef.current !== e.pointerId) return;
     activeStrokeRef.current.points.push(getPoint(e));
     redrawCanvas();
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e && activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+      return;
+    }
+    activePointerIdRef.current = null;
     if (!activeStrokeRef.current) return;
     const completed = activeStrokeRef.current;
     activeStrokeRef.current = null;

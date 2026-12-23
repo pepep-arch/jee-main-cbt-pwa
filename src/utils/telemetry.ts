@@ -561,16 +561,28 @@ export function finalizeTelemetryBeforeSubmit(params: {
   calculatorTelemetry: CalculatorTelemetry;
 } {
   const { tel, paper, questionStates, currentQuestionIndex, atSec, autoSubmitted } = params;
+  const clonedVisits: InProgressTelemetrySession['visitsByQuestion'] = {};
+  for (const [k, v] of Object.entries(tel.visitsByQuestion)) {
+    clonedVisits[k] = {
+      ...v,
+      visits: v.visits.map((visit) => ({ ...visit })),
+      globalVisitSteps: [...v.globalVisitSteps],
+    };
+  }
+  const clonedCalcUsage: InProgressTelemetrySession['calculator']['usedOnQuestions'] = {};
+  for (const [k, v] of Object.entries(tel.calculator.usedOnQuestions)) {
+    clonedCalcUsage[k] = { ...v };
+  }
   const cloned: InProgressTelemetrySession = {
     ...tel,
-    visitsByQuestion: { ...tel.visitsByQuestion },
+    visitsByQuestion: clonedVisits,
     answersByQuestion: { ...tel.answersByQuestion },
     reviewByQuestion: { ...tel.reviewByQuestion },
-    subjectSequence: [...tel.subjectSequence],
+    subjectSequence: tel.subjectSequence.map((s) => ({ ...s })),
     rawEventLog: [...tel.rawEventLog],
     calculator: {
       ...tel.calculator,
-      usedOnQuestions: { ...tel.calculator.usedOnQuestions },
+      usedOnQuestions: clonedCalcUsage,
     },
   };
 

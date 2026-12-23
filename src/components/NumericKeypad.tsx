@@ -24,14 +24,14 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
     if (char === '-') {
       if (value.startsWith('-')) {
         onChange(value.slice(1));
-      } else {
+      } else if (value.length < 14) {
         onChange(`-${value}`);
       }
       return;
     }
     if (char === '.') {
-      if (value.includes('.')) return;
-      onChange(value === '' || value === '-' ? `${value}0.` : `${value}.`);
+      if (value.includes('.') || value.length >= 14) return;
+      onChange(value === '' || value === '-' ? (value.length <= 12 ? `${value}0.` : value) : `${value}.`);
       return;
     }
     if (value.length >= 14) return;

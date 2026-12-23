@@ -151,13 +151,15 @@ export function loadUserPreferences(): UserPreferences {
         typeof parsed.targetYear === 'number' && parsed.targetYear >= 2025 && parsed.targetYear <= 2035
           ? Math.round(parsed.targetYear)
           : 2027,
-      targetScore:
-        typeof parsed.targetScore === 'number' &&
-        Number.isFinite(parsed.targetScore) &&
-        parsed.targetScore >= 0 &&
-        parsed.targetScore <= 300
+      targetScore: (() => {
+        const maxScore = parsed.targetExam === 'JEE Advanced' ? 360 : 300;
+        return typeof parsed.targetScore === 'number' &&
+          Number.isFinite(parsed.targetScore) &&
+          parsed.targetScore >= 0 &&
+          parsed.targetScore <= maxScore
           ? Math.round(parsed.targetScore)
-          : DEFAULT_USER_PREFERENCES.targetScore,
+          : DEFAULT_USER_PREFERENCES.targetScore;
+      })(),
       targetExamDate:
         typeof parsed.targetExamDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.targetExamDate)
           ? parsed.targetExamDate

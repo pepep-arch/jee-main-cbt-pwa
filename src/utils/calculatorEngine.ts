@@ -26,7 +26,7 @@ export function createInitialCalculatorState(): CalculatorState {
 
 export function cleanFloatPrecision(value: number): string {
   if (!Number.isFinite(value)) return 'Error';
-  if (Object.is(value, -0) || Math.abs(value) < 1e-15) return '0';
+  if (Object.is(value, -0) || value === 0) return '0';
   const rounded = Number(value.toPrecision(12));
   if (!Number.isFinite(rounded)) return 'Error';
   if (Object.is(rounded, -0) || rounded === 0) return '0';

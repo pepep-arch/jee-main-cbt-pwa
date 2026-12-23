@@ -246,7 +246,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
       bookmarked: !existingMeta?.bookmarked,
       mastered: existingMeta?.mastered ?? false,
       note: existingMeta?.note ?? '',
+      ...(existingMeta?.reasonTag ? { reasonTag: existingMeta.reasonTag } : {}),
+      ...(existingMeta?.remark !== undefined ? { remark: existingMeta.remark } : {}),
+      ...(existingMeta?.srs ? { srs: existingMeta.srs } : {}),
       updatedAt: Date.now(),
+    }).catch(() => {
+      // Parent handles feedback on storage write failure.
     });
   };
 
@@ -254,6 +259,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     if (!onSaveMistakeMeta) return;
     const metaId = buildMistakeMetaId(attempt.testId, questionId);
     const existingMeta = mistakeMetaMap.get(metaId);
+    const cleanNote = noteDraft.trim();
     setNoteSaving(true);
     try {
       await onSaveMistakeMeta({
@@ -262,11 +268,16 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         questionId,
         bookmarked: existingMeta?.bookmarked ?? false,
         mastered: existingMeta?.mastered ?? false,
-        note: noteDraft.trim(),
+        note: cleanNote,
+        remark: cleanNote,
+        ...(existingMeta?.reasonTag ? { reasonTag: existingMeta.reasonTag } : {}),
+        ...(existingMeta?.srs ? { srs: existingMeta.srs } : {}),
         updatedAt: Date.now(),
       });
       setEditingNoteQId(null);
       setNoteDraft('');
+    } catch {
+      // Keep editor open so the student doesn't lose their typed note.
     } finally {
       setNoteSaving(false);
     }
@@ -867,6 +878,8 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             errorTags: selectedErrorTags,
                           });
                           setReflectionSavedAt(Date.now());
+                        } catch {
+                          // Leave reflection draft intact if saving fails.
                         } finally {
                           setReflectionSaving(false);
                         }
@@ -1819,7 +1832,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     <p className="text-sm leading-relaxed text-slate-700">{an.summary}</p>
                   )}
 
-                  {(an.strengths?.length || an.weaknesses?.length) && (
+                  {Boolean(an.strengths?.length || an.weaknesses?.length) && (
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       {an.strengths && an.strengths.length > 0 && (
                         <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4">

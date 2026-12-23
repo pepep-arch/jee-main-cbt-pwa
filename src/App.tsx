@@ -548,14 +548,34 @@ export default function App() {
         const resolvedUsername = overrideProfile?.username ?? mergedPrefs.username;
         const resolvedStorageMode: StorageMode = overrideProfile?.storageMode ?? 'cloud';
 
-        // 1. Push local papers, attempts, mistakeMeta, analyses, offlineAnalyses & merged profile
+        // 1. Pull cloud records FIRST so another device's newer edits are never overwritten
+        const pulled = await pullCloudBackupRecords(targetUser.uid);
+        const cloudPaperIds = new Set(pulled.papers.map((p) => p.testId));
+        const cloudAttemptMap = new Map(pulled.attempts.map((a) => [a.attemptId, a]));
+        const cloudMetaMap = new Map(pulled.mistakeMeta.map((m) => [m.metaId, m]));
+        const cloudAnalysisIds = new Set(pulled.analyses.map((an) => an.analysisId));
+        const cloudOfflineIds = new Set(pulled.offlineAnalyses.map((o) => o.id));
+
+        const papersToPush = local.papers.filter((p) => !cloudPaperIds.has(p.testId));
+        const attemptsToPush = local.attempts.filter((a) => {
+          const c = cloudAttemptMap.get(a.attemptId);
+          return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
+        });
+        const metaToPush = local.mistakeMeta.filter((m) => {
+          const c = cloudMetaMap.get(m.metaId);
+          return !c || m.updatedAt > c.updatedAt;
+        });
+        const analysesToPush = local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId));
+        const offlineToPush = local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id));
+
+        // 2. Push only new or locally-newer records & merged profile
         const pushRes = await pushLocalBackupToCloud({
           user: targetUser,
-          papers: local.papers,
-          attempts: local.attempts,
-          mistakeMeta: local.mistakeMeta,
-          analyses: local.analyses,
-          offlineAnalyses: local.offlineAnalyses,
+          papers: papersToPush,
+          attempts: attemptsToPush,
+          mistakeMeta: metaToPush,
+          analyses: analysesToPush,
+          offlineAnalyses: offlineToPush,
           profile: {
             displayName: resolvedDisplayName,
             username: resolvedUsername,
@@ -564,8 +584,7 @@ export default function App() {
           },
         });
 
-        // 2. Pull cloud records & merge into local IndexedDB
-        const pulled = await pullCloudBackupRecords(targetUser.uid);
+        // 3. Merge cloud records into local IndexedDB (newest-edit-wins for attempts & mistakeMeta)
         const merged = await mergeLocalRecords(pulled);
 
         updatePrefs({
@@ -612,13 +631,26 @@ export default function App() {
     bgSyncInFlightRef.current = true;
     try {
       const local = await refreshAllFromDB();
+      const pulled = await pullCloudBackupRecords(targetUser.uid);
+      const cloudPaperIds = new Set(pulled.papers.map((p) => p.testId));
+      const cloudAttemptMap = new Map(pulled.attempts.map((a) => [a.attemptId, a]));
+      const cloudMetaMap = new Map(pulled.mistakeMeta.map((m) => [m.metaId, m]));
+      const cloudAnalysisIds = new Set(pulled.analyses.map((an) => an.analysisId));
+      const cloudOfflineIds = new Set(pulled.offlineAnalyses.map((o) => o.id));
+
       await pushLocalBackupToCloud({
         user: targetUser,
-        papers: local.papers,
-        attempts: local.attempts,
-        mistakeMeta: local.mistakeMeta,
-        analyses: local.analyses,
-        offlineAnalyses: local.offlineAnalyses,
+        papers: local.papers.filter((p) => !cloudPaperIds.has(p.testId)),
+        attempts: local.attempts.filter((a) => {
+          const c = cloudAttemptMap.get(a.attemptId);
+          return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
+        }),
+        mistakeMeta: local.mistakeMeta.filter((m) => {
+          const c = cloudMetaMap.get(m.metaId);
+          return !c || m.updatedAt > c.updatedAt;
+        }),
+        analyses: local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId)),
+        offlineAnalyses: local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id)),
         profile: {
           displayName: curPrefs.displayName ?? targetUser.displayName ?? 'Student',
           username: curPrefs.username,
@@ -626,6 +658,17 @@ export default function App() {
           preferences: curPrefs,
         },
       });
+      const merged = await mergeLocalRecords(pulled);
+      if (
+        merged.papersAdded +
+          merged.attemptsAdded +
+          merged.analysesAdded +
+          merged.mistakeMetaMerged +
+          merged.offlineAnalysesAdded >
+        0
+      ) {
+        await refreshAllFromDB();
+      }
     } catch {
       // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
     } finally {
@@ -890,7 +933,8 @@ export default function App() {
       const patches = extractMetaPatchesFromOfflineAnalysis(normalized);
       let syncedRemarksCount = 0;
       if (patches.length > 0) {
-        const mergedMeta = mergeImportedMetaEntries(mistakeMeta, patches);
+        const latestMeta = await getAllMistakeMeta();
+        const mergedMeta = mergeImportedMetaEntries(latestMeta, patches);
         for (const metaEntry of mergedMeta) {
           await saveMistakeMeta(metaEntry);
         }
@@ -1197,12 +1241,24 @@ export default function App() {
 
   const handleExamSubmitted = async (attempt: ExamAttempt) => {
     setBugReportContext(null);
-    await saveAttempt(attempt);
+    const stampedAttempt: ExamAttempt = { ...attempt, updatedAt: Date.now() };
+    await saveAttempt(stampedAttempt);
     await clearInProgressExam();
     await refreshAllFromDB();
-    scheduleBackgroundSync(1000);
-    syncHistory('replace', 'review', attempt.attemptId);
-    setView({ name: 'review', attemptId: attempt.attemptId });
+    syncHistory('replace', 'review', stampedAttempt.attemptId);
+    setView({ name: 'review', attemptId: stampedAttempt.attemptId });
+    const shouldSyncBeforeReload =
+      Boolean(authUserRef.current) &&
+      userPrefsRef.current.storageMode === 'cloud' &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false);
+    if (shouldSyncBeforeReload) {
+      await Promise.race([
+        runSilentBackgroundSync(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+      ]);
+    } else {
+      scheduleBackgroundSync(1000);
+    }
     void pwaUpdateController.applyDeferredUpdateAfterExam();
   };
 
@@ -1231,7 +1287,11 @@ export default function App() {
       const target = attempts.find((a) => a.attemptId === attemptId);
       if (!target) return;
       const nextIncluded = target.includeInAnalysis === false;
-      const updated: ExamAttempt = { ...target, includeInAnalysis: nextIncluded };
+      const updated: ExamAttempt = {
+        ...target,
+        includeInAnalysis: nextIncluded,
+        updatedAt: Date.now(),
+      };
       await saveAttempt(updated);
       await refreshAllFromDB();
       scheduleBackgroundSync();
@@ -1256,6 +1316,7 @@ export default function App() {
         ...target,
         reflectionNote: patch.reflectionNote,
         errorTags: patch.errorTags,
+        updatedAt: Date.now(),
       };
       await saveAttempt(updated);
       await refreshAllFromDB();
@@ -1295,7 +1356,8 @@ export default function App() {
           attempt?.testId
         );
         if (patches.length > 0) {
-          const mergedMeta = mergeImportedMetaEntries(mistakeMeta, patches);
+          const latestMeta = await getAllMistakeMeta();
+          const mergedMeta = mergeImportedMetaEntries(latestMeta, patches);
           for (const metaEntry of mergedMeta) {
             await saveMistakeMeta(metaEntry);
           }
@@ -1571,6 +1633,7 @@ export default function App() {
         const linkedAnalyses = analyses.filter((an) => an.attemptId === activeAttempt.attemptId);
         return (
           <AttemptReview
+            key={activeAttempt.attemptId}
             attempt={activeAttempt}
             analyses={linkedAnalyses}
             mistakeMeta={mistakeMeta}

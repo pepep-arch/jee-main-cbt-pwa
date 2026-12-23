@@ -541,6 +541,7 @@ export interface ExamAttempt {
   calculatorTelemetry?: CalculatorTelemetry;
   reflectionNote?: string;
   errorTags?: AttemptErrorTag[];
+  updatedAt?: number;
   paperSnapshot: TestPaper;
 }
 

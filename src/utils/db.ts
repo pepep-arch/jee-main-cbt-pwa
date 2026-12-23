@@ -291,7 +291,7 @@ export async function mergeLocalRecords(records: {
     ]);
 
   const paperIds = new Set(existingPapers.map((p) => p.testId));
-  const attemptIds = new Set(existingAttempts.map((a) => a.attemptId));
+  const attemptMap = new Map(existingAttempts.map((a) => [a.attemptId, a]));
   const analysisIds = new Set(existingAnalyses.map((an) => an.analysisId));
   const metaMap = new Map(existingMeta.map((m) => [m.metaId, m]));
   const offlineIds = new Set(existingOffline.map((o) => o.id));
@@ -313,9 +313,10 @@ export async function mergeLocalRecords(records: {
     }
   }
   for (const a of records.attempts ?? []) {
-    if (!attemptIds.has(a.attemptId)) {
+    const prev = attemptMap.get(a.attemptId);
+    if (!prev || (a.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
       await tx.objectStore('attempts').put(a);
-      attemptsAdded += 1;
+      if (!prev) attemptsAdded += 1;
     }
   }
   for (const an of records.analyses ?? []) {
@@ -544,6 +545,12 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
   // Validate and prepare everything before opening or clearing any IndexedDB object stores.
   const prepared = prepareBackupRestore(raw);
 
+  const rawObj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const hasAnalyses = Array.isArray(rawObj.analyses);
+  const hasBugReports = Array.isArray(rawObj.bugReports);
+  const hasMistakeMeta = Array.isArray(rawObj.mistakeMeta);
+  const hasOfflineAnalyses = Array.isArray(rawObj.offlineAnalyses);
+
   const db = await getDB();
   const tx = db.transaction(
     [
@@ -557,15 +564,16 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
     ],
     'readwrite'
   );
-  await Promise.all([
+  const clears: Array<Promise<void>> = [
     tx.objectStore('papers').clear(),
     tx.objectStore('attempts').clear(),
-    tx.objectStore('analyses').clear(),
-    tx.objectStore('bugReports').clear(),
-    tx.objectStore('mistakeMeta').clear(),
-    tx.objectStore('offlineAnalyses').clear(),
     tx.objectStore('inProgress').clear(),
-  ]);
+  ];
+  if (hasAnalyses) clears.push(tx.objectStore('analyses').clear());
+  if (hasBugReports) clears.push(tx.objectStore('bugReports').clear());
+  if (hasMistakeMeta) clears.push(tx.objectStore('mistakeMeta').clear());
+  if (hasOfflineAnalyses) clears.push(tx.objectStore('offlineAnalyses').clear());
+  await Promise.all(clears);
 
   for (const paper of prepared.papers) {
     await tx.objectStore('papers').put(paper);
@@ -573,17 +581,25 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
   for (const attempt of prepared.attempts) {
     await tx.objectStore('attempts').put(attempt);
   }
-  for (const analysis of prepared.analyses) {
-    await tx.objectStore('analyses').put(analysis);
+  if (hasAnalyses) {
+    for (const analysis of prepared.analyses) {
+      await tx.objectStore('analyses').put(analysis);
+    }
   }
-  for (const report of prepared.bugReports) {
-    await tx.objectStore('bugReports').put(report);
+  if (hasBugReports) {
+    for (const report of prepared.bugReports) {
+      await tx.objectStore('bugReports').put(report);
+    }
   }
-  for (const meta of prepared.mistakeMeta) {
-    await tx.objectStore('mistakeMeta').put(meta);
+  if (hasMistakeMeta) {
+    for (const meta of prepared.mistakeMeta) {
+      await tx.objectStore('mistakeMeta').put(meta);
+    }
   }
-  for (const off of prepared.offlineAnalyses) {
-    await tx.objectStore('offlineAnalyses').put(off);
+  if (hasOfflineAnalyses) {
+    for (const off of prepared.offlineAnalyses) {
+      await tx.objectStore('offlineAnalyses').put(off);
+    }
   }
   if (prepared.inProgress) {
     await tx.objectStore('inProgress').put(prepared.inProgress);
