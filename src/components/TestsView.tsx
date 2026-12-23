@@ -151,12 +151,18 @@ export const TestsView: React.FC<TestsViewProps> = ({
   );
   const cached2026Papers = useMemo(() => {
     const idSet = new Set(pyq2026StaticIds.map((id) => id.toLowerCase()));
-    return papers.filter(
-      (p) =>
-        idSet.has(p.testId.toLowerCase()) ||
-        (p.examType ?? '').toLowerCase().includes('2026') ||
-        (p.title ?? '').toLowerCase().includes('2026')
-    );
+    return papers.filter((p) => {
+      const testIdLower = p.testId.toLowerCase();
+      if (idSet.has(testIdLower)) return true;
+      if (testIdLower.startsWith('pyq2026-cw-') || testIdLower.startsWith('reattempt-')) return false;
+      const examTypeLower = (p.examType ?? '').toLowerCase();
+      if (examTypeLower.includes('chapterwise')) return false;
+      const isPyq =
+        examTypeLower.includes('pyq') ||
+        (p.tags ?? []).some((t) => t.toLowerCase().includes('pyq'));
+      if (!isPyq) return false;
+      return examTypeLower.includes('2026') || (p.title ?? '').toLowerCase().includes('2026');
+    });
   }, [papers, pyq2026StaticIds]);
 
   const chapterwiseIndex = useMemo(() => {

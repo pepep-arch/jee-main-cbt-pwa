@@ -83,12 +83,27 @@ interface SrsSessionState {
   reviewedCount: number;
 }
 
+function isDrillableMistakeItem(item: MistakeNotebookItem): boolean {
+  const q = item.question;
+  if (!q || !q.questionHtml || !q.questionHtml.trim()) return false;
+  if (!item.correctAnswer || !item.correctAnswer.trim()) return false;
+  if (q.type === 'MCQ' || q.type === 'MSQ') {
+    return Array.isArray(q.options) && q.options.length >= 2;
+  }
+  return true;
+}
+
 function buildMetaPayload(
   item: MistakeNotebookItem,
   patch: Partial<Pick<MistakeMeta, 'bookmarked' | 'mastered' | 'note' | 'reasonTag' | 'remark' | 'srs'>>
 ): MistakeMeta {
   const nextRemark = patch.remark !== undefined ? patch.remark : item.remark;
-  const nextNote = patch.note !== undefined ? patch.note : nextRemark || item.note;
+  const nextNote =
+    patch.note !== undefined
+      ? patch.note
+      : patch.remark !== undefined
+        ? patch.remark
+        : nextRemark || item.note;
   const nextReason = 'reasonTag' in patch ? patch.reasonTag : item.reasonTag;
   const nextSrs = 'srs' in patch ? patch.srs : item.srs;
 
@@ -113,6 +128,15 @@ function formatDueLabel(item: MistakeNotebookItem, nowMs: number): string | null
   if (diffDays <= 0) return 'Due today';
   if (diffDays === 1) return 'Due tomorrow';
   return `Due in ${diffDays}d`;
+}
+
+function formatClampedSrsButtonInterval(
+  state: { intervalDays: number; dueAt: number },
+  previewNow: number
+): string {
+  const actualDays = Math.ceil((state.dueAt - previewNow) / 86_400_000);
+  if (actualDays <= 0) return 'Due';
+  return formatSrsIntervalLabel(Math.min(state.intervalDays, actualDays));
 }
 
 export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
@@ -368,6 +392,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   const miniPool = useMemo(() => {
     return allItems.filter((i) => {
+      if (!isDrillableMistakeItem(i)) return false;
       if (miniSource === 'starred') {
         if (!i.bookmarked) return false;
       } else {
@@ -380,6 +405,23 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       return true;
     });
   }, [allItems, miniSource, miniSubject, miniChapter]);
+
+  const clearRemarkDraft = (metaId: string) => {
+    setRemarkDrafts((prev) => {
+      if (!(metaId in prev)) return prev;
+      const next = { ...prev };
+      delete next[metaId];
+      return next;
+    });
+  };
+
+  const getDraftRemarkPatch = (item: MistakeNotebookItem) => {
+    const draft = remarkDrafts[item.metaId];
+    if (draft === undefined) return {};
+    const cleaned = draft.trim();
+    if (cleaned === item.remark.trim()) return {};
+    return { remark: cleaned, note: cleaned };
+  };
 
   const saveMetaWithFeedback = async (item: MistakeNotebookItem, next: MistakeMeta) => {
     setSavingMetaId(item.metaId);
@@ -395,24 +437,46 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   };
 
   const handleToggleBookmark = (item: MistakeNotebookItem) => {
-    void saveMetaWithFeedback(item, buildMetaPayload(item, { bookmarked: !item.bookmarked }));
+    const draftPatch = getDraftRemarkPatch(item);
+    void saveMetaWithFeedback(
+      item,
+      buildMetaPayload(item, { bookmarked: !item.bookmarked, ...draftPatch })
+    ).then(() => {
+      if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+    });
   };
 
   const handleToggleMastered = (item: MistakeNotebookItem) => {
-    void saveMetaWithFeedback(item, buildMetaPayload(item, { mastered: !item.mastered }));
+    const draftPatch = getDraftRemarkPatch(item);
+    void saveMetaWithFeedback(
+      item,
+      buildMetaPayload(item, { mastered: !item.mastered, ...draftPatch })
+    ).then(() => {
+      if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+    });
   };
 
   const handleSelectReasonTag = (item: MistakeNotebookItem, tag: MistakeReasonTag) => {
     const nextTag = item.reasonTag === tag ? undefined : tag;
-    void saveMetaWithFeedback(item, buildMetaPayload(item, { reasonTag: nextTag }));
+    const draftPatch = getDraftRemarkPatch(item);
+    void saveMetaWithFeedback(
+      item,
+      buildMetaPayload(item, { reasonTag: nextTag, ...draftPatch })
+    ).then(() => {
+      if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+    });
   };
 
   const handleSaveRemark = async (item: MistakeNotebookItem) => {
     const draft = remarkDrafts[item.metaId];
     if (draft === undefined) return;
     const cleaned = draft.trim();
-    if (cleaned === item.remark.trim()) return;
+    if (cleaned === item.remark.trim()) {
+      clearRemarkDraft(item.metaId);
+      return;
+    }
     await saveMetaWithFeedback(item, buildMetaPayload(item, { remark: cleaned, note: cleaned }));
+    clearRemarkDraft(item.metaId);
   };
 
   const handleSrsToggleClick = () => {
@@ -788,7 +852,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         )}
 
         {/* Clickable Mistake Reason Breakdown Strip */}
-        {reasonBreakdown.length > 0 && (
+        {(reasonBreakdown.length > 0 || reasonFilter !== 'All') && (
           <div className="space-y-1.5 border-t border-[#EEF2F8] pt-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
@@ -897,7 +961,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   { id: 'all', label: 'All' },
                   { id: 'wrong', label: 'Wrong' },
                   { id: 'unattempted', label: 'Left' },
-                  ...(summary.partialCount > 0 ? [{ id: 'partial' as const, label: 'Partial' }] : []),
+                  ...(summary.partialCount > 0 || statusFilter === 'partial'
+                    ? [{ id: 'partial' as const, label: 'Partial' }]
+                    : []),
                   { id: 'mastered', label: 'Mastered' },
                 ] as const
               ).map((opt) => (
@@ -1054,19 +1120,25 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                               Retry Chapter
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              startDrill(
-                                chapGroup.items,
-                                `Chapter Practice: ${chapGroup.chapter} (${chapGroup.items.length} Qs)`
-                              )
-                            }
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
-                          >
-                            <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                            Practice ({chapGroup.items.length})
-                          </button>
+                          {(() => {
+                            const drillableChapterItems = chapGroup.items.filter(isDrillableMistakeItem);
+                            if (drillableChapterItems.length === 0) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startDrill(
+                                    drillableChapterItems,
+                                    `Chapter Practice: ${chapGroup.chapter} (${drillableChapterItems.length} Qs)`
+                                  )
+                                }
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
+                              >
+                                <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                                Practice ({drillableChapterItems.length})
+                              </button>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -1248,31 +1320,66 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                 </div>
 
                                 {/* Expanded Question & Solution */}
-                                {isExpanded && (
-                                  <div className="space-y-3 border-t border-[#EEF2F8] pt-3">
-                                    <MathContent
-                                      html={item.question.questionHtml}
-                                      className="text-sm sm:text-base"
-                                    />
+                                {isExpanded && (() => {
+                                  const expandedPassage =
+                                    item.question.passageHtml ||
+                                    (item.question.passageId
+                                      ? item.sourcePaper.passages?.[item.question.passageId]?.html
+                                      : undefined);
+                                  return (
+                                    <div className="space-y-3 border-t border-[#EEF2F8] pt-3">
+                                      {expandedPassage && (
+                                        <div className="rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] p-3">
+                                          <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#64748B]">
+                                            Passage / Context
+                                          </p>
+                                          <MathContent html={expandedPassage} className="text-xs sm:text-sm" />
+                                        </div>
+                                      )}
 
-                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#475569]">
-                                      <span>
-                                        Your answer:{' '}
-                                        <strong className="text-[#0F172A]">
-                                          {item.latestSelectedAnswer || '—'}
-                                        </strong>
-                                      </span>
-                                      <span>
-                                        Correct answer:{' '}
-                                        <strong className="text-[#059669]">
-                                          {item.correctAnswer || 'N/A'}
-                                        </strong>
-                                      </span>
-                                    </div>
+                                      <MathContent
+                                        html={item.question.questionHtml}
+                                        className="text-sm sm:text-base"
+                                      />
 
-                                    {item.question.solutionHtml &&
-                                    item.question.solutionHtml.trim().length > 0 &&
-                                    !/^solution not provided\.?$/i.test(
+                                      {Array.isArray(item.question.options) &&
+                                        item.question.options.length > 0 && (
+                                          <div className="grid gap-1.5 sm:grid-cols-2">
+                                            {item.question.options.map((opt) => {
+                                              const optKey = (opt.id || opt.key || '').trim();
+                                              return (
+                                                <div
+                                                  key={optKey || opt.html}
+                                                  className="flex items-start gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-[#334155]"
+                                                >
+                                                  <span className="font-mono font-bold text-[#0F172A] shrink-0">
+                                                    ({optKey})
+                                                  </span>
+                                                  <MathContent html={opt.html} className="min-w-0 flex-1 text-xs" />
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
+
+                                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#475569]">
+                                        <span>
+                                          Your answer:{' '}
+                                          <strong className="text-[#0F172A]">
+                                            {item.latestSelectedAnswer || '—'}
+                                          </strong>
+                                        </span>
+                                        <span>
+                                          Correct answer:{' '}
+                                          <strong className="text-[#059669]">
+                                            {item.correctAnswer || 'N/A'}
+                                          </strong>
+                                        </span>
+                                      </div>
+
+                                      {item.question.solutionHtml &&
+                                      item.question.solutionHtml.trim().length > 0 &&
+                                      !/^solution not provided\.?$/i.test(
                                       item.question.solutionHtml.trim()
                                     ) ? (
                                       <div className="rounded-2xl bg-[#F8FAFC] p-3.5 text-sm">
@@ -1319,7 +1426,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                       )}
                                     </div>
                                   </div>
-                                )}
+                                  );
+                                })()}
                               </article>
                             );
                           })}
@@ -1384,6 +1492,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       }}
                     />
                   </div>
+                  {srsMasteredToast && (
+                    <p className="border-t border-[#D1FAE5] bg-[#ECFDF5] px-5 py-2 text-center text-xs font-semibold text-[#059669]">
+                      {srsMasteredToast}
+                    </p>
+                  )}
                 </div>
 
                 <AnimatePresence mode="wait" initial={false}>
@@ -1451,6 +1564,22 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   )}
                                 </div>
 
+                                {(() => {
+                                  const passage =
+                                    current.question.passageHtml ||
+                                    (current.question.passageId
+                                      ? current.sourcePaper.passages?.[current.question.passageId]?.html
+                                      : undefined);
+                                  return passage ? (
+                                    <div className="rounded-2xl border border-[#DCE5F2] bg-[#F8FAFC] p-3">
+                                      <p className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#2563EB]">
+                                        Passage
+                                      </p>
+                                      <MathContent html={passage} className="text-xs sm:text-sm" />
+                                    </div>
+                                  ) : null;
+                                })()}
+
                                 <MathContent
                                   html={current.question.questionHtml}
                                   className="text-sm sm:text-base"
@@ -1459,20 +1588,52 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                 {current.question.options.length > 0 && (
                                   <div className="space-y-2">
                                     {current.question.options.map((opt) => {
-                                      const selected = srsSession.selectedOption === opt.key;
+                                      const optToken = (opt.id || opt.key || '').trim();
+                                      const isMsq = current.type === 'MSQ';
+                                      const selectedSet = new Set(
+                                        (srsSession.selectedOption || '')
+                                          .split(',')
+                                          .map((s) => s.trim().toLowerCase())
+                                          .filter(Boolean)
+                                      );
+                                      const correctSet = new Set(
+                                        (current.question.correctAnswers &&
+                                        current.question.correctAnswers.length > 0
+                                          ? current.question.correctAnswers
+                                          : current.correctAnswer.split(',')
+                                        )
+                                          .map((s) => s.trim().toLowerCase())
+                                          .filter(Boolean)
+                                      );
+                                      const selected = selectedSet.has(optToken.toLowerCase());
                                       const isCorrect =
                                         srsSession.revealed &&
-                                        opt.key.toLowerCase() === current.correctAnswer.toLowerCase();
+                                        correctSet.has(optToken.toLowerCase());
                                       const isWrongPick = srsSession.revealed && selected && !isCorrect;
                                       return (
                                         <button
-                                          key={opt.id}
+                                          key={opt.id || opt.key}
                                           type="button"
                                           disabled={srsSession.revealed}
                                           onClick={() =>
-                                            setSrsSession((prev) =>
-                                              prev ? { ...prev, selectedOption: opt.key } : prev
-                                            )
+                                            setSrsSession((prev) => {
+                                              if (!prev) return prev;
+                                              if (!isMsq) {
+                                                return { ...prev, selectedOption: optToken };
+                                              }
+                                              const next = new Set(
+                                                (prev.selectedOption || '')
+                                                  .split(',')
+                                                  .map((s) => s.trim())
+                                                  .filter(Boolean)
+                                              );
+                                              if (next.has(optToken)) next.delete(optToken);
+                                              else next.add(optToken);
+                                              return {
+                                                ...prev,
+                                                selectedOption: Array.from(next).sort().join(','),
+                                              };
+                                            })
                                           }
                                           className={`flex w-full items-start gap-2.5 rounded-2xl border p-3 text-left text-sm transition-colors ${
                                             isCorrect
@@ -1485,7 +1646,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           }`}
                                         >
                                           <span className="font-mono text-xs font-bold pt-0.5">
-                                            {opt.key}.
+                                            {optToken}.
                                           </span>
                                           <MathContent html={opt.html} className="min-w-0 flex-1 text-sm" />
                                         </button>
@@ -1561,18 +1722,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                                   className="space-y-2"
                                 >
-                                  {srsMasteredToast && (
-                                    <p className="rounded-xl bg-[#ECFDF5] px-3 py-1.5 text-center text-xs font-semibold text-[#059669]">
-                                      {srsMasteredToast}
-                                    </p>
-                                  )}
                                   <p className="text-center text-[11px] font-semibold text-[#64748B]">
                                     How well did you recall this question?
                                   </p>
                                   {(() => {
                                     const previewNow = Date.now();
-                                    const againDays = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate).intervalDays;
-                                    const hardDays = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate).intervalDays;
+                                    const againState = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate);
+                                    const hardState = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate);
                                     const goodState = computeNextSrsState(current.srs, 'good', previewNow, targetExamDate);
                                     const easyState = computeNextSrsState(current.srs, 'easy', previewNow, targetExamDate);
                                     const goodAutoMaster = shouldAutoMasterSrs('good', goodState);
@@ -1587,7 +1743,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-center transition-colors hover:bg-[#FEE2E2] disabled:opacity-60"
                                         >
                                           <span className="block text-xs font-bold text-[#DC2626]">
-                                            Again · {formatSrsIntervalLabel(againDays)}
+                                            Again · {formatClampedSrsButtonInterval(againState, previewNow)}
                                           </span>
                                           <span className="font-mono text-[10px] text-[#991B1B]">Reset</span>
                                         </button>
@@ -1598,7 +1754,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           className="rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-center transition-colors hover:bg-[#FEF3C7] disabled:opacity-60"
                                         >
                                           <span className="block text-xs font-bold text-[#B45309]">
-                                            Hard · {formatSrsIntervalLabel(hardDays)}
+                                            Hard · {formatClampedSrsButtonInterval(hardState, previewNow)}
                                           </span>
                                           <span className="font-mono text-[10px] text-[#92400E]">Tricky</span>
                                         </button>
@@ -1609,7 +1765,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2 text-center transition-colors hover:bg-[#DBEAFE] disabled:opacity-60"
                                         >
                                           <span className="block text-xs font-bold text-[#2563EB]">
-                                            Good · {formatSrsIntervalLabel(goodState.intervalDays)}
+                                            Good · {formatClampedSrsButtonInterval(goodState, previewNow)}
                                           </span>
                                           <span className="font-mono text-[10px] text-[#1E3A8A]">
                                             {goodAutoMaster ? 'Auto-master' : 'Solid'}
@@ -1622,7 +1778,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           className="rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-center transition-colors hover:bg-[#D1FAE5] disabled:opacity-60"
                                         >
                                           <span className="block text-xs font-bold text-[#059669]">
-                                            Easy · {formatSrsIntervalLabel(easyState.intervalDays)}
+                                            Easy · {formatClampedSrsButtonInterval(easyState, previewNow)}
                                           </span>
                                           <span className="font-mono text-[10px] text-[#065F46]">
                                             {easyAutoMaster ? 'Auto-master' : 'Confident'}

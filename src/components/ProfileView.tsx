@@ -203,6 +203,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [draftTargetExam, setDraftTargetExam] = useState<TargetExamType>(prefs.targetExam);
   const [draftTargetYear, setDraftTargetYear] = useState(prefs.targetYear);
   const [draftTargetScore, setDraftTargetScore] = useState(prefs.targetScore);
+  const [targetScoreDraft, setTargetScoreDraft] = useState<string | null>(null);
 
   // Request QP / Feature draft state
   const [reqKind, setReqKind] = useState<UserRequestKind>('qp');
@@ -226,17 +227,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   useEffect(() => {
     if (!sheet) return;
     const unregister = registerOverlayBackHandler('profile-sheet', () => {
-      if (!authBusy) setSheet(null);
+      if (!authBusy && !reqBusy) setSheet(null);
     });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !authBusy) setSheet(null);
+      if (e.key === 'Escape' && !authBusy && !reqBusy) setSheet(null);
     };
     window.addEventListener('keydown', onKey);
     return () => {
       unregister();
       window.removeEventListener('keydown', onKey);
     };
-  }, [sheet, authBusy]);
+  }, [sheet, authBusy, reqBusy]);
 
   const openEditProfile = () => {
     setDraftName(prefs.displayName);
@@ -496,6 +497,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
           <button
             type="button"
+            disabled={syncingCloud}
             onClick={() => {
               if (!isSignedIn) {
                 openCloudAuth();
@@ -505,7 +507,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               }
             }}
             aria-pressed={prefs.storageMode === 'cloud'}
-            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all sm:text-sm ${
+            className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all disabled:opacity-60 sm:text-sm ${
               prefs.storageMode === 'cloud'
                 ? 'bg-[#2563EB] text-white shadow-xs'
                 : 'text-[#64748B] hover:text-[#0F172A]'
@@ -852,12 +854,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       type="number"
                       min={0}
                       max={maxScore}
-                      value={prefs.targetScore}
-                      onFocus={scrollFieldIntoViewOnFocus}
+                      value={targetScoreDraft ?? String(prefs.targetScore)}
+                      onFocus={(e) => {
+                        setTargetScoreDraft(String(prefs.targetScore));
+                        scrollFieldIntoViewOnFocus(e);
+                      }}
                       onChange={(e) => {
-                        const val = Number(e.target.value);
+                        const raw = e.target.value;
+                        setTargetScoreDraft(raw);
+                        if (raw.trim() === '') return;
+                        const val = Number(raw);
                         if (!Number.isFinite(val)) return;
                         onUpdatePrefs({ targetScore: Math.max(0, Math.min(maxScore, Math.round(val))) });
+                      }}
+                      onBlur={() => {
+                        const raw = (targetScoreDraft ?? '').trim();
+                        if (raw === '') {
+                          onUpdatePrefs({ targetScore: 0 });
+                        } else {
+                          const val = Number(raw);
+                          if (Number.isFinite(val)) {
+                            onUpdatePrefs({ targetScore: Math.max(0, Math.min(maxScore, Math.round(val))) });
+                          }
+                        }
+                        setTargetScoreDraft(null);
                       }}
                       className="w-20 rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-center font-mono text-sm font-semibold text-[#0F172A] tabular-nums"
                     />
@@ -1013,7 +1033,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {isSignedIn && (
             <button
               type="button"
-              onClick={() => void onCloudSignOut()}
+              onClick={() => {
+                void onCloudSignOut().catch(() => {
+                  // Parent feedback banner handles sign-out errors without unhandled rejections.
+                });
+              }}
               className="flex min-h-[56px] w-full items-center gap-3.5 px-5 py-3 text-left text-[#DC2626] transition-colors hover:bg-[#FEF2F2]"
             >
               <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
@@ -1032,7 +1056,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             role="dialog"
             aria-modal="true"
             onClick={() => {
-              if (!authBusy) setSheet(null);
+              if (!authBusy && !reqBusy) setSheet(null);
             }}
           >
             <div
@@ -1069,7 +1093,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <button
                           key={exam}
                           type="button"
-                          onClick={() => setDraftTargetExam(exam)}
+                          onClick={() => {
+                            setDraftTargetExam(exam);
+                            const nextMax = exam === 'JEE Advanced' ? 360 : 300;
+                            setDraftTargetScore((prev) => Math.max(0, Math.min(nextMax, prev)));
+                          }}
                           className={`min-h-[44px] rounded-2xl border text-sm font-semibold transition-colors ${
                             draftTargetExam === exam
                               ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
@@ -1140,14 +1168,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       />
                     </label>
                     <label className="block text-xs font-semibold text-[#64748B]">
-                      Email (optional in Local mode)
+                      {isSignedIn
+                        ? 'Signed-in Email (managed by account)'
+                        : 'Email (optional in Local mode)'}
                       <input
                         type="email"
-                        value={draftEmail}
+                        readOnly={isSignedIn}
+                        value={isSignedIn ? authUser?.email || draftEmail : draftEmail}
                         onFocus={scrollFieldIntoViewOnFocus}
-                        onChange={(e) => setDraftEmail(e.target.value)}
+                        onChange={(e) => {
+                          if (!isSignedIn) setDraftEmail(e.target.value);
+                        }}
                         placeholder="you@example.com"
-                        className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A]"
+                        className={`mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A] ${
+                          isSignedIn ? 'bg-[#F8FAFC] text-[#64748B] cursor-not-allowed' : ''
+                        }`}
                       />
                     </label>
                   </div>

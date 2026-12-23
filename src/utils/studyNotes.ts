@@ -44,9 +44,16 @@ function formatInlineMarkdown(escapedLine: string): string {
     )
   );
 
-  // 2. Protect display/inline math spans so underscores or asterisks inside LaTeX are preserved
-  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m) => stash(m));
-  s = s.replace(/\$([^$\n]+?)\$/g, (m) => stash(m));
+  // 2. Protect display/inline math spans and restore raw <, >, & for KaTeX (DOMPurify sanitizes final HTML)
+  const unescapeForLatex = (raw: string) =>
+    raw
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m) => stash(unescapeForLatex(m)));
+  s = s.replace(/\$([^$\n]+?)\$/g, (m) => stash(unescapeForLatex(m)));
 
   // 3. Safe Markdown links: [label](https://example.com)
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawUrl: string) => {

@@ -402,7 +402,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
                       savedReport.category}
                     ). Send it to{' '}
                     <strong className="font-mono">{SUPPORT_EMAIL}</strong> below, or copy/download the
-                    report anytime from Dashboard &rarr; Saved Bug Reports.
+                    report anytime from Profile &rarr; Saved Bug Reports.
                   </p>
                 </div>
               </div>
@@ -410,7 +410,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
               {savedReport.context.view === 'exam' && (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   In an active exam? Your report is safely saved on this device—you can email it
-                  after submitting from Dashboard &rarr; Saved Bug Reports so you don&apos;t leave
+                  after submitting from Profile &rarr; Saved Bug Reports so you don&apos;t leave
                   the exam screen.
                 </p>
               )}

@@ -11,7 +11,7 @@ import type {
   TestPaper,
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
-import { computePaperMaxMarks } from './testParser';
+import { computePaperMaxMarks, resolveQuestionMarkingScheme } from './testParser';
 
 const DAY_MS = 86_400_000;
 
@@ -313,9 +313,19 @@ export function computeNextSrsState(
   };
 }
 
+function isSameLocalDay(aMs: number, bMs: number): boolean {
+  const a = new Date(aMs);
+  const b = new Date(bMs);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
 /**
  * Sorts due questions with overdue items first, prioritizing Concept Gap and Wrong items,
- * and caps the queue to the chosen daily limit (default 20, or `'all'`).
+ * and caps the queue to the remaining daily limit (default 20, or `'all'`).
  */
 export function sortAndCapDueQueue(
   items: MistakeNotebookItem[],
@@ -345,7 +355,12 @@ export function sortAndCapDueQueue(
       return a.qNo - b.qNo;
     });
 
-  return dailyLimit === 'all' ? ranked : ranked.slice(0, dailyLimit);
+  if (dailyLimit === 'all') return ranked;
+  const reviewedTodayCount = items.filter(
+    (i) => i.srs?.lastReviewedAt && isSameLocalDay(i.srs.lastReviewedAt, nowMs)
+  ).length;
+  const remaining = Math.max(0, dailyLimit - reviewedTodayCount);
+  return ranked.slice(0, remaining);
 }
 
 function getEffectiveRemark(meta?: MistakeMeta): string {
@@ -673,7 +688,7 @@ export function buildMistakeNotebook(
   for (const acc of map.values()) {
     const saved = metaMap.get(acc.metaId);
     const timesMissed = acc.timesWrong + acc.timesSkipped + acc.timesPartial;
-    const remark = getEffectiveRemark(saved) || acc.inlineRemark || '';
+    const remark = saved ? getEffectiveRemark(saved) : acc.inlineRemark || '';
     items.push({
       metaId: acc.metaId,
       testId: acc.testId,
@@ -700,9 +715,22 @@ export function buildMistakeNotebook(
       bookmarked: Boolean(saved?.bookmarked ?? acc.inlineBookmarked),
       mastered: Boolean(saved?.mastered),
       note: saved?.note ?? remark,
-      reasonTag: saved?.reasonTag ?? acc.inlineReasonTag,
+      reasonTag: saved ? saved.reasonTag : acc.inlineReasonTag,
       remark,
-      srs: saved?.srs,
+      srs:
+        saved?.srs &&
+        saved.srs.enabled &&
+        acc.lastAttemptAt > saved.srs.lastReviewedAt &&
+        (acc.latestStatus === 'wrong' ||
+          acc.latestStatus === 'unattempted' ||
+          acc.latestStatus === 'partial')
+          ? {
+              ...saved.srs,
+              reps: 0,
+              intervalDays: 1,
+              dueAt: acc.lastAttemptAt,
+            }
+          : saved?.srs,
       question: acc.question,
       sourcePaper: acc.sourcePaper,
     });
@@ -727,6 +755,7 @@ export function computeMistakeSummary(
   let masteredCount = 0;
   let totalNotes = 0;
   let dueCount = 0;
+  let totalActive = 0;
 
   for (const item of items) {
     if (item.bookmarked) bookmarkedCount += 1;
@@ -735,17 +764,25 @@ export function computeMistakeSummary(
       masteredCount += 1;
       continue;
     }
+    const isErrorOrLeft =
+      item.timesMissed > 0 ||
+      item.latestStatus === 'wrong' ||
+      item.latestStatus === 'unattempted' ||
+      item.latestStatus === 'partial';
+    if (isErrorOrLeft) {
+      totalActive += 1;
+    }
     if (item.latestStatus === 'wrong') wrongCount += 1;
     else if (item.latestStatus === 'unattempted') skippedCount += 1;
     else if (item.latestStatus === 'partial') partialCount += 1;
 
-    if (isDueForSrs(item, nowMs)) {
+    if (isErrorOrLeft && isDueForSrs(item, nowMs)) {
       dueCount += 1;
     }
   }
 
   return {
-    totalActive: items.filter((i) => !i.mastered).length,
+    totalActive,
     wrongCount,
     skippedCount,
     partialCount,
@@ -769,6 +806,45 @@ export function computeReasonBreakdown(items: MistakeNotebookItem[]): MistakeRea
   return Array.from(counts.entries())
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+export interface MistakeReasonCost {
+  tag: MistakeReasonTag;
+  count: number;
+  marksLost: number;
+}
+
+/**
+ * Estimates marks lost per mistake reason tag (positive number = marks left on the table / lost).
+ * Wrong answers count +maxMarks plus |negativeMarks|; skipped/left answers count +maxMarks.
+ */
+export function computeReasonMarksCost(items: MistakeNotebookItem[]): MistakeReasonCost[] {
+  const map = new Map<MistakeReasonTag, { count: number; marksLost: number }>();
+  for (const item of items) {
+    if (item.mastered || !item.reasonTag) continue;
+    const mcq = item.sourcePaper.markingScheme?.mcq;
+    const rule =
+      item.type === 'NUMERICAL'
+        ? item.sourcePaper.markingScheme?.numerical ?? mcq
+        : item.type === 'MSQ'
+          ? item.sourcePaper.markingScheme?.msq ?? mcq
+          : mcq;
+    const pos = Math.max(0, rule?.correct ?? 4);
+    const neg = Math.abs(rule?.wrong ?? 1);
+    const lost =
+      item.latestStatus === 'wrong'
+        ? pos + neg
+        : item.latestStatus === 'unattempted'
+          ? pos
+          : item.latestStatus === 'partial'
+            ? Math.max(1, Math.round(pos * 0.5))
+            : 0;
+    const cur = map.get(item.reasonTag) ?? { count: 0, marksLost: 0 };
+    map.set(item.reasonTag, { count: cur.count + 1, marksLost: cur.marksLost + lost });
+  }
+  return Array.from(map.entries())
+    .map(([tag, stats]) => ({ tag, ...stats }))
+    .sort((a, b) => b.marksLost - a.marksLost || b.count - a.count);
 }
 
 /**
@@ -1010,6 +1086,7 @@ export function buildReattemptPaper(params: {
       (srcQ.passageId && item.sourcePaper.passages?.[srcQ.passageId]?.html) ||
       undefined;
 
+    const resolvedRule = resolveQuestionMarkingScheme(srcQ, item.sourcePaper);
     const clonedQ: Question = {
       ...srcQ,
       id: `${item.metaId}__r${i + 1}`,
@@ -1017,6 +1094,9 @@ export function buildReattemptPaper(params: {
       subject,
       section: srcQ.section || 'A',
       sourceTag: item.paperTitle,
+      markingScheme: resolvedRule,
+      marks: resolvedRule.correct,
+      negativeMarks: resolvedRule.wrong,
       ...(passageFromPaper ? { passageHtml: passageFromPaper, passageId: undefined } : {}),
     };
 

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, TrendingDown, TrendingUp, X } from 'lucide-react';
 import type { ExamAttempt } from '../types/exam';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { registerOverlayBackHandler } from '../utils/historyNav';
 import { buildAttemptComparison } from '../utils/compareAttempts';
 import { formatDurationShort } from '../utils/scoring';
 
@@ -59,6 +60,21 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
   onClose,
 }) => {
   useBodyScrollLock(true);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const unregister = registerOverlayBackHandler('compare-attempts-modal', onClose);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unregister();
+    };
+  }, [onClose]);
 
   const sorted = useMemo(
     () => [...attempts].sort((x, y) => y.submittedAt - x.submittedAt),

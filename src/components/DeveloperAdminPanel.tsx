@@ -216,9 +216,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         const bytes = estimateByteSize(normalized);
         setParsedPaper(normalized);
         setParsedBytes(bytes);
-        if (!paperTitle.trim()) {
-          setPaperTitle(normalized.title || `JEE Main ${year} — ${shiftLabel}`);
-        }
+        setPaperTitle(normalized.title || `JEE Main ${year} — ${shiftLabel}`);
       } catch (err) {
         setFileError(err instanceof Error ? err.message : 'Invalid test paper file.');
       }
@@ -478,6 +476,27 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     }
   };
 
+  const handleToggleHidden = async (entry: PublicPaperEntry) => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await onTogglePublicPaperHidden(entry);
+      setStatus({
+        type: 'success',
+        text: entry.isHidden
+          ? `"${entry.title}" is now visible to everyone.`
+          : `"${entry.title}" is now hidden from students.`,
+      });
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update paper visibility.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return;
     setBusy(true);
@@ -609,6 +628,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             onClick={() => {
               setTab(item.id);
               setStatus(null);
+              setConfirmDelete(null);
             }}
             className={`inline-flex min-h-[38px] items-center justify-center gap-1 truncate rounded-xl px-1 text-[11px] font-semibold transition-all whitespace-nowrap sm:px-2 sm:text-xs ${
               tab === item.id
@@ -655,6 +675,19 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               onClick={() => {
                 setCategory('pyq');
                 setPaperBadge('OFFICIAL');
+                setBulkQueue((prev) =>
+                  prev.map((item) => {
+                    if (!item.paper) return item;
+                    const derived = deriveBulkPaperMetadata({
+                      paper: item.paper,
+                      filename: item.filename,
+                      fallbackYear: year,
+                      fallbackShiftLabel: shiftLabel,
+                      category: 'pyq',
+                    });
+                    return { ...item, ...derived };
+                  })
+                );
               }}
               className={`min-h-[36px] rounded-xl px-2 text-xs font-semibold transition-all ${
                 category === 'pyq' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B]'
@@ -668,6 +701,19 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               onClick={() => {
                 setCategory('public_mock');
                 setPaperBadge('TEST SERIES');
+                setBulkQueue((prev) =>
+                  prev.map((item) => {
+                    if (!item.paper) return item;
+                    const derived = deriveBulkPaperMetadata({
+                      paper: item.paper,
+                      filename: item.filename,
+                      fallbackYear: year,
+                      fallbackShiftLabel: shiftLabel,
+                      category: 'public_mock',
+                    });
+                    return { ...item, ...derived };
+                  })
+                );
               }}
               className={`min-h-[36px] rounded-xl px-2 text-xs font-semibold transition-all ${
                 category === 'public_mock' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B]'
@@ -1155,7 +1201,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                         disabled={busy || !emailVerified}
                         aria-label={entry.isHidden ? `Show ${entry.title}` : `Hide ${entry.title}`}
                         title={entry.isHidden ? 'Show to everyone' : 'Hide from users'}
-                        onClick={() => void onTogglePublicPaperHidden(entry)}
+                        onClick={() => void handleToggleHidden(entry)}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F1F5F9]"
                       >
                         {entry.isHidden ? (
@@ -1256,7 +1302,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !emailVerified}
                       aria-label={`Delete published PYQ ${item.title}`}
                       onClick={() =>
                         setConfirmDelete({ kind: 'pyq', id: item.id, label: item.title })
@@ -1299,7 +1345,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !emailVerified}
                       aria-label={`Delete notification ${item.title}`}
                       onClick={() =>
                         setConfirmDelete({ kind: 'notif', id: item.id, label: item.title })
@@ -1514,8 +1560,9 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={busy}
               onClick={() => setConfirmDelete(null)}
-              className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155]"
+              className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
             >
               Cancel
             </button>
