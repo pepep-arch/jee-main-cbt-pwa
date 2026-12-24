@@ -202,7 +202,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [resetBusy, setResetBusy] = useState(false);
   const [draftTargetExam, setDraftTargetExam] = useState<TargetExamType>(prefs.targetExam);
   const [draftTargetYear, setDraftTargetYear] = useState(prefs.targetYear);
+  const [draftTargetYearText, setDraftTargetYearText] = useState(String(prefs.targetYear));
   const [draftTargetScore, setDraftTargetScore] = useState(prefs.targetScore);
+  const [draftTargetScoreText, setDraftTargetScoreText] = useState(String(prefs.targetScore));
   const [targetScoreDraft, setTargetScoreDraft] = useState<string | null>(null);
 
   // Request QP / Feature draft state
@@ -259,7 +261,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const openTargetExam = () => {
     setDraftTargetExam(prefs.targetExam);
     setDraftTargetYear(prefs.targetYear);
+    setDraftTargetYearText(String(prefs.targetYear));
     setDraftTargetScore(prefs.targetScore);
+    setDraftTargetScoreText(String(prefs.targetScore));
     setSheet('target_exam');
   };
 
@@ -1115,9 +1119,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           type="number"
                           min={2025}
                           max={2035}
-                          value={draftTargetYear}
+                          value={draftTargetYearText}
                           onFocus={scrollFieldIntoViewOnFocus}
-                          onChange={(e) => setDraftTargetYear(Number(e.target.value) || 2027)}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setDraftTargetYearText(raw);
+                            const val = Number(raw);
+                            if (raw.trim() !== '' && Number.isFinite(val)) {
+                              setDraftTargetYear(Math.round(val));
+                            }
+                          }}
+                          onBlur={() => {
+                            const clamped = Math.max(
+                              2025,
+                              Math.min(2035, Number.isFinite(Number(draftTargetYearText)) && draftTargetYearText.trim() !== '' ? Math.round(Number(draftTargetYearText)) : prefs.targetYear)
+                            );
+                            setDraftTargetYear(clamped);
+                            setDraftTargetYearText(String(clamped));
+                          }}
                           className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A] font-mono"
                         />
                       </label>
@@ -1127,14 +1146,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           type="number"
                           min={0}
                           max={draftTargetExam === 'JEE Advanced' ? 360 : 300}
-                          value={draftTargetScore}
+                          value={draftTargetScoreText}
                           onFocus={scrollFieldIntoViewOnFocus}
                           onChange={(e) => {
+                            const raw = e.target.value;
+                            setDraftTargetScoreText(raw);
                             const maxScore = draftTargetExam === 'JEE Advanced' ? 360 : 300;
-                            const val = Number(e.target.value);
-                            setDraftTargetScore(
-                              Number.isFinite(val) ? Math.max(0, Math.min(maxScore, Math.round(val))) : 0
-                            );
+                            const val = Number(raw);
+                            if (raw.trim() !== '' && Number.isFinite(val)) {
+                              setDraftTargetScore(Math.max(0, Math.min(maxScore, Math.round(val))));
+                            }
+                          }}
+                          onBlur={() => {
+                            const maxScore = draftTargetExam === 'JEE Advanced' ? 360 : 300;
+                            const parsed = Number(draftTargetScoreText);
+                            const clamped =
+                              draftTargetScoreText.trim() !== '' && Number.isFinite(parsed)
+                                ? Math.max(0, Math.min(maxScore, Math.round(parsed)))
+                                : prefs.targetScore;
+                            setDraftTargetScore(clamped);
+                            setDraftTargetScoreText(String(clamped));
                           }}
                           className="mt-1 w-full rounded-xl border border-[#CBD5E1] px-3 py-2.5 text-base sm:text-sm text-[#0F172A] font-mono"
                         />

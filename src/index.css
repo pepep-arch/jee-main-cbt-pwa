@@ -479,7 +479,8 @@ html[data-theme="dark"] .text-slate-400 {
 
 html[data-theme="dark"] .text-\[\#065F46\],
 html[data-theme="dark"] .text-\[\#047857\],
-html[data-theme="dark"] .text-\[\#059669\] {
+html[data-theme="dark"] .text-\[\#059669\],
+html[data-theme="dark"] .text-\[\#15803D\] {
   color: #34D399 !important;
 }
 

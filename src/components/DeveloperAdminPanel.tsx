@@ -131,7 +131,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
   const [statusDrafts, setStatusDrafts] = useState<Record<string, UserRequestStatus>>({});
   const [busy, setBusy] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [status, setStatus] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
   // Paper upload state
   const [category, setCategory] = useState<PublicPaperCategory>('pyq');
@@ -308,6 +308,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     }
 
     setBulkQueue(items);
+    if (items.length > 0) setAlsoNotify(false);
     setBusy(false);
     setProgressLabel(null);
   };
@@ -507,42 +508,46 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         const targets = publicPapers.filter((p) => p.category === 'pyq');
         let deleted = 0;
         let failed = 0;
+        let lastError = '';
         for (let i = 0; i < targets.length; i++) {
           const item = targets[i];
           setProgressLabel(`Deleting ${i + 1} of ${targets.length} PYQs...`);
           try {
             await onDeletePublicPaper(item);
             deleted += 1;
-          } catch {
+          } catch (err) {
             failed += 1;
+            lastError = formatPublishError(err);
           }
         }
         setStatus({
-          type: failed > 0 && deleted === 0 ? 'error' : 'success',
+          type: failed > 0 ? (deleted === 0 ? 'error' : 'warning') : 'success',
           text:
             failed > 0
-              ? `Deleted ${deleted} of ${targets.length} PYQs (${failed} failed).`
+              ? `Deleted ${deleted} of ${targets.length} PYQs (${failed} failed). ${lastError}`.trim()
               : `Deleted ${deleted} of ${targets.length} PYQs`,
         });
       } else if (confirmDelete.kind === 'bulk_legacy_pyqs') {
         const targets = [...pyqCatalog];
         let deleted = 0;
         let failed = 0;
+        let lastError = '';
         for (let i = 0; i < targets.length; i++) {
           const item = targets[i];
           setProgressLabel(`Deleting ${i + 1} of ${targets.length} PYQs...`);
           try {
             await onDeletePyq(item.id);
             deleted += 1;
-          } catch {
+          } catch (err) {
             failed += 1;
+            lastError = formatPublishError(err);
           }
         }
         setStatus({
-          type: failed > 0 && deleted === 0 ? 'error' : 'success',
+          type: failed > 0 ? (deleted === 0 ? 'error' : 'warning') : 'success',
           text:
             failed > 0
-              ? `Deleted ${deleted} of ${targets.length} PYQs (${failed} failed).`
+              ? `Deleted ${deleted} of ${targets.length} PYQs (${failed} failed). ${lastError}`.trim()
               : `Deleted ${deleted} of ${targets.length} PYQs`,
         });
       } else if (confirmDelete.kind === 'public_paper' && confirmDelete.entry) {
@@ -652,11 +657,15 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
           className={`flex items-start gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-medium ${
             status.type === 'success'
               ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
-              : 'border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+              : status.type === 'warning'
+                ? 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                : 'border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
           }`}
         >
           {status.type === 'success' ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
+          ) : status.type === 'warning' ? (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" aria-hidden="true" />
           ) : (
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
           )}
@@ -677,7 +686,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                 setPaperBadge('OFFICIAL');
                 setBulkQueue((prev) =>
                   prev.map((item) => {
-                    if (!item.paper) return item;
+                    if (!item.paper || item.status === 'published') return item;
                     const derived = deriveBulkPaperMetadata({
                       paper: item.paper,
                       filename: item.filename,
@@ -703,7 +712,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                 setPaperBadge('TEST SERIES');
                 setBulkQueue((prev) =>
                   prev.map((item) => {
-                    if (!item.paper) return item;
+                    if (!item.paper || item.status === 'published') return item;
                     const derived = deriveBulkPaperMetadata({
                       paper: item.paper,
                       filename: item.filename,
@@ -903,7 +912,9 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                     className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
                       bulkSummary.failed > 0 && bulkSummary.published === 0
                         ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
-                        : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+                        : bulkSummary.failed > 0
+                          ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                          : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
                     }`}
                   >
                     <span>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { ExamAttempt, PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
 import { computePaperMaxMarks, getPaperSubjects } from '../utils/scoring';
+import { resolveQuestionMarkingScheme } from '../utils/testParser';
 
 export type TestsSubView = 'local' | 'cloud' | 'pyqs';
 
@@ -186,15 +187,31 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const [chapSubject, setChapSubject] = useState<string>('Physics');
   const [chapTimed, setChapTimed] = useState(false);
 
+  useEffect(() => {
+    setSearchQuery('');
+    setNotAttemptedOnly(false);
+  }, [subView]);
+
   const pyq2026StaticIds = useMemo(
     () => staticPyqCatalog.filter((e) => e.year === 2026).map((e) => e.id),
     [staticPyqCatalog]
   );
+  const pyq2026StaticIdSet = useMemo(
+    () => new Set(pyq2026StaticIds.map((id) => id.toLowerCase())),
+    [pyq2026StaticIds]
+  );
+  const cached2026StaticCount = useMemo(() => {
+    const matched = new Set<string>();
+    for (const p of papers) {
+      const idLower = p.testId.toLowerCase();
+      if (pyq2026StaticIdSet.has(idLower)) matched.add(idLower);
+    }
+    return matched.size;
+  }, [papers, pyq2026StaticIdSet]);
   const cached2026Papers = useMemo(() => {
-    const idSet = new Set(pyq2026StaticIds.map((id) => id.toLowerCase()));
     return papers.filter((p) => {
       const testIdLower = p.testId.toLowerCase();
-      if (idSet.has(testIdLower)) return true;
+      if (pyq2026StaticIdSet.has(testIdLower)) return true;
       if (testIdLower.startsWith('pyq2026-cw-') || testIdLower.startsWith('reattempt-')) return false;
       const examTypeLower = (p.examType ?? '').toLowerCase();
       if (examTypeLower.includes('chapterwise')) return false;
@@ -204,25 +221,42 @@ export const TestsView: React.FC<TestsViewProps> = ({
       if (!isPyq) return false;
       return examTypeLower.includes('2026') || (p.title ?? '').toLowerCase().includes('2026');
     });
-  }, [papers, pyq2026StaticIds]);
+  }, [papers, pyq2026StaticIdSet]);
 
   const chapterwiseIndex = useMemo(() => {
-    const subjMap = new Map<string, Map<string, Array<{ question: Question; paper: TestPaper }>>>();
+    const subjDisplay = new Map<string, string>();
+    const subjMap = new Map<string, Map<string, { label: string; rows: Array<{ question: Question; paper: TestPaper }> }>>();
+    const seenQuestions = new Set<string>();
+    const canonicalSubject = (raw: string): { key: string; label: string } => {
+      const clean = raw.trim() || 'General';
+      const low = clean.toLowerCase();
+      if (low === 'maths' || low === 'math' || low === 'mathematics') {
+        return { key: 'mathematics', label: 'Mathematics' };
+      }
+      if (low === 'physics' || low === 'phy') return { key: 'physics', label: 'Physics' };
+      if (low === 'chemistry' || low === 'chem') return { key: 'chemistry', label: 'Chemistry' };
+      return { key: low, label: clean };
+    };
     for (const paper of cached2026Papers) {
       for (const q of paper.questions) {
-        const subj = (q.subject || 'General').trim();
+        const dedupKey = `${paper.testId.toLowerCase()}::${q.id.toLowerCase()}`;
+        if (seenQuestions.has(dedupKey)) continue;
+        seenQuestions.add(dedupKey);
+        const { key: sKey, label: sLabel } = canonicalSubject(q.subject || 'General');
+        if (!subjDisplay.has(sKey)) subjDisplay.set(sKey, sLabel);
         const chap = (q.chapter || 'Uncategorized').trim();
-        let chMap = subjMap.get(subj);
+        const cKey = chap.toLowerCase();
+        let chMap = subjMap.get(sKey);
         if (!chMap) {
           chMap = new Map();
-          subjMap.set(subj, chMap);
+          subjMap.set(sKey, chMap);
         }
-        let list = chMap.get(chap);
-        if (!list) {
-          list = [];
-          chMap.set(chap, list);
+        let bucket = chMap.get(cKey);
+        if (!bucket) {
+          bucket = { label: chap, rows: [] };
+          chMap.set(cKey, bucket);
         }
-        list.push({ question: q, paper });
+        bucket.rows.push({ question: q, paper });
       }
     }
     const order = new Map([
@@ -230,12 +264,23 @@ export const TestsView: React.FC<TestsViewProps> = ({
       ['chemistry', 1],
       ['mathematics', 2],
     ]);
-    const subjects = Array.from(subjMap.keys()).sort((a, b) => {
-      const ra = order.get(a.toLowerCase()) ?? 99;
-      const rb = order.get(b.toLowerCase()) ?? 99;
-      return ra !== rb ? ra - rb : a.localeCompare(b);
-    });
-    return { subjects, subjMap };
+    const subjects = Array.from(subjDisplay.keys())
+      .sort((a, b) => {
+        const ra = order.get(a) ?? 99;
+        const rb = order.get(b) ?? 99;
+        return ra !== rb ? ra - rb : a.localeCompare(b);
+      })
+      .map((k) => subjDisplay.get(k)!);
+    const displaySubjMap = new Map<string, Map<string, Array<{ question: Question; paper: TestPaper }>>>();
+    for (const [sKey, chMap] of subjMap.entries()) {
+      const label = subjDisplay.get(sKey)!;
+      const out = new Map<string, Array<{ question: Question; paper: TestPaper }>>();
+      for (const bucket of chMap.values()) {
+        out.set(bucket.label, bucket.rows);
+      }
+      displaySubjMap.set(label, out);
+    }
+    return { subjects, subjMap: displaySubjMap };
   }, [cached2026Papers]);
 
   const activeChapSubject = chapterwiseIndex.subjects.includes(chapSubject)
@@ -253,14 +298,20 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const launchChapterwisePyq = (chapter: string, rows: Array<{ question: Question; paper: TestPaper }>) => {
     if (rows.length === 0) return;
     const nowMs = Date.now();
-    const clonedQuestions: Question[] = rows.map((row, idx) => ({
-      ...row.question,
-      id: `${row.paper.testId}__${row.question.id}__cw${idx + 1}`,
-      qNo: idx + 1,
-      subject: activeChapSubject,
-      section: row.question.section || 'Sec A',
-      sourceTag: row.paper.title,
-    }));
+    const clonedQuestions: Question[] = rows.map((row, idx) => {
+      const resolvedRule = resolveQuestionMarkingScheme(row.question, row.paper);
+      return {
+        ...row.question,
+        id: `${row.paper.testId}__${row.question.id}__cw${idx + 1}`,
+        qNo: idx + 1,
+        subject: activeChapSubject,
+        section: row.question.section || 'Sec A',
+        sourceTag: row.paper.title,
+        markingScheme: resolvedRule,
+        marks: resolvedRule.correct,
+        negativeMarks: resolvedRule.wrong,
+      };
+    });
     const baseScheme = rows[0].paper.markingScheme;
     const maxMarks = computePaperMaxMarks(clonedQuestions, undefined, baseScheme);
     const paper: TestPaper = {
@@ -318,6 +369,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
     const out: string[] = [];
     const targetSubj = subjectFilter.toLowerCase();
     for (const p of papers) {
+      if (categoryFilter !== 'All' && p.examType?.trim() !== categoryFilter) continue;
+      if (notAttemptedOnly && fullAttemptLookup.isAttempted([p.testId], p.title)) continue;
       for (const q of p.questions) {
         if (subjectFilter !== 'All' && (q.subject ?? '').trim().toLowerCase() !== targetSubj) {
           continue;
@@ -330,7 +383,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       }
     }
     return out.sort((a, b) => a.localeCompare(b));
-  }, [papers, subjectFilter]);
+  }, [papers, subjectFilter, categoryFilter, notAttemptedOnly, fullAttemptLookup]);
 
   const filteredLocalPapers = useMemo(() => {
     const qLower = searchQuery.trim().toLowerCase();
@@ -370,7 +423,10 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const filteredPublicMocks = useMemo(() => {
     const qLower = searchQuery.trim().toLowerCase();
     return visiblePublicMocks.filter((entry) => {
-      if (notAttemptedOnly && fullAttemptLookup.isAttempted([entry.id], entry.title)) {
+      if (
+        notAttemptedOnly &&
+        fullAttemptLookup.isAttempted([entry.id, entry.paper?.testId], entry.title)
+      ) {
         return false;
       }
       if (qLower) {
@@ -541,7 +597,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       staticPyqCatalog.length > 0 || pyqCatalog.length > 0 || visiblePublicPyqs.length > 0;
     const totalVisible = groupedPyqs.reduce((sum, g) => sum + g.items.length, 0);
     const total2026 = pyq2026StaticIds.length || 19;
-    const cachedCount = Math.min(total2026, cached2026Papers.length);
+    const cachedCount = Math.min(total2026, cached2026StaticCount);
     const all2026Cached = total2026 > 0 && cachedCount >= total2026;
     const downloadPct = pyqDownloadProgress
       ? Math.round((pyqDownloadProgress.done / Math.max(1, pyqDownloadProgress.total)) * 100)
@@ -1010,7 +1066,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
               Public Papers (From Developer)
             </h2>
             <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
-              {filteredPublicMocks.length} Available
+              {searchQuery || notAttemptedOnly
+                ? `${filteredPublicMocks.length} of ${visiblePublicMocks.length} Available`
+                : `${visiblePublicMocks.length} Available`}
             </span>
           </div>
 
@@ -1085,7 +1143,10 @@ export const TestsView: React.FC<TestsViewProps> = ({
             <div className="space-y-3">
               {filteredPublicMocks.map((entry) => {
                 const isLoading = loadingPublicPaperId === entry.id;
-                const attempted = fullAttemptLookup.isAttempted([entry.id], entry.title);
+                const attempted = fullAttemptLookup.isAttempted(
+                  [entry.id, entry.paper?.testId],
+                  entry.title
+                );
                 return (
                   <article
                     key={entry.id}
