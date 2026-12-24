@@ -194,6 +194,26 @@ function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<str
   ) {
     out.themeMode = prefs.themeMode;
   }
+  if (prefs.chapterStatusMap && typeof prefs.chapterStatusMap === 'object') {
+    const cleanMap: Record<string, 'not_started' | 'revising' | 'confident'> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(prefs.chapterStatusMap)) {
+      if (count >= 250) break;
+      if (v === 'not_started' || v === 'revising' || v === 'confident') {
+        cleanMap[k.slice(0, 120)] = v;
+        count += 1;
+      }
+    }
+    out.chapterStatusMap = cleanMap;
+  }
+  if (
+    typeof prefs.dailyRetryGoal === 'number' &&
+    Number.isFinite(prefs.dailyRetryGoal) &&
+    prefs.dailyRetryGoal >= 5 &&
+    prefs.dailyRetryGoal <= 50
+  ) {
+    out.dailyRetryGoal = Math.round(prefs.dailyRetryGoal);
+  }
   return out;
 }
 

@@ -192,6 +192,25 @@ export function loadUserPreferences(): UserPreferences {
         parsed.themeMode === 'warm'
           ? parsed.themeMode
           : 'light',
+      chapterStatusMap: (() => {
+        if (!parsed.chapterStatusMap || typeof parsed.chapterStatusMap !== 'object') {
+          return {};
+        }
+        const out: Record<string, 'not_started' | 'revising' | 'confident'> = {};
+        for (const [k, v] of Object.entries(parsed.chapterStatusMap as Record<string, unknown>)) {
+          if (v === 'not_started' || v === 'revising' || v === 'confident') {
+            out[k] = v;
+          }
+        }
+        return out;
+      })(),
+      dailyRetryGoal:
+        typeof parsed.dailyRetryGoal === 'number' &&
+        Number.isFinite(parsed.dailyRetryGoal) &&
+        parsed.dailyRetryGoal >= 5 &&
+        parsed.dailyRetryGoal <= 50
+          ? Math.round(parsed.dailyRetryGoal)
+          : 10,
       hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
       hasUsedSampleTemplates: Boolean(parsed.hasUsedSampleTemplates),
       readNotificationIds: Array.isArray(parsed.readNotificationIds)

@@ -99,6 +99,7 @@ import { MistakeNotebook } from './MistakeNotebook';
 import { OverallTrendChart } from './OverallTrendChart';
 import { ProfileView } from './ProfileView';
 import { SubjectAnalysisView } from './SubjectAnalysisView';
+import { SyllabusTracker } from './SyllabusTracker';
 import { TestsView, type TestsSubView } from './TestsView';
 
 interface DashboardProps {
@@ -201,7 +202,7 @@ interface DashboardProps {
 }
 
 type BottomTab = 'tests' | 'analysis' | 'mistakes' | 'profile';
-type AnalysisSubView = 'overall' | 'chapters' | 'subject';
+type AnalysisSubView = 'overall' | 'chapters' | 'subject' | 'syllabus';
 
 export const Dashboard: React.FC<DashboardProps> = ({
   papers,
@@ -1088,9 +1089,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <p className="mt-0.5 text-xs text-[#64748B]">Score &amp; Accuracy Trend</p>
                 </div>
 
-                {/* Segmented Toggle: Overall | Chapters | Subject-wise */}
+                {/* Segmented Toggle: Overall | Chapters | Subject-wise | Syllabus */}
                 <div
-                  className="inline-flex w-fit items-center rounded-full bg-[#EEF2F8] p-1"
+                  className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1 sm:rounded-full"
                   role="tablist"
                   aria-label="Analysis navigation"
                 >
@@ -1098,7 +1099,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={true}
-                    className="min-h-[36px] rounded-full bg-[#2563EB] px-3.5 text-xs font-semibold text-white shadow-xs whitespace-nowrap"
+                    className="min-h-[36px] rounded-full bg-[#2563EB] px-3 text-xs font-semibold text-white shadow-xs whitespace-nowrap sm:px-3.5"
                   >
                     Overall
                   </button>
@@ -1107,7 +1108,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     role="tab"
                     aria-selected={false}
                     onClick={() => setAnalysisView('chapters')}
-                    className="min-h-[36px] rounded-full px-3.5 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap"
+                    className="min-h-[36px] rounded-full px-3 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap sm:px-3.5"
                   >
                     Chapters
                   </button>
@@ -1116,9 +1117,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     role="tab"
                     aria-selected={false}
                     onClick={() => setAnalysisView('subject')}
-                    className="min-h-[36px] rounded-full px-3.5 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap"
+                    className="min-h-[36px] rounded-full px-3 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap sm:px-3.5"
                   >
                     Subject-wise
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    onClick={() => setAnalysisView('syllabus')}
+                    className="min-h-[36px] rounded-full px-3 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap sm:px-3.5"
+                  >
+                    Syllabus
                   </button>
                 </div>
               </div>
@@ -1906,6 +1916,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
               openMistakeLibrary({ subject, chapter: 'All', status: 'all' })
             }
             onReviewAttempt={onReviewAttempt}
+          />
+        )}
+
+        {/* TAB: ANALYSIS — SYLLABUS & REVISION TRACKER */}
+        {bottomTab === 'analysis' && analysisView === 'syllabus' && (
+          <SyllabusTracker
+            analytics={crossAnalytics}
+            chapterStatusMap={userPrefs.chapterStatusMap ?? {}}
+            onChangeChapterStatus={(key, status) => {
+              const prev = userPrefs.chapterStatusMap ?? {};
+              onUpdatePrefs({
+                chapterStatusMap: {
+                  ...prev,
+                  [key]: status,
+                },
+              });
+            }}
+            onPracticeChapter={(subject, chapter) =>
+              openMistakeLibrary({ subject, chapter, status: 'wrong' })
+            }
+            onBackToOverall={() => setAnalysisView('overall')}
           />
         )}
 
