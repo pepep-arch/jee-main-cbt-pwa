@@ -41,10 +41,14 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
+  const minRawPct = points.length > 0 ? Math.min(0, ...points.map((p) => p.scorePercent)) : 0;
+  const yMin = minRawPct < 0 ? Math.max(-100, Math.floor(minRawPct / 25) * 25) : 0;
+  const yRange = 100 - yMin;
+
   const xFor = (i: number) =>
     points.length <= 1 ? padL + innerW / 2 : padL + (i / (points.length - 1)) * innerW;
   const yFor = (pct: number) =>
-    padT + innerH - (Math.max(0, Math.min(100, pct)) / 100) * innerH;
+    padT + innerH - ((Math.max(yMin, Math.min(100, pct)) - yMin) / yRange) * innerH;
 
   const scoreCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(p.scorePercent) }));
   const accCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(p.accuracy) }));
@@ -52,7 +56,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   const scorePath = buildSmoothPath(scoreCoords);
   const accPath = buildSmoothPath(accCoords);
 
-  const baselineY = padT + innerH;
+  const baselineY = yFor(0);
   const scoreArea =
     scoreCoords.length > 1
       ? `${scorePath} L ${scoreCoords[scoreCoords.length - 1].x.toFixed(1)} ${baselineY} L ${scoreCoords[0].x.toFixed(1)} ${baselineY} Z`
@@ -89,7 +93,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
           <span className="text-[#64748B]">({hovered.source === 'cbt' ? 'CBT' : 'Offline'})</span>{' '}
           · Score <span className="font-bold text-[#2563EB]">{hovered.score}/{hovered.maxMarks}</span>{' '}
           · Accuracy <span className="font-bold text-[#10B981]">{hovered.accuracy.toFixed(1)}%</span>
-          {goalScore !== null && (
+          {goalScore !== null && goalScore <= hovered.maxMarks && (
             <>
               {' '}· Goal{' '}
               <span
@@ -210,7 +214,10 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                 const scoreY = yFor(p.scorePercent);
                 const accY = yFor(p.accuracy);
                 const labelStep = points.length > 16 ? Math.ceil(points.length / 8) : points.length > 8 ? 2 : 1;
-                const showLabel = i === 0 || i === points.length - 1 || i % labelStep === 0;
+                const lastX = xFor(points.length - 1);
+                const tooCloseToLast = i !== points.length - 1 && lastX - x < 44;
+                const showLabel =
+                  i === 0 || i === points.length - 1 || (i % labelStep === 0 && !tooCloseToLast);
                 const isSingle = points.length === 1;
                 return (
                   <g

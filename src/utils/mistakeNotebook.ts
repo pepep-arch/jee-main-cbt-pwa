@@ -363,6 +363,69 @@ export function sortAndCapDueQueue(
   return ranked.slice(0, remaining);
 }
 
+export function isDrillableMistakeItem(item: MistakeNotebookItem): boolean {
+  const q = item.question;
+  if (!q || !q.questionHtml || !q.questionHtml.trim()) return false;
+  if (!item.correctAnswer || !item.correctAnswer.trim()) return false;
+  if (q.type === 'MCQ' || q.type === 'MSQ') {
+    return Array.isArray(q.options) && q.options.length >= 2;
+  }
+  return true;
+}
+
+export interface DailyRetryQueueResult {
+  queue: MistakeNotebookItem[];
+  dueCount: number;
+  starredFillCount: number;
+  activeFillCount: number;
+}
+
+/**
+ * Shared builder for the 10-question untimed Daily Retry session:
+ * pulls due mistakes first (respecting today's completed reviews), then fills remaining spots
+ * with starred/bookmarked questions, then active unmastered mistakes.
+ */
+export function buildDailyRetryQueue(
+  items: MistakeNotebookItem[],
+  nowMs: number = Date.now(),
+  limit: number = 10
+): DailyRetryQueueResult {
+  const drillable = items.filter(isDrillableMistakeItem);
+  const dueQueue = sortAndCapDueQueue(drillable, 'all', nowMs).slice(0, Math.max(0, limit));
+  const queue: MistakeNotebookItem[] = [...dueQueue];
+  const seen = new Set(queue.map((i) => i.metaId));
+  let starredFillCount = 0;
+  let activeFillCount = 0;
+
+  if (queue.length < limit) {
+    for (const s of drillable) {
+      if (queue.length >= limit) break;
+      if (s.bookmarked && !seen.has(s.metaId)) {
+        queue.push(s);
+        seen.add(s.metaId);
+        starredFillCount += 1;
+      }
+    }
+  }
+  if (queue.length < limit) {
+    for (const m of drillable) {
+      if (queue.length >= limit) break;
+      if (!m.mastered && m.timesMissed > 0 && !seen.has(m.metaId)) {
+        queue.push(m);
+        seen.add(m.metaId);
+        activeFillCount += 1;
+      }
+    }
+  }
+
+  return {
+    queue,
+    dueCount: dueQueue.length,
+    starredFillCount,
+    activeFillCount,
+  };
+}
+
 function getEffectiveRemark(meta?: MistakeMeta): string {
   if (!meta) return '';
   if (typeof meta.remark === 'string' && meta.remark.trim()) return meta.remark;
@@ -822,15 +885,9 @@ export function computeReasonMarksCost(items: MistakeNotebookItem[]): MistakeRea
   const map = new Map<MistakeReasonTag, { count: number; marksLost: number }>();
   for (const item of items) {
     if (item.mastered || !item.reasonTag) continue;
-    const mcq = item.sourcePaper.markingScheme?.mcq;
-    const rule =
-      item.type === 'NUMERICAL'
-        ? item.sourcePaper.markingScheme?.numerical ?? mcq
-        : item.type === 'MSQ'
-          ? item.sourcePaper.markingScheme?.msq ?? mcq
-          : mcq;
-    const pos = Math.max(0, rule?.correct ?? 4);
-    const neg = Math.abs(rule?.wrong ?? 1);
+    const rule = resolveQuestionMarkingScheme(item.question, item.sourcePaper);
+    const pos = Math.max(0, rule.correct ?? 4);
+    const neg = Math.abs(rule.wrong ?? 1);
     const lost =
       item.latestStatus === 'wrong'
         ? pos + neg

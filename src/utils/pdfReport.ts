@@ -1,9 +1,10 @@
 import { jsPDF } from 'jspdf';
 import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
 import type { MistakeNotebookItem } from './mistakeNotebook';
-import type {
-  AnalysisTimeWindow,
-  CrossAttemptAnalytics,
+import {
+  type AnalysisTimeWindow,
+  type CrossAttemptAnalytics,
+  normalizeChapterKey,
 } from './analytics';
 import type { CombinedDashboardMetrics, CombinedSubjectView } from './offlineAnalysis';
 import type { TimeSinkTrapSummary } from './insights';
@@ -191,7 +192,7 @@ function drawHeroBanner(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(191, 219, 254);
-  doc.text(pdfSafeText(eyebrow.toUpperCase()), MARGIN + 21, 19.5);
+  doc.text(truncateText(doc, eyebrow.toUpperCase(), CONTENT_W - 72), MARGIN + 21, 19.5);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
@@ -434,9 +435,15 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
   for (const row of attempt.questionTelemetry) {
     const ch = row.chapter?.trim();
     if (!ch) continue;
-    const key = `${row.subject}::${ch.toLowerCase()}`;
+    const rawSubj = (row.subject || 'General').trim();
+    const lowSubj = rawSubj.toLowerCase();
+    const subjKey =
+      lowSubj === 'maths' || lowSubj === 'math' || lowSubj === 'mathematics'
+        ? 'mathematics'
+        : lowSubj;
+    const key = `${subjKey}::${normalizeChapterKey(ch)}`;
     const entry = chapterMap.get(key) ?? {
-      subject: row.subject || 'General',
+      subject: rawSubj,
       chapter: ch,
       correct: 0,
       wrong: 0,
@@ -465,6 +472,7 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
     .slice(0, 28);
 
   if (chapterRows.length > 0) {
+    const hasPartial = chapterRows.some((c) => c.partial > 0);
     if (y > BOTTOM_LIMIT - 30) {
       doc.addPage();
       y = 18;
@@ -478,7 +486,7 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
     doc.setTextColor(...COLOR_SLATE);
     doc.text('CHAPTER', MARGIN + 3, y + 1.3);
     doc.text('SUBJECT', MARGIN + 72, y + 1.3);
-    doc.text('C/W/U', MARGIN + 104, y + 1.3);
+    doc.text(hasPartial ? 'C/W/P/U' : 'C/W/U', MARGIN + 104, y + 1.3);
     doc.text('TIME', MARGIN + 125, y + 1.3);
     doc.text('ACCURACY', PAGE_W - MARGIN - 2, y + 1.3, { align: 'right' });
     y += 6.5;
@@ -497,7 +505,13 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
       doc.setFontSize(7.5);
       doc.setTextColor(...COLOR_SLATE);
       doc.text(truncateText(doc, ch.subject, 29), MARGIN + 72, y + 2.2);
-      doc.text(`${ch.correct}/${ch.wrong}/${ch.unattempted}`, MARGIN + 104, y + 2.2);
+      doc.text(
+        hasPartial
+          ? `${ch.correct}/${ch.wrong}/${ch.partial}/${ch.unattempted}`
+          : `${ch.correct}/${ch.wrong}/${ch.unattempted}`,
+        MARGIN + 104,
+        y + 2.2
+      );
       doc.text(formatDurationShort(ch.timeSec), MARGIN + 125, y + 2.2);
 
       drawProgressBar(doc, MARGIN + 144, y - 0.1, 22, 2.3, ch.accuracy, bandRgb(ch.accuracy));
@@ -580,7 +594,8 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
         MARGIN + 130,
         y + 0.8
       );
-      doc.text(q.marks > 0 ? `+${q.marks}` : `${q.marks}`, MARGIN + 154, y + 0.8);
+      const roundedMarks = Number(q.marks.toFixed(2));
+      doc.text(roundedMarks > 0 ? `+${roundedMarks}` : `${roundedMarks}`, MARGIN + 154, y + 0.8);
 
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(...COLOR_SLATE);
@@ -1076,6 +1091,26 @@ function stripHtmlForPdf(html: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
+    .replace(/&minus;/gi, '-')
+    .replace(/&deg;/gi, ' deg')
+    .replace(/&alpha;/gi, 'alpha')
+    .replace(/&beta;/gi, 'beta')
+    .replace(/&gamma;/gi, 'gamma')
+    .replace(/&delta;/gi, 'delta')
+    .replace(/&theta;/gi, 'theta')
+    .replace(/&lambda;/gi, 'lambda')
+    .replace(/&mu;/gi, 'mu')
+    .replace(/&pi;/gi, 'pi')
+    .replace(/&sigma;/gi, 'sigma')
+    .replace(/&omega;/gi, 'omega')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -1154,8 +1189,10 @@ export function generateMistakesPdfDocument(input: MistakesPdfInput): jsPDF {
 
   input.items.forEach((item, idx) => {
     const badge = formatMistakeStatusBadge(item);
-    const snippet = pdfSafeText(stripHtmlForPdf(item.question.questionHtml)).slice(0, 260);
-    const remarkText = pdfSafeText((item.remark || item.note || '').trim());
+    const rawSnippet = pdfSafeText(stripHtmlForPdf(item.question.questionHtml));
+    const snippet = rawSnippet.length > 260 ? `${rawSnippet.slice(0, 257)}...` : rawSnippet;
+    const rawRemark = pdfSafeText((item.remark || item.note || '').trim());
+    const remarkText = rawRemark.length > 900 ? `${rawRemark.slice(0, 897)}...` : rawRemark;
     const answerText = pdfSafeText(item.correctAnswer || 'N/A');
     const chapterLine = pdfSafeText(
       `${item.subject} > ${item.chapter || 'General'}${item.topic ? ` (${item.topic})` : ''}  |  ${item.paperTitle}`
@@ -1165,12 +1202,19 @@ export function generateMistakesPdfDocument(input: MistakesPdfInput): jsPDF {
     doc.setFontSize(8.2);
     const snippetLines = snippet ? doc.splitTextToSize(snippet, CONTENT_W - 10) : [];
     const maxSnippetLines = snippetLines.slice(0, 3);
+    if (snippetLines.length > 3 && maxSnippetLines.length > 0) {
+      maxSnippetLines[2] = `${String(maxSnippetLines[2]).slice(0, -3).trimEnd()}...`;
+    }
 
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
-    const remarkLines = remarkText
+    const rawRemarkLines = remarkText
       ? doc.splitTextToSize(`Remark: ${remarkText}`, CONTENT_W - 12)
       : [];
+    const remarkLines = rawRemarkLines.slice(0, 14);
+    if (rawRemarkLines.length > 14 && remarkLines.length > 0) {
+      remarkLines[13] = `${String(remarkLines[13]).slice(0, -3).trimEnd()}...`;
+    }
 
     const reasonLineH = item.reasonTag ? 4.5 : 0;
     const snippetH = maxSnippetLines.length > 0 ? maxSnippetLines.length * 3.8 + 1.5 : 0;

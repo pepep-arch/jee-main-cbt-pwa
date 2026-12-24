@@ -28,6 +28,7 @@ import type {
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
 import {
+  buildDailyRetryQueue,
   buildMistakeNotebook,
   buildReattemptPaper,
   computeMistakeSummary,
@@ -37,6 +38,7 @@ import {
   filterMistakeItems,
   formatSrsIntervalLabel,
   groupMistakesBySubjectChapter,
+  isDrillableMistakeItem,
   isDueForSrs,
   shouldAutoMasterSrs,
   sortAndCapDueQueue,
@@ -64,6 +66,7 @@ interface MistakeNotebookProps {
   initialSubject?: string;
   initialChapter?: string;
   initialStatus?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
+  initialReasonFilter?: MistakeReasonTag | 'All';
   initialSearch?: string;
   studentName?: string;
   autoStartDailyRetryNonce?: number;
@@ -83,16 +86,6 @@ interface SrsSessionState {
   selectedOption: string;
   revealed: boolean;
   reviewedCount: number;
-}
-
-function isDrillableMistakeItem(item: MistakeNotebookItem): boolean {
-  const q = item.question;
-  if (!q || !q.questionHtml || !q.questionHtml.trim()) return false;
-  if (!item.correctAnswer || !item.correctAnswer.trim()) return false;
-  if (q.type === 'MCQ' || q.type === 'MSQ') {
-    return Array.isArray(q.options) && q.options.length >= 2;
-  }
-  return true;
 }
 
 function buildMetaPayload(
@@ -156,6 +149,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   initialSubject = 'All',
   initialChapter = 'All',
   initialStatus = 'all',
+  initialReasonFilter = 'All',
   initialSearch = '',
   studentName,
   autoStartDailyRetryNonce = 0,
@@ -172,7 +166,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   );
   const [subjectFilter, setSubjectFilter] = useState<string>(initialSubject);
   const [chapterFilter, setChapterFilter] = useState<string>(initialChapter);
-  const [reasonFilter, setReasonFilter] = useState<MistakeReasonTag | 'All'>('All');
+  const [reasonFilter, setReasonFilter] = useState<MistakeReasonTag | 'All'>(initialReasonFilter);
   const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState<string>(initialSearch);
   const [hideMastered, setHideMastered] = useState(true);
@@ -298,47 +292,29 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     [allItems, nowMs]
   );
 
+  useEffect(() => {
+    setReasonFilter(initialReasonFilter);
+  }, [initialReasonFilter]);
+
   const lastDailyRetryNonceRef = useRef<number>(0);
   useEffect(() => {
     if (!autoStartDailyRetryNonce || autoStartDailyRetryNonce === lastDailyRetryNonceRef.current) {
       return;
     }
     lastDailyRetryNonceRef.current = autoStartDailyRetryNonce;
-    const dueQueue = sortAndCapDueQueue(allDueItems.filter(isDrillableMistakeItem), 10, nowMs);
-    const chosen: MistakeNotebookItem[] = [...dueQueue];
-    const seen = new Set(chosen.map((i) => i.metaId));
-    if (chosen.length < 10) {
-      const starredFill = allItems.filter(
-        (i) => i.bookmarked && !seen.has(i.metaId) && isDrillableMistakeItem(i)
-      );
-      for (const s of starredFill) {
-        if (chosen.length >= 10) break;
-        chosen.push(s);
-        seen.add(s.metaId);
-      }
-    }
-    if (chosen.length < 10) {
-      const activeFill = allItems.filter(
-        (i) => !i.mastered && i.timesMissed > 0 && !seen.has(i.metaId) && isDrillableMistakeItem(i)
-      );
-      for (const m of activeFill) {
-        if (chosen.length >= 10) break;
-        chosen.push(m);
-        seen.add(m.metaId);
-      }
-    }
-    if (chosen.length > 0) {
+    const { queue } = buildDailyRetryQueue(allItems, Date.now(), 10);
+    if (queue.length > 0) {
       setSrsMasteredToast(null);
       setSrsSession({
-        title: `Daily Retry (${chosen.length} Q${chosen.length === 1 ? '' : 's'})`,
-        items: chosen,
+        title: `Daily Retry (${queue.length} Q${queue.length === 1 ? '' : 's'})`,
+        items: queue,
         index: 0,
         selectedOption: '',
         revealed: false,
         reviewedCount: 0,
       });
     }
-  }, [autoStartDailyRetryNonce, allDueItems, allItems, nowMs]);
+  }, [autoStartDailyRetryNonce, allItems]);
 
   const dueQueueItems = useMemo(
     () => sortAndCapDueQueue(allItems, srsDailyLimit, nowMs),

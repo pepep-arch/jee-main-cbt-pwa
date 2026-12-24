@@ -773,7 +773,7 @@ export function computeCrossAttemptAnalytics(
       const normChapKey = chapRaw ? normalizeChapterKey(chapRaw) : '';
 
       if (chapRaw && normChapKey) {
-        const cKey = `${subject.toLowerCase()}::${normChapKey}`;
+        const cKey = `${canonicalSubjectKey(subject)}::${normChapKey}`;
         let cEntry = chapterMap.get(cKey);
         if (!cEntry) {
           cEntry = {
@@ -812,7 +812,7 @@ export function computeCrossAttemptAnalytics(
 
       if (topicRaw) {
         const normTopicKey = normalizeChapterKey(topicRaw);
-        const tKey = `${subject.toLowerCase()}::${normChapKey}::${normTopicKey}`;
+        const tKey = `${canonicalSubjectKey(subject)}::${normChapKey}::${normTopicKey}`;
         let tEntry = topicMap.get(tKey);
         if (!tEntry) {
           tEntry = {
@@ -997,7 +997,14 @@ export function filterRowsBySubject<T extends { subject: string }>(
   subject: 'All' | string
 ): T[] {
   if (subject === 'All') return rows;
-  return rows.filter((r) => r.subject === subject);
+  const norm = (s: string) => {
+    const lower = (s.trim() || 'General').toLowerCase();
+    return lower === 'maths' || lower === 'math' || lower === 'mathematics'
+      ? 'mathematics'
+      : lower;
+  };
+  const target = norm(subject);
+  return rows.filter((r) => norm(r.subject) === target);
 }
 
 export type FocusRecommendationReason =

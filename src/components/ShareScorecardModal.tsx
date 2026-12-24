@@ -199,14 +199,34 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
   ctx.font = '600 18px system-ui, -apple-system, sans-serif';
   ctx.fillText('TOTAL SCORE', cardX + 88, scoreBoxY + 52);
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 84px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.font = '800 50px system-ui, -apple-system, sans-serif';
+  const accStr = `${attempt.accuracy.toFixed(1)}%`;
+  const accW = ctx.measureText(accStr).width;
+  const maxLeftHeroW = Math.max(220, cardW - 176 - accW - 44);
+
+  ctx.textAlign = 'left';
   const mainScoreStr = `${attempt.totalScore}`;
+  const maxScoreStr = `/ ${attempt.maxMarks}`;
+  let heroFontPx = 84;
+  let maxFontPx = 38;
+  while (heroFontPx > 46) {
+    ctx.font = `800 ${heroFontPx}px system-ui, -apple-system, sans-serif`;
+    const sw = ctx.measureText(mainScoreStr).width;
+    ctx.font = `700 ${maxFontPx}px system-ui, -apple-system, sans-serif`;
+    const mw = ctx.measureText(maxScoreStr).width;
+    if (sw + 10 + mw <= maxLeftHeroW) break;
+    heroFontPx -= 6;
+    maxFontPx = Math.max(24, Math.round(heroFontPx * 0.45));
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `800 ${heroFontPx}px system-ui, -apple-system, sans-serif`;
   ctx.fillText(mainScoreStr, cardX + 88, scoreBoxY + 142);
   const scoreW = ctx.measureText(mainScoreStr).width;
   ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  ctx.font = '700 38px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`/ ${attempt.maxMarks}`, cardX + 98 + scoreW, scoreBoxY + 138);
+  ctx.font = `700 ${maxFontPx}px system-ui, -apple-system, sans-serif`;
+  ctx.fillText(maxScoreStr, cardX + 98 + scoreW, scoreBoxY + 138);
 
   // Right metrics inside hero box
   ctx.textAlign = 'right';
@@ -215,7 +235,7 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
   ctx.fillText('ACCURACY', cardX + cardW - 88, scoreBoxY + 52);
   ctx.fillStyle = '#6EE7B7';
   ctx.font = '800 50px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`${attempt.accuracy.toFixed(1)}%`, cardX + cardW - 88, scoreBoxY + 114);
+  ctx.fillText(accStr, cardX + cardW - 88, scoreBoxY + 114);
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   ctx.font = '600 18px system-ui, -apple-system, sans-serif';
   ctx.fillText(
@@ -224,14 +244,17 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
     scoreBoxY + 158
   );
 
-  // Quick C / W / U summary strip
+  // Quick C / W / (P) / U summary strip
   const stripY = scoreBoxY + 226;
-  const colW = (cardW - 104 - 32) / 3;
   const pills = [
     { label: 'Correct', value: `${attempt.totalCorrect}`, color: '#059669', bg: '#ECFDF5' },
     { label: 'Wrong', value: `${attempt.totalWrong}`, color: '#DC2626', bg: '#FEF2F2' },
+    ...(attempt.totalPartial && attempt.totalPartial > 0
+      ? [{ label: 'Partial', value: `${attempt.totalPartial}`, color: '#B45309', bg: '#FFFBEB' }]
+      : []),
     { label: 'Skipped', value: `${attempt.totalUnattempted}`, color: '#475569', bg: '#F1F5F9' },
   ];
+  const colW = (cardW - 104 - 16 * (pills.length - 1)) / pills.length;
   pills.forEach((p, idx) => {
     const px = cardX + 52 + idx * (colW + 16);
     drawRoundedRect(ctx, px, stripY, colW, 100, 22);

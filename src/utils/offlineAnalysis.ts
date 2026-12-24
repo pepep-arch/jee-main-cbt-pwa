@@ -795,6 +795,9 @@ export function buildCombinedSubjectBreakdown(
       if (att > 0) {
         e.accWeightedSum += s.accuracy * att;
         e.accCount += att;
+      } else if (Number.isFinite(s.accuracy) && (s.accuracy > 0 || s.score !== 0)) {
+        e.accWeightedSum += s.accuracy;
+        e.accCount += 1;
       }
     }
 

@@ -38,6 +38,7 @@ import type {
   ImportedAnalysis,
   InProgressExam,
   MistakeMeta,
+  MistakeReasonTag,
   OfflineTestAnalysis,
   PublicPaperCategory,
   PublicPaperEntry,
@@ -82,6 +83,7 @@ import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import { BugReportsDrawer } from './BugReportsDrawer';
 import {
+  buildDailyRetryQueue,
   buildMistakeNotebook,
   computeMistakeSummary,
   computeReasonMarksCost,
@@ -281,6 +283,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [trendFilter, setTrendFilter] = useState<'all' | 'cbt' | 'offline'>('all');
   const [mistakePrefilter, setMistakePrefilter] = useState<string>('All');
   const [mistakeChapterPrefilter, setMistakeChapterPrefilter] = useState<string>('All');
+  const [mistakeReasonPrefilter, setMistakeReasonPrefilter] = useState<MistakeReasonTag | 'All'>('All');
   const [mistakeStatusPrefilter, setMistakeStatusPrefilter] = useState<
     'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered'
   >('all');
@@ -392,36 +395,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const dailyRetryPreview = useMemo(() => {
-    const drillable = mistakeNotebookItems.filter((item) => {
-      const q = item.question;
-      if (!q || !q.questionHtml?.trim()) return false;
-      if (!item.correctAnswer?.trim()) return false;
-      if (q.type === 'MCQ' || q.type === 'MSQ') {
-        return Array.isArray(q.options) && q.options.length >= 2;
-      }
-      return true;
-    });
-    const dueIds = new Set<string>();
-    const dueDrillable = drillable.filter((i) => {
-      if (i.mastered) return false;
-      const isDue = i.srs?.enabled ? i.srs.dueAt <= Date.now() : i.timesMissed > 0;
-      if (isDue) dueIds.add(i.metaId);
-      return isDue;
-    });
-    const dueCount = Math.min(10, dueDrillable.length);
-    const remaining = Math.max(0, 10 - dueCount);
-    const starredFillCount = Math.min(
-      remaining,
-      drillable.filter((i) => i.bookmarked && !dueIds.has(i.metaId)).length
-    );
-    const activeFillCount = Math.min(
-      Math.max(0, remaining - starredFillCount),
-      drillable.filter((i) => !i.mastered && i.timesMissed > 0 && !dueIds.has(i.metaId)).length
+    const { queue, dueCount, starredFillCount, activeFillCount } = buildDailyRetryQueue(
+      mistakeNotebookItems,
+      Date.now(),
+      10
     );
     return {
       dueCount,
       starredFillCount,
-      totalCount: dueCount + starredFillCount + activeFillCount,
+      activeFillCount,
+      totalCount: queue.length,
     };
   }, [mistakeNotebookItems]);
 
@@ -435,10 +418,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     subject?: string;
     chapter?: string;
     status?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
+    reasonTag?: MistakeReasonTag | 'All';
   }) => {
     setMistakePrefilter(opts?.subject ?? 'All');
     setMistakeChapterPrefilter(opts?.chapter ?? 'All');
     setMistakeStatusPrefilter(opts?.status ?? 'all');
+    setMistakeReasonPrefilter(opts?.reasonTag ?? 'All');
     setBottomTab('mistakes');
   };
 
@@ -457,8 +442,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attempts: windowedAttempts,
         offlineAnalyses: windowedOffline,
       });
-      setPdfNotice(outcome === 'shared' ? 'PDF ready to share' : 'PDF report downloaded');
-      window.setTimeout(() => setPdfNotice(null), 3000);
+      if (outcome !== 'cancelled') {
+        setPdfNotice(outcome === 'shared' ? 'PDF ready to share' : 'PDF report downloaded');
+        window.setTimeout(() => setPdfNotice(null), 3000);
+      }
     } catch {
       setPdfNotice('Could not generate PDF');
       window.setTimeout(() => setPdfNotice(null), 3000);
@@ -496,8 +483,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const dateLabel = formatFriendlyDate(new Date());
 
   const allTimeMetrics = useMemo(
-    () => computeCombinedDashboardMetrics(attempts, offlineAnalyses),
-    [attempts, offlineAnalyses]
+    () => computeCombinedDashboardMetrics(analysisAttempts, offlineAnalyses),
+    [analysisAttempts, offlineAnalyses]
   );
 
   // 4th customizable KPI stat value
@@ -879,7 +866,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 className="grid gap-3.5 lg:grid-cols-2"
               >
                 {dailyRetryPreview.totalCount > 0 && (
-                  <div className="app-card flex flex-col justify-between gap-3 rounded-3xl border-[#BFDBFE] bg-gradient-to-br from-[#EFF6FF] to-white p-5">
+                  <div className="app-card flex flex-col justify-between gap-3 rounded-3xl border-[#BFDBFE] bg-[#EFF6FF] p-5">
                     <div className="space-y-1">
                       <div className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
                         <RotateCcw className="h-3 w-3" aria-hidden="true" />
@@ -889,14 +876,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         Quick {dailyRetryPreview.totalCount}-question refresh
                       </h2>
                       <p className="text-xs leading-relaxed text-[#475569]">
-                        {dailyRetryPreview.dueCount > 0
-                          ? `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}${
-                              dailyRetryPreview.starredFillCount > 0
-                                ? ` + ${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
-                                : ''
-                            }`
-                          : `${dailyRetryPreview.totalCount} saved or starred question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice`}
-                        {' · instant answer feedback.'}
+                        {(() => {
+                          const parts: string[] = [];
+                          if (dailyRetryPreview.dueCount > 0) {
+                            parts.push(
+                              `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}`
+                            );
+                          }
+                          if (dailyRetryPreview.starredFillCount > 0) {
+                            parts.push(
+                              `${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
+                            );
+                          }
+                          if (dailyRetryPreview.activeFillCount > 0) {
+                            parts.push(
+                              `${dailyRetryPreview.activeFillCount} active mistake${dailyRetryPreview.activeFillCount === 1 ? '' : 's'}`
+                            );
+                          }
+                          return parts.length > 0
+                            ? `${parts.join(' + ')} · instant answer feedback.`
+                            : `${dailyRetryPreview.totalCount} saved question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice · instant answer feedback.`;
+                        })()}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -906,6 +906,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           setMistakePrefilter('All');
                           setMistakeChapterPrefilter('All');
                           setMistakeStatusPrefilter('all');
+                          setMistakeReasonPrefilter('All');
                           setBottomTab('mistakes');
                           setDailyRetryNonce((n) => n + 1);
                         }}
@@ -946,7 +947,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               </p>
                               <p className="text-[11px] text-[#64748B] tabular-nums">
                                 {ch.subject} · {Math.round(ch.accuracy)}% acc
-                                {potentialGap > 0 ? ` · up to +${potentialGap}m` : ''}
+                                {potentialGap > 0 ? ` · ${potentialGap}m gap (${ch.questionsCount} Qs)` : ''}
                               </p>
                             </div>
                             <button
@@ -970,13 +971,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs">
                           <span className="font-semibold text-[#991B1B]">
                             {sillyMistakeCost
-                              ? `Silly mistakes cost −${sillyMistakeCost.marksLost} marks (${sillyMistakeCost.count} Qs)`
-                              : `Wrong answers lost −${crossAnalytics.negativeLeak.totalMarksLost} marks (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
+                              ? `Silly mistakes: up to +${sillyMistakeCost.marksLost}m recoverable (${sillyMistakeCost.count} Qs · all time)`
+                              : `Wrong answers: −${crossAnalytics.negativeLeak.totalMarksLost}m negative (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
                           </span>
                           <button
                             type="button"
                             onClick={() =>
-                              openMistakeLibrary({ subject: 'All', chapter: 'All', status: 'wrong' })
+                              sillyMistakeCost
+                                ? openMistakeLibrary({
+                                    subject: 'All',
+                                    chapter: 'All',
+                                    status: 'all',
+                                    reasonTag: 'Silly Mistake',
+                                  })
+                                : openMistakeLibrary({
+                                    subject: 'All',
+                                    chapter: 'All',
+                                    status: 'wrong',
+                                  })
                             }
                             className="shrink-0 font-bold text-[#DC2626] hover:underline whitespace-nowrap"
                           >
@@ -1832,6 +1844,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               initialSubject={mistakePrefilter}
               initialChapter={mistakeChapterPrefilter}
               initialStatus={mistakeStatusPrefilter}
+              initialReasonFilter={mistakeReasonPrefilter}
               srsEnabled={Boolean(userPrefs.mistakeSrsEnabled)}
               onToggleSrs={(enabled) => onUpdatePrefs({ mistakeSrsEnabled: enabled })}
               srsDailyLimit={userPrefs.srsDailyLimit ?? 20}
