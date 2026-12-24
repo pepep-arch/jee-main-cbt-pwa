@@ -923,6 +923,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               Caps Smart Retry reviews so every question comes back at least 3 days before exam day.
             </p>
           </div>
+
+          <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#64748B]">Daily Retry Goal</span>
+              <span className="font-mono text-[11px] font-semibold text-[#2563EB] tabular-nums">
+                {prefs.dailyRetryGoal ?? 10} Qs / day
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-5 gap-1.5"
+              role="group"
+              aria-label="Daily Retry Goal target"
+            >
+              {([5, 10, 15, 20, 30] as const).map((goal) => {
+                const active = (prefs.dailyRetryGoal ?? 10) === goal;
+                return (
+                  <button
+                    key={goal}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onUpdatePrefs({ dailyRetryGoal: goal })}
+                    className={`min-h-[40px] rounded-xl border font-mono text-xs font-bold tabular-nums transition-colors ${
+                      active
+                        ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                        : 'border-[#DCE5F2] bg-white text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
+                    }`}
+                  >
+                    {goal}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[#64748B]">
+              Sets both your Dashboard progress ring and the number of questions in each Daily Retry session.
+            </p>
+          </div>
         </div>
 
         <button

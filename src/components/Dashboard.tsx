@@ -397,11 +397,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [reasonMarksCost]
   );
 
+  const dailyRetryGoal = Math.max(5, Math.min(50, userPrefs.dailyRetryGoal ?? 10));
+  const [dailyGoalPickerOpen, setDailyGoalPickerOpen] = useState(false);
+
   const dailyRetryPreview = useMemo(() => {
     const { queue, dueCount, starredFillCount, activeFillCount } = buildDailyRetryQueue(
       mistakeNotebookItems,
       Date.now(),
-      10
+      dailyRetryGoal
     );
     return {
       dueCount,
@@ -409,9 +412,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       activeFillCount,
       totalCount: queue.length,
     };
-  }, [mistakeNotebookItems]);
+  }, [mistakeNotebookItems, dailyRetryGoal]);
 
-  const dailyRetryGoal = Math.max(5, Math.min(50, userPrefs.dailyRetryGoal ?? 10));
   const reviewedTodayCount = useMemo(
     () => countReviewedToday(mistakeNotebookItems, Date.now()),
     [mistakeNotebookItems]
@@ -931,16 +933,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           })()}
                         </p>
                       </div>
-                      {/* Daily Goal Ring */}
+                      {/* Tappable Daily Goal Ring */}
                       {(() => {
                         const pct = Math.min(1, reviewedTodayCount / Math.max(1, dailyRetryGoal));
                         const r = 21;
                         const circ = 2 * Math.PI * r;
                         const done = reviewedTodayCount >= dailyRetryGoal;
                         return (
-                          <div
-                            className="flex shrink-0 flex-col items-center gap-0.5"
-                            title={`Reviewed ${reviewedTodayCount} of ${dailyRetryGoal} today`}
+                          <button
+                            type="button"
+                            aria-expanded={dailyGoalPickerOpen}
+                            aria-label={`Daily goal: ${reviewedTodayCount} of ${dailyRetryGoal} done today. Tap to change target.`}
+                            onClick={() => setDailyGoalPickerOpen((v) => !v)}
+                            className="flex shrink-0 flex-col items-center gap-0.5 rounded-2xl p-1 transition-colors hover:bg-[#DBEAFE]/60 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40"
+                            title="Tap to change daily goal"
                           >
                             <div className="relative h-12 w-12">
                               <svg className="h-12 w-12 -rotate-90" viewBox="0 0 50 50" aria-hidden="true">
@@ -970,12 +976,46 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               </span>
                             </div>
                             <span className="text-[10px] font-semibold text-[#64748B]">
-                              {done ? 'Goal hit!' : 'Today'}
+                              {done ? 'Goal hit!' : 'Edit goal'}
                             </span>
-                          </div>
+                          </button>
                         );
                       })()}
                     </div>
+                    {dailyGoalPickerOpen && (
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#BFDBFE] bg-white px-3 py-2"
+                        role="group"
+                        aria-label="Choose daily retry goal"
+                      >
+                        <span className="text-[11px] font-semibold text-[#475569]">
+                          Daily goal:
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {([5, 10, 15, 20, 30] as const).map((goal) => {
+                            const active = dailyRetryGoal === goal;
+                            return (
+                              <button
+                                key={goal}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  onUpdatePrefs({ dailyRetryGoal: goal });
+                                  setDailyGoalPickerOpen(false);
+                                }}
+                                className={`min-h-[34px] min-w-[38px] rounded-xl px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                                  active
+                                    ? 'bg-[#2563EB] text-white'
+                                    : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#DBEAFE] hover:text-[#1E3A8A]'
+                                }`}
+                              >
+                                {goal}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -1961,6 +2001,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               targetExamDate={userPrefs.targetExamDate}
               studentName={userPrefs.displayName}
               autoStartDailyRetryNonce={dailyRetryNonce}
+              dailyRetryGoal={dailyRetryGoal}
               onSaveMeta={onSaveMistakeMeta}
               onLaunchReattempt={onLaunchReattempt}
             />

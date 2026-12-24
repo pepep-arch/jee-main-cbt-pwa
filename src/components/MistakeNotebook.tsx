@@ -72,6 +72,7 @@ interface MistakeNotebookProps {
   initialSearch?: string;
   studentName?: string;
   autoStartDailyRetryNonce?: number;
+  dailyRetryGoal?: number;
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
 }
@@ -155,6 +156,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   initialSearch = '',
   studentName,
   autoStartDailyRetryNonce = 0,
+  dailyRetryGoal = 10,
   onSaveMeta,
   onLaunchReattempt,
 }) => {
@@ -317,7 +319,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       return;
     }
     lastDailyRetryNonceRef.current = autoStartDailyRetryNonce;
-    const { queue } = buildDailyRetryQueue(allItems, Date.now(), 10);
+    const { queue } = buildDailyRetryQueue(allItems, Date.now(), dailyRetryGoal);
     if (queue.length > 0) {
       setSrsMasteredToast(null);
       setSrsSession({
@@ -329,7 +331,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         reviewedCount: 0,
       });
     }
-  }, [autoStartDailyRetryNonce, allItems]);
+  }, [autoStartDailyRetryNonce, allItems, dailyRetryGoal]);
 
   const dueQueueItems = useMemo(
     () => sortAndCapDueQueue(allItems, srsDailyLimit, nowMs),
