@@ -21,6 +21,7 @@ import {
   masteryBandLabel,
 } from '../utils/analytics';
 import { formatDurationShort } from '../utils/scoring';
+import { getSubjectTimeSinkThresholdSec } from '../utils/insights';
 
 interface ChapterTopicAnalyticsViewProps {
   attempts: ExamAttempt[];
@@ -103,6 +104,32 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
       }),
     [analytics, safeSubject]
   );
+
+  const speedAccuracyQuadrants = useMemo(() => {
+    const rows = filterRowsBySubject(analytics.chapterRows, safeSubject).filter(
+      (r) => r.correct + r.wrong + r.partial > 0 && r.avgTimePerQuestionSec > 0
+    );
+    const fastRight: typeof rows = [];
+    const slowRight: typeof rows = [];
+    const fastWrong: typeof rows = [];
+    const slowWrong: typeof rows = [];
+    for (const r of rows) {
+      const limit = getSubjectTimeSinkThresholdSec(r.subject);
+      const isRight = r.accuracy >= 65;
+      const isSlow = r.avgTimePerQuestionSec > limit;
+      if (isRight && !isSlow) fastRight.push(r);
+      else if (isRight && isSlow) slowRight.push(r);
+      else if (!isRight && !isSlow) fastWrong.push(r);
+      else slowWrong.push(r);
+    }
+    return {
+      total: rows.length,
+      fastRight,
+      slowRight,
+      fastWrong,
+      slowWrong,
+    };
+  }, [analytics.chapterRows, safeSubject]);
 
   const visibleChapters = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -328,6 +355,101 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                 <p className="text-[11px] text-[#64748B]">Ranked by priority</p>
               </div>
             </section>
+
+            {/* Speed vs. Accuracy Quadrant (subject-aware time baselines) */}
+            {speedAccuracyQuadrants.total >= 2 && (
+              <section
+                aria-label="Speed vs accuracy quadrant"
+                className="app-card rounded-3xl p-5 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-[#0F172A]">
+                      Speed vs. Accuracy Quadrant
+                    </h2>
+                    <p className="text-[11px] text-[#64748B]">
+                      Uses subject-wise pace targets (Chem 1m 30s · Phy 2m 30s · Math 3m 30s). Tap any chapter to drill its mistakes.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        key: 'fast_right',
+                        title: 'Fast & Right',
+                        subtitle: 'Your scoring strengths',
+                        rows: speedAccuracyQuadrants.fastRight,
+                        box: 'border-[#A7F3D0] bg-[#ECFDF5]',
+                        head: 'text-[#065F46]',
+                        pill: 'bg-white text-[#065F46] border-[#A7F3D0]',
+                      },
+                      {
+                        key: 'slow_right',
+                        title: 'Slow & Right',
+                        subtitle: 'Accurate — practice shortcuts',
+                        rows: speedAccuracyQuadrants.slowRight,
+                        box: 'border-[#BFDBFE] bg-[#EFF6FF]',
+                        head: 'text-[#1E3A8A]',
+                        pill: 'bg-white text-[#1E3A8A] border-[#BFDBFE]',
+                      },
+                      {
+                        key: 'fast_wrong',
+                        title: 'Fast & Wrong',
+                        subtitle: 'Slow down — silly / rushing errors',
+                        rows: speedAccuracyQuadrants.fastWrong,
+                        box: 'border-[#FDE68A] bg-[#FFFBEB]',
+                        head: 'text-[#92400E]',
+                        pill: 'bg-white text-[#92400E] border-[#FDE68A]',
+                      },
+                      {
+                        key: 'slow_wrong',
+                        title: 'Slow & Wrong',
+                        subtitle: 'Time traps — skip earlier next mock',
+                        rows: speedAccuracyQuadrants.slowWrong,
+                        box: 'border-[#FECACA] bg-[#FEF2F2]',
+                        head: 'text-[#991B1B]',
+                        pill: 'bg-white text-[#991B1B] border-[#FECACA]',
+                      },
+                    ] as const
+                  ).map((q) => (
+                    <div key={q.key} className={`rounded-2xl border p-3.5 space-y-2 ${q.box}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className={`text-xs font-bold ${q.head}`}>{q.title}</p>
+                          <p className="text-[10px] text-[#64748B]">{q.subtitle}</p>
+                        </div>
+                        <span className={`font-mono text-xs font-bold tabular-nums ${q.head}`}>
+                          {q.rows.length}
+                        </span>
+                      </div>
+                      {q.rows.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {q.rows.slice(0, 6).map((ch) => (
+                            <button
+                              key={`${q.key}-${ch.subject}-${ch.normalizedKey}`}
+                              type="button"
+                              onClick={() => onPracticeWeak(ch.subject, ch.chapter)}
+                              className={`max-w-full truncate rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-opacity hover:opacity-80 ${q.pill}`}
+                              title={`${ch.chapter} (${ch.subject}): ${Math.round(ch.accuracy)}% · ${formatDurationShort(ch.avgTimePerQuestionSec)}/Q`}
+                            >
+                              {ch.chapter} · {Math.round(ch.accuracy)}%
+                            </button>
+                          ))}
+                          {q.rows.length > 6 && (
+                            <span className="self-center text-[10px] font-semibold text-[#64748B]">
+                              +{q.rows.length - 6} more
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#64748B] italic">None in this window</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Recommended Focus Topics & Weak Areas */}
             <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">

@@ -62,6 +62,7 @@ import {
   sanitizeSavedAnswer,
   shouldRecordFocusExit,
 } from '../utils/scoring';
+import { getSubjectTimeSinkThresholdSec } from '../utils/insights';
 import {
   closeOpenVisit,
   computeElapsedSecFromStart,
@@ -646,7 +647,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         activeTimeMapRef.current[q.id] = nextActive;
 
         if (snap.softPacingAlert && !snap.strictMode) {
-          const nextLevel: 0 | 1 | 2 = nextActive >= 210 ? 2 : nextActive >= 150 ? 1 : 0;
+          const warnSec = getSubjectTimeSinkThresholdSec(q.subject || '');
+          const critSec = warnSec + 60;
+          const nextLevel: 0 | 1 | 2 = nextActive >= critSec ? 2 : nextActive >= warnSec ? 1 : 0;
           setPacingLevel((prev) => (prev === nextLevel ? prev : nextLevel));
         }
       }
@@ -663,7 +666,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       return;
     }
     const elapsed = activeTimeMapRef.current[currentQuestion.id] ?? 0;
-    setPacingLevel(elapsed >= 210 ? 2 : elapsed >= 150 ? 1 : 0);
+    const warnSec = getSubjectTimeSinkThresholdSec(currentQuestion.subject || '');
+    const critSec = warnSec + 60;
+    setPacingLevel(elapsed >= critSec ? 2 : elapsed >= warnSec ? 1 : 0);
   }, [currentQuestion, softPacingEnabled]);
 
   const toggleUntimedPause = useCallback(() => {
@@ -1757,24 +1762,34 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               A+
             </button>
           </div>
-          {softPacingEnabled && pacingLevel > 0 && (
-            <span
-              role="status"
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                pacingLevel === 2
-                  ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
-                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
-              }`}
-              title={
-                pacingLevel === 2
-                  ? 'Over 3m 30s on this question — consider marking for review and moving on.'
-                  : 'Over 2m 30s on this question — keep an eye on your pace.'
-              }
-            >
-              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-              {pacingLevel === 2 ? '3m 30s+ · Move on?' : '2m 30s+'}
-            </span>
-          )}
+          {softPacingEnabled && pacingLevel > 0 && (() => {
+            const warnSec = getSubjectTimeSinkThresholdSec(currentQuestion?.subject || '');
+            const critSec = warnSec + 60;
+            const fmtMinSec = (s: number) => {
+              const m = Math.floor(s / 60);
+              const r = s % 60;
+              return r > 0 ? `${m}m ${r}s` : `${m}m`;
+            };
+            const activeLabel = pacingLevel === 2 ? fmtMinSec(critSec) : fmtMinSec(warnSec);
+            return (
+              <span
+                role="status"
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                  pacingLevel === 2
+                    ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                }`}
+                title={
+                  pacingLevel === 2
+                    ? `Over ${activeLabel} on this ${currentQuestion?.subject || ''} question — consider marking for review and moving on.`
+                    : `Over ${activeLabel} on this ${currentQuestion?.subject || ''} question — keep an eye on your pace.`
+                }
+              >
+                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {pacingLevel === 2 ? `${activeLabel}+ · Move on?` : `${activeLabel}+`}
+              </span>
+            );
+          })()}
           <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono font-semibold text-[#16A34A] tabular-nums">
             +{markingRule.correct} / {markingRule.wrong}
             {markingRule.partial ? ' · Partial' : ''}
