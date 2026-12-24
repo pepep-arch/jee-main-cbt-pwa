@@ -35,6 +35,7 @@ import {
   computeNextSrsState,
   computeReasonBreakdown,
   computeReasonMarksCost,
+  computeWeeklyMistakeReasonTrend,
   filterMistakeItems,
   formatSrsIntervalLabel,
   groupMistakesBySubjectChapter,
@@ -48,6 +49,7 @@ import { SRS_DAILY_LIMIT_OPTIONS } from '../utils/appPrefs';
 import { formatDurationShort } from '../utils/scoring';
 import { exportMistakesPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import { markdownToSafeHtml } from '../utils/studyNotes';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { MathContent } from './MathContent';
 
@@ -74,7 +76,7 @@ interface MistakeNotebookProps {
   onLaunchReattempt: (paper: TestPaper) => void;
 }
 
-type NotebookViewMode = 'mistakes' | 'marked';
+type NotebookViewMode = 'mistakes' | 'marked' | 'notes';
 type MiniTestSource = 'all' | 'starred' | 'wrong' | 'unattempted';
 type MiniTestCount = 10 | 15 | 20 | 30;
 type MiniTestTimer = 'untimed' | '2min';
@@ -277,15 +279,28 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     return map;
   }, [reasonMarksCost]);
 
-  // Base items scoped by view mode ('marked' vs 'mistakes')
+  const notesItems = useMemo(
+    () =>
+      allItems.filter(
+        (i) => Boolean((i.remark && i.remark.trim()) || (i.note && i.note.trim()))
+      ),
+    [allItems]
+  );
+
+  const weeklyTrend = useMemo(() => computeWeeklyMistakeReasonTrend(allItems, 6), [allItems]);
+
+  // Base items scoped by view mode ('marked' | 'notes' | 'mistakes')
   const modeScopedItems = useMemo(() => {
     if (viewMode === 'marked') {
       return allItems.filter((i) => i.bookmarked);
     }
+    if (viewMode === 'notes') {
+      return notesItems;
+    }
     return allItems.filter(
       (i) => i.timesMissed > 0 || i.latestStatus !== 'correct' || i.mastered
     );
-  }, [allItems, viewMode]);
+  }, [allItems, notesItems, viewMode]);
 
   const allDueItems = useMemo(
     () => allItems.filter((i) => isDueForSrs(i, nowMs)),
@@ -331,12 +346,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const subjectTabs = useMemo(() => {
     const map = new Map<string, number>();
     const filteredForCounts = filterMistakeItems(modeScopedItems, {
-      status: viewMode === 'marked' ? 'bookmarked' : statusFilter,
+      status: viewMode === 'marked' ? 'bookmarked' : viewMode === 'notes' ? 'all' : statusFilter,
       reasonTag: reasonFilter,
       dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
       nowMs,
       search,
-      hideMastered: viewMode === 'marked' ? false : hideMastered,
+      hideMastered: viewMode === 'mistakes' ? hideMastered : false,
     });
     for (const item of filteredForCounts) {
       map.set(item.subject, (map.get(item.subject) ?? 0) + 1);
@@ -361,14 +376,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const filteredItems = useMemo(
     () =>
       filterMistakeItems(modeScopedItems, {
-        status: viewMode === 'marked' ? 'bookmarked' : statusFilter,
+        status: viewMode === 'marked' ? 'bookmarked' : viewMode === 'notes' ? 'all' : statusFilter,
         subject: subjectFilter,
         chapter: chapterFilter,
         reasonTag: reasonFilter,
         dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
         nowMs,
         search,
-        hideMastered: viewMode === 'marked' ? false : hideMastered,
+        hideMastered: viewMode === 'mistakes' ? hideMastered : false,
       }),
     [
       modeScopedItems,
@@ -762,9 +777,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </div>
         </div>
 
-        {/* Dedicated View Switch: Mistakes (Errors & Left) | Starred Questions */}
+        {/* Dedicated View Switch: Mistakes | Starred | Notes & Formulas */}
         <div
-          className="grid grid-cols-2 gap-1 rounded-2xl bg-[#EEF2F8] p-1"
+          className="grid grid-cols-3 gap-1 rounded-2xl bg-[#EEF2F8] p-1"
           role="tablist"
           aria-label="Mistake Notebook sections"
         >
@@ -773,20 +788,20 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             role="tab"
             aria-selected={viewMode === 'mistakes'}
             onClick={() => setViewMode('mistakes')}
-            className={`min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-bold transition-all sm:text-sm whitespace-nowrap ${
+            className={`min-h-[40px] rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all sm:px-3 sm:text-sm whitespace-nowrap ${
               viewMode === 'mistakes'
                 ? 'bg-white text-[#2563EB] shadow-xs'
                 : 'text-[#64748B] hover:text-[#0F172A]'
             }`}
           >
-            Errors &amp; Left ({summary.totalActive})
+            Errors ({summary.totalActive})
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={viewMode === 'marked'}
             onClick={() => setViewMode('marked')}
-            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all sm:text-sm whitespace-nowrap ${
+            className={`inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all sm:px-3 sm:text-sm whitespace-nowrap ${
               viewMode === 'marked'
                 ? 'bg-white text-[#B45309] shadow-xs'
                 : 'text-[#64748B] hover:text-[#0F172A]'
@@ -800,7 +815,81 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             />
             Starred ({summary.bookmarkedCount})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'notes'}
+            onClick={() => setViewMode('notes')}
+            className={`inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all sm:px-3 sm:text-sm whitespace-nowrap ${
+              viewMode === 'notes'
+                ? 'bg-white text-[#059669] shadow-xs'
+                : 'text-[#64748B] hover:text-[#0F172A]'
+            }`}
+          >
+            <NotebookPen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="truncate">Notes ({notesItems.length})</span>
+          </button>
         </div>
+
+        {/* Compact Weekly Mistake Trend (shown when mistakes span 2+ weeks) */}
+        {viewMode === 'mistakes' && weeklyTrend.length >= 2 && (
+          <div className="space-y-2 rounded-2xl border border-[#EEF2F8] bg-[#F8FAFC] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
+                Weekly Mistake Trend
+              </p>
+              <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-semibold text-[#64748B]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#F59E0B]" /> Silly
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#E11D48]" /> Concept
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#2563EB]" /> Time
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#94A3B8]" /> Other
+                </span>
+              </div>
+            </div>
+            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${weeklyTrend.length}, minmax(0, 1fr))` }}>
+              {weeklyTrend.map((wk) => {
+                const maxTotal = Math.max(1, ...weeklyTrend.map((b) => b.total));
+                const barH = Math.max(10, Math.round((wk.total / maxTotal) * 52));
+                const sPct = (wk.silly / Math.max(1, wk.total)) * 100;
+                const cPct = (wk.concept / Math.max(1, wk.total)) * 100;
+                const tPct = (wk.time / Math.max(1, wk.total)) * 100;
+                const oPct = Math.max(0, 100 - sPct - cPct - tPct);
+                return (
+                  <div
+                    key={wk.weekKey}
+                    className="flex flex-col items-center gap-1"
+                    title={`${wk.label}: ${wk.total} total (${wk.silly} silly, ${wk.concept} concept, ${wk.time} time)`}
+                  >
+                    <span className="font-mono text-[10px] font-bold text-[#334155] tabular-nums">
+                      {wk.total}
+                    </span>
+                    <div className="flex h-[52px] w-full max-w-[34px] items-end justify-center">
+                      <div
+                        className="flex w-full flex-col overflow-hidden rounded-t-md"
+                        style={{ height: `${barH}px` }}
+                      >
+                        {oPct > 0 && <div className="bg-[#94A3B8]" style={{ height: `${oPct}%` }} />}
+                        {tPct > 0 && <div className="bg-[#2563EB]" style={{ height: `${tPct}%` }} />}
+                        {cPct > 0 && <div className="bg-[#E11D48]" style={{ height: `${cPct}%` }} />}
+                        {sPct > 0 && <div className="bg-[#F59E0B]" style={{ height: `${sPct}%` }} />}
+                      </div>
+                    </div>
+                    <span className="truncate text-[10px] font-medium text-[#64748B]">
+                      {wk.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Smart Retry (Spaced Repetition) Due Today Banner */}
         {srsEnabled && viewMode === 'mistakes' && (
@@ -1027,6 +1116,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </button>
               ))}
             </div>
+          ) : viewMode === 'notes' ? (
+            <p className="text-xs font-medium text-[#64748B]">
+              All your saved formulas, shortcuts &amp; revision notes in one quick-read sheet.
+            </p>
           ) : (
             <p className="text-xs font-medium text-[#64748B]">
               All questions you bookmarked during exams, review, or here (right, wrong, or left).
@@ -1064,8 +1157,64 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         </div>
       </section>
 
-      {/* Subject -> Chapter Hierarchy */}
-      {subjectGroups.length === 0 ? (
+      {/* Formula & Notes Only Revision Sheet */}
+      {viewMode === 'notes' ? (
+        filteredItems.length === 0 ? (
+          <section className="app-card rounded-3xl p-8 text-center">
+            <p className="text-sm font-semibold text-[#0F172A]">No notes or formulas saved yet</p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              Write a shortcut, trap reminder, or key formula on any question in Review or Mistakes and it will show up here for fast last-week revision.
+            </p>
+          </section>
+        ) : (
+          <section className="grid gap-3 md:grid-cols-2">
+            {filteredItems.map((item) => (
+              <article
+                key={item.metaId}
+                className="app-card flex flex-col gap-2.5 rounded-2xl border border-[#DCE5F2] bg-white p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-bold text-[#1E3A8A]">
+                        {item.subject}
+                      </span>
+                      {item.chapter && (
+                        <span className="truncate text-[11px] font-semibold text-[#475569]">
+                          {item.chapter}
+                        </span>
+                      )}
+                      {item.reasonTag && (
+                        <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
+                          {item.reasonTag}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[10px] font-medium text-[#64748B]">
+                      {item.paperTitle} · Q.{item.qNo}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={item.bookmarked ? 'Remove bookmark' : 'Bookmark note'}
+                    onClick={() => handleToggleBookmark(item)}
+                    className="shrink-0 rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#F8FAFC] hover:text-amber-500"
+                  >
+                    <Bookmark
+                      className={`h-4 w-4 ${item.bookmarked ? 'fill-amber-400 text-amber-500' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+                <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-sm leading-relaxed text-[#0F172A]">
+                  <MathContent html={markdownToSafeHtml(item.remark || item.note)} />
+                </div>
+              </article>
+            ))}
+          </section>
+        )
+      ) : /* Subject -> Chapter Hierarchy */
+      subjectGroups.length === 0 ? (
         <section className="app-card rounded-3xl p-8 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">
             {viewMode === 'marked' ? 'No starred questions yet' : 'No matching questions'}

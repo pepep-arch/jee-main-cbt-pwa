@@ -87,6 +87,8 @@ import {
   buildMistakeNotebook,
   computeMistakeSummary,
   computeReasonMarksCost,
+  countReviewedToday,
+  getExamCountdown,
 } from '../utils/mistakeNotebook';
 import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
@@ -408,6 +410,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
   }, [mistakeNotebookItems]);
 
+  const dailyRetryGoal = Math.max(5, Math.min(50, userPrefs.dailyRetryGoal ?? 10));
+  const reviewedTodayCount = useMemo(
+    () => countReviewedToday(mistakeNotebookItems, Date.now()),
+    [mistakeNotebookItems]
+  );
+  const examCountdown = useMemo(
+    () => getExamCountdown(userPrefs.targetExamDate, userPrefs.targetExam, Date.now()),
+    [userPrefs.targetExamDate, userPrefs.targetExam]
+  );
+
   const mistakeBadgeCount = userPrefs.mistakeSrsEnabled
     ? mistakeSummary.dueCount
     : mistakeSummary.totalActive;
@@ -725,7 +737,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
                   {greeting}, {userPrefs.displayName}
                 </h1>
-                <p className="mt-1 text-sm text-[#64748B]">{dateLabel}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <p className="text-sm text-[#64748B]">{dateLabel}</p>
+                  {examCountdown && (
+                    <button
+                      type="button"
+                      onClick={() => setBottomTab('profile')}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors ${
+                        examCountdown.isPast
+                          ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7]'
+                          : examCountdown.isToday
+                            ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+                            : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A] hover:bg-[#DBEAFE]'
+                      }`}
+                    >
+                      <Clock className="h-3 w-3" aria-hidden="true" />
+                      {examCountdown.label}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div
@@ -867,37 +897,83 @@ export const Dashboard: React.FC<DashboardProps> = ({
               >
                 {dailyRetryPreview.totalCount > 0 && (
                   <div className="app-card flex flex-col justify-between gap-3 rounded-3xl border-[#BFDBFE] bg-[#EFF6FF] p-5">
-                    <div className="space-y-1">
-                      <div className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
-                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                        Daily Retry · Untimed
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
+                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                          Daily Retry · Untimed
+                        </div>
+                        <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                          Quick {dailyRetryPreview.totalCount}-question refresh
+                        </h2>
+                        <p className="text-xs leading-relaxed text-[#475569]">
+                          {(() => {
+                            const parts: string[] = [];
+                            if (dailyRetryPreview.dueCount > 0) {
+                              parts.push(
+                                `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}`
+                              );
+                            }
+                            if (dailyRetryPreview.starredFillCount > 0) {
+                              parts.push(
+                                `${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
+                              );
+                            }
+                            if (dailyRetryPreview.activeFillCount > 0) {
+                              parts.push(
+                                `${dailyRetryPreview.activeFillCount} active mistake${dailyRetryPreview.activeFillCount === 1 ? '' : 's'}`
+                              );
+                            }
+                            return parts.length > 0
+                              ? `${parts.join(' + ')} · instant answer feedback.`
+                              : `${dailyRetryPreview.totalCount} saved question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice · instant answer feedback.`;
+                          })()}
+                        </p>
                       </div>
-                      <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
-                        Quick {dailyRetryPreview.totalCount}-question refresh
-                      </h2>
-                      <p className="text-xs leading-relaxed text-[#475569]">
-                        {(() => {
-                          const parts: string[] = [];
-                          if (dailyRetryPreview.dueCount > 0) {
-                            parts.push(
-                              `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}`
-                            );
-                          }
-                          if (dailyRetryPreview.starredFillCount > 0) {
-                            parts.push(
-                              `${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
-                            );
-                          }
-                          if (dailyRetryPreview.activeFillCount > 0) {
-                            parts.push(
-                              `${dailyRetryPreview.activeFillCount} active mistake${dailyRetryPreview.activeFillCount === 1 ? '' : 's'}`
-                            );
-                          }
-                          return parts.length > 0
-                            ? `${parts.join(' + ')} · instant answer feedback.`
-                            : `${dailyRetryPreview.totalCount} saved question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice · instant answer feedback.`;
-                        })()}
-                      </p>
+                      {/* Daily Goal Ring */}
+                      {(() => {
+                        const pct = Math.min(1, reviewedTodayCount / Math.max(1, dailyRetryGoal));
+                        const r = 21;
+                        const circ = 2 * Math.PI * r;
+                        const done = reviewedTodayCount >= dailyRetryGoal;
+                        return (
+                          <div
+                            className="flex shrink-0 flex-col items-center gap-0.5"
+                            title={`Reviewed ${reviewedTodayCount} of ${dailyRetryGoal} today`}
+                          >
+                            <div className="relative h-12 w-12">
+                              <svg className="h-12 w-12 -rotate-90" viewBox="0 0 50 50" aria-hidden="true">
+                                <circle
+                                  cx="25"
+                                  cy="25"
+                                  r={r}
+                                  fill="none"
+                                  stroke="#CBD5E1"
+                                  strokeOpacity="0.45"
+                                  strokeWidth="4.5"
+                                />
+                                <circle
+                                  cx="25"
+                                  cy="25"
+                                  r={r}
+                                  fill="none"
+                                  stroke={done ? '#059669' : '#2563EB'}
+                                  strokeWidth="4.5"
+                                  strokeLinecap="round"
+                                  strokeDasharray={circ}
+                                  strokeDashoffset={circ * (1 - pct)}
+                                />
+                              </svg>
+                              <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] font-bold text-[#0F172A] tabular-nums">
+                                {reviewedTodayCount}/{dailyRetryGoal}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-semibold text-[#64748B]">
+                              {done ? 'Goal hit!' : 'Today'}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button

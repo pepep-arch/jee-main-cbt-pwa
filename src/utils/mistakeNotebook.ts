@@ -433,6 +433,117 @@ export function buildDailyRetryQueue(
   };
 }
 
+/**
+ * Counts how many mistake/notebook cards were reviewed today (local calendar day).
+ */
+export function countReviewedToday(
+  items: Array<Pick<MistakeNotebookItem, 'srs'>>,
+  nowMs: number = Date.now()
+): number {
+  return items.filter((i) => i.srs?.lastReviewedAt && isSameLocalDay(i.srs.lastReviewedAt, nowMs))
+    .length;
+}
+
+export interface ExamCountdownInfo {
+  daysLeft: number;
+  label: string;
+  isPast: boolean;
+  isToday: boolean;
+}
+
+/**
+ * Computes a friendly local-day countdown from today to `targetExamDate` (`YYYY-MM-DD`).
+ */
+export function getExamCountdown(
+  targetExamDate: string | undefined,
+  examName: string = 'JEE Main',
+  nowMs: number = Date.now()
+): ExamCountdownInfo | null {
+  if (!targetExamDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetExamDate.trim())) return null;
+  const [y, m, d] = targetExamDate.trim().split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  const now = new Date(nowMs);
+  const todayStart = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetStart = Date.UTC(y, m - 1, d);
+  const daysLeft = Math.round((targetStart - todayStart) / DAY_MS);
+  if (daysLeft < 0) {
+    return { daysLeft, label: `${examName} date passed · update in Profile`, isPast: true, isToday: false };
+  }
+  if (daysLeft === 0) {
+    return { daysLeft: 0, label: `${examName} is today — all the best!`, isPast: false, isToday: true };
+  }
+  return {
+    daysLeft,
+    label: `${daysLeft} day${daysLeft === 1 ? '' : 's'} to ${examName}`,
+    isPast: false,
+    isToday: false,
+  };
+}
+
+export interface WeeklyMistakeTrendBucket {
+  weekKey: string;
+  label: string;
+  silly: number;
+  concept: number;
+  time: number;
+  other: number;
+  total: number;
+}
+
+/**
+ * Groups mistake items by week (most recent `maxWeeks` weeks) to show whether
+ * Silly Mistakes, Concept Gaps, and Time Pressure errors are going down over time.
+ */
+export function computeWeeklyMistakeReasonTrend(
+  items: MistakeNotebookItem[],
+  maxWeeks: number = 6
+): WeeklyMistakeTrendBucket[] {
+  const buckets = new Map<string, WeeklyMistakeTrendBucket & { sortTs: number }>();
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  for (const item of items) {
+    if (item.timesMissed <= 0 || !item.lastAttemptAt) continue;
+    const dt = new Date(item.lastAttemptAt);
+    // Start of week (Monday)
+    const day = (dt.getDay() + 6) % 7;
+    const weekStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - day);
+    const weekKey = `${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, '0')}-${String(weekStart.getDate()).padStart(2, '0')}`;
+    let bucket = buckets.get(weekKey);
+    if (!bucket) {
+      bucket = {
+        weekKey,
+        label: `${MONTHS[weekStart.getMonth()]} ${weekStart.getDate()}`,
+        silly: 0,
+        concept: 0,
+        time: 0,
+        other: 0,
+        total: 0,
+        sortTs: weekStart.getTime(),
+      };
+      buckets.set(weekKey, bucket);
+    }
+    bucket.total += 1;
+    if (
+      item.reasonTag === 'Silly Mistake' ||
+      item.reasonTag === 'Calculation Error' ||
+      item.reasonTag === 'Misread Question'
+    ) {
+      bucket.silly += 1;
+    } else if (item.reasonTag === 'Concept Gap' || item.reasonTag === 'Forgot Formula') {
+      bucket.concept += 1;
+    } else if (item.reasonTag === 'Time Shortage') {
+      bucket.time += 1;
+    } else {
+      bucket.other += 1;
+    }
+  }
+
+  return Array.from(buckets.values())
+    .sort((a, b) => a.sortTs - b.sortTs)
+    .slice(-maxWeeks)
+    .map(({ sortTs: _unused, ...rest }) => rest);
+}
+
 function getEffectiveRemark(meta?: MistakeMeta): string {
   if (!meta) return '';
   if (typeof meta.remark === 'string' && meta.remark.trim()) return meta.remark;
