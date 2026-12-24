@@ -81,7 +81,11 @@ import {
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import { BugReportsDrawer } from './BugReportsDrawer';
-import { buildMistakeNotebook, computeMistakeSummary } from '../utils/mistakeNotebook';
+import {
+  buildMistakeNotebook,
+  computeMistakeSummary,
+  computeReasonMarksCost,
+} from '../utils/mistakeNotebook';
 import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
@@ -292,6 +296,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   >(null);
   const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [dailyRetryNonce, setDailyRetryNonce] = useState(0);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
@@ -375,6 +380,50 @@ export const Dashboard: React.FC<DashboardProps> = ({
     () => computeMistakeSummary(mistakeNotebookItems),
     [mistakeNotebookItems]
   );
+
+  const reasonMarksCost = useMemo(
+    () => computeReasonMarksCost(mistakeNotebookItems),
+    [mistakeNotebookItems]
+  );
+
+  const sillyMistakeCost = useMemo(
+    () => reasonMarksCost.find((r) => r.tag === 'Silly Mistake') ?? null,
+    [reasonMarksCost]
+  );
+
+  const dailyRetryPreview = useMemo(() => {
+    const drillable = mistakeNotebookItems.filter((item) => {
+      const q = item.question;
+      if (!q || !q.questionHtml?.trim()) return false;
+      if (!item.correctAnswer?.trim()) return false;
+      if (q.type === 'MCQ' || q.type === 'MSQ') {
+        return Array.isArray(q.options) && q.options.length >= 2;
+      }
+      return true;
+    });
+    const dueIds = new Set<string>();
+    const dueDrillable = drillable.filter((i) => {
+      if (i.mastered) return false;
+      const isDue = i.srs?.enabled ? i.srs.dueAt <= Date.now() : i.timesMissed > 0;
+      if (isDue) dueIds.add(i.metaId);
+      return isDue;
+    });
+    const dueCount = Math.min(10, dueDrillable.length);
+    const remaining = Math.max(0, 10 - dueCount);
+    const starredFillCount = Math.min(
+      remaining,
+      drillable.filter((i) => i.bookmarked && !dueIds.has(i.metaId)).length
+    );
+    const activeFillCount = Math.min(
+      Math.max(0, remaining - starredFillCount),
+      drillable.filter((i) => !i.mastered && i.timesMissed > 0 && !dueIds.has(i.metaId)).length
+    );
+    return {
+      dueCount,
+      starredFillCount,
+      totalCount: dueCount + starredFillCount + activeFillCount,
+    };
+  }, [mistakeNotebookItems]);
 
   const mistakeBadgeCount = userPrefs.mistakeSrsEnabled
     ? mistakeSummary.dueCount
@@ -649,6 +698,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <TestsView
             subView={testsSubView}
             papers={papers}
+            attempts={attempts}
             staticPyqCatalog={staticPyqCatalog}
             pyqCatalog={pyqCatalog}
             publicPapers={publicPapers}
@@ -722,6 +772,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     );
                   })}
                 </div>
+
+                {attempts.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setCompareModalOpen(true)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#DCE5F2] bg-white px-3.5 text-xs font-semibold text-[#1E3A8A] shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:border-[#93C5FD] hover:bg-[#EFF6FF] hover:shadow-xs whitespace-nowrap"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    Compare Attempts
+                  </button>
+                )}
 
                 {metrics.totalAttempts > 0 && (
                   <button
@@ -808,6 +869,126 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </p>
               </motion.div>
             </section>
+
+            {/* Quick Action: Daily Retry + Weekly Marks Gain Plan */}
+            {(dailyRetryPreview.totalCount > 0 ||
+              focusRecommendations.weakChapters.length > 0 ||
+              crossAnalytics.negativeLeak.totalMarksLost > 0) && (
+              <section
+                aria-label="Daily practice and weekly marks plan"
+                className="grid gap-3.5 lg:grid-cols-2"
+              >
+                {dailyRetryPreview.totalCount > 0 && (
+                  <div className="app-card flex flex-col justify-between gap-3 rounded-3xl border-[#BFDBFE] bg-gradient-to-br from-[#EFF6FF] to-white p-5">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        Daily Retry · Untimed
+                      </div>
+                      <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                        Quick {dailyRetryPreview.totalCount}-question refresh
+                      </h2>
+                      <p className="text-xs leading-relaxed text-[#475569]">
+                        {dailyRetryPreview.dueCount > 0
+                          ? `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}${
+                              dailyRetryPreview.starredFillCount > 0
+                                ? ` + ${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
+                                : ''
+                            }`
+                          : `${dailyRetryPreview.totalCount} saved or starred question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice`}
+                        {' · instant answer feedback.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMistakePrefilter('All');
+                          setMistakeChapterPrefilter('All');
+                          setMistakeStatusPrefilter('all');
+                          setBottomTab('mistakes');
+                          setDailyRetryNonce((n) => n + 1);
+                        }}
+                        className="inline-flex min-h-[40px] items-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1E3A8A] sm:text-sm"
+                      >
+                        <Zap className="h-4 w-4 fill-current" aria-hidden="true" />
+                        Start Daily Retry ({dailyRetryPreview.totalCount} Qs)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(focusRecommendations.weakChapters.length > 0 ||
+                  sillyMistakeCost !== null ||
+                  crossAnalytics.negativeLeak.totalMarksLost > 0) && (
+                  <div className="app-card flex flex-col justify-between gap-3 rounded-3xl p-5">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E]">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        Focus Plan
+                      </div>
+                      <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                        Where to gain the most marks next week
+                      </h2>
+                    </div>
+
+                    <div className="space-y-2">
+                      {focusRecommendations.weakChapters.slice(0, 3).map((ch) => {
+                        const potentialGap = Math.max(0, Math.round(ch.maxMarks - ch.score));
+                        return (
+                          <div
+                            key={ch.id}
+                            className="flex items-center justify-between gap-2 rounded-2xl border border-[#EEF2F8] bg-[#F8FAFC] px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-bold text-[#0F172A]">
+                                {ch.chapter}
+                              </p>
+                              <p className="text-[11px] text-[#64748B] tabular-nums">
+                                {ch.subject} · {Math.round(ch.accuracy)}% acc
+                                {potentialGap > 0 ? ` · up to +${potentialGap}m` : ''}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openMistakeLibrary({
+                                  subject: ch.subject,
+                                  chapter: ch.chapter,
+                                  status: 'all',
+                                })
+                              }
+                              className="shrink-0 rounded-xl border border-[#BFDBFE] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF] whitespace-nowrap"
+                            >
+                              Practice
+                            </button>
+                          </div>
+                        );
+                      })}
+
+                      {(sillyMistakeCost || crossAnalytics.negativeLeak.totalMarksLost > 0) && (
+                        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs">
+                          <span className="font-semibold text-[#991B1B]">
+                            {sillyMistakeCost
+                              ? `Silly mistakes cost −${sillyMistakeCost.marksLost} marks (${sillyMistakeCost.count} Qs)`
+                              : `Wrong answers lost −${crossAnalytics.negativeLeak.totalMarksLost} marks (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMistakeLibrary({ subject: 'All', chapter: 'All', status: 'wrong' })
+                            }
+                            className="shrink-0 font-bold text-[#DC2626] hover:underline whitespace-nowrap"
+                          >
+                            Fix
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* Overall Performance Dual-Line/Area Card */}
             <section className="app-card rounded-3xl p-5 sm:p-6">
@@ -1659,6 +1840,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onDismissSrsIntro={(dismissed) => onUpdatePrefs({ srsIntroDismissed: dismissed })}
               targetExamDate={userPrefs.targetExamDate}
               studentName={userPrefs.displayName}
+              autoStartDailyRetryNonce={dailyRetryNonce}
               onSaveMeta={onSaveMistakeMeta}
               onLaunchReattempt={onLaunchReattempt}
             />

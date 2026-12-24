@@ -10,11 +10,13 @@ import {
   Percent,
   Play,
   RefreshCw,
+  Search,
   Star,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
-import type { PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
+import type { ExamAttempt, PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
 import { computePaperMaxMarks, getPaperSubjects } from '../utils/scoring';
 
 export type TestsSubView = 'local' | 'cloud' | 'pyqs';
@@ -22,6 +24,7 @@ export type TestsSubView = 'local' | 'cloud' | 'pyqs';
 interface TestsViewProps {
   subView: TestsSubView;
   papers: TestPaper[];
+  attempts?: ExamAttempt[];
   staticPyqCatalog?: PyqCatalogEntry[];
   pyqCatalog: PyqCatalogEntry[];
   publicPapers?: PublicPaperEntry[];
@@ -100,6 +103,7 @@ function formatMarkingLabel(paper: TestPaper): string {
 export const TestsView: React.FC<TestsViewProps> = ({
   subView,
   papers,
+  attempts = [],
   staticPyqCatalog = [],
   pyqCatalog,
   publicPapers = [],
@@ -131,6 +135,39 @@ export const TestsView: React.FC<TestsViewProps> = ({
     [publicPapers]
   );
 
+  // Track papers completed in full CBT mock attempts only (exclude re-attempt & chapterwise mini-drills)
+  const fullAttemptLookup = useMemo(() => {
+    const ids = new Set<string>();
+    const titles = new Set<string>();
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    for (const a of attempts) {
+      const tid = (a.testId ?? '').toLowerCase();
+      if (tid.startsWith('reattempt-') || tid.startsWith('pyq2026-cw-')) continue;
+      if (tid) ids.add(tid);
+      if (a.paperTitle) {
+        const nt = norm(a.paperTitle);
+        if (nt) titles.add(nt);
+      }
+    }
+    return {
+      isAttempted: (candidateIds: Array<string | undefined>, title?: string) => {
+        for (const id of candidateIds) {
+          if (id && ids.has(id.toLowerCase())) return true;
+        }
+        if (title) {
+          const nt = norm(title);
+          if (nt && titles.has(nt)) return true;
+        }
+        return false;
+      },
+    };
+  }, [attempts]);
+
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>(pyqYears);
     for (const item of staticPyqCatalog) yearSet.add(item.year);
@@ -142,6 +179,10 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const [selectedYear, setSelectedYear] = useState<number>(availableYears[0] ?? 2026);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState<string>('All');
+  const [chapterFilter, setChapterFilter] = useState<string>('All');
+  const [notAttemptedOnly, setNotAttemptedOnly] = useState(false);
   const [chapSubject, setChapSubject] = useState<string>('Physics');
   const [chapTimed, setChapTimed] = useState(false);
 
@@ -257,10 +298,88 @@ export const TestsView: React.FC<TestsViewProps> = ({
     return out;
   }, [papers]);
 
+  const availableLocalSubjects = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of papers) {
+      for (const s of getPaperSubjects(p)) {
+        const clean = s.trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          out.push(clean);
+        }
+      }
+    }
+    return out;
+  }, [papers]);
+
+  const availableLocalChapters = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const targetSubj = subjectFilter.toLowerCase();
+    for (const p of papers) {
+      for (const q of p.questions) {
+        if (subjectFilter !== 'All' && (q.subject ?? '').trim().toLowerCase() !== targetSubj) {
+          continue;
+        }
+        const ch = (q.chapter ?? '').trim();
+        if (ch && !seen.has(ch.toLowerCase())) {
+          seen.add(ch.toLowerCase());
+          out.push(ch);
+        }
+      }
+    }
+    return out.sort((a, b) => a.localeCompare(b));
+  }, [papers, subjectFilter]);
+
   const filteredLocalPapers = useMemo(() => {
-    if (categoryFilter === 'All') return papers;
-    return papers.filter((p) => p.examType?.trim() === categoryFilter);
-  }, [papers, categoryFilter]);
+    const qLower = searchQuery.trim().toLowerCase();
+    const subjLower = subjectFilter.toLowerCase();
+    const chapLower = chapterFilter.toLowerCase();
+    return papers.filter((p) => {
+      if (categoryFilter !== 'All' && p.examType?.trim() !== categoryFilter) return false;
+      if (notAttemptedOnly && fullAttemptLookup.isAttempted([p.testId], p.title)) return false;
+      if (subjectFilter !== 'All') {
+        const hasSubj = getPaperSubjects(p).some((s) => s.trim().toLowerCase() === subjLower);
+        if (!hasSubj) return false;
+      }
+      if (chapterFilter !== 'All') {
+        const hasChap = p.questions.some(
+          (q) =>
+            (subjectFilter === 'All' || (q.subject ?? '').trim().toLowerCase() === subjLower) &&
+            (q.chapter ?? '').trim().toLowerCase() === chapLower
+        );
+        if (!hasChap) return false;
+      }
+      if (qLower) {
+        const haystack = [
+          p.title,
+          p.examType ?? '',
+          ...(p.tags ?? []),
+          ...getPaperSubjects(p),
+          ...p.questions.map((q) => q.chapter ?? ''),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(qLower)) return false;
+      }
+      return true;
+    });
+  }, [papers, categoryFilter, searchQuery, subjectFilter, chapterFilter, notAttemptedOnly, fullAttemptLookup]);
+
+  const filteredPublicMocks = useMemo(() => {
+    const qLower = searchQuery.trim().toLowerCase();
+    return visiblePublicMocks.filter((entry) => {
+      if (notAttemptedOnly && fullAttemptLookup.isAttempted([entry.id], entry.title)) {
+        return false;
+      }
+      if (qLower) {
+        const hay = `${entry.title} ${entry.badge} ${entry.shiftLabel ?? ''}`.toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
+      return true;
+    });
+  }, [visiblePublicMocks, searchQuery, notAttemptedOnly, fullAttemptLookup]);
 
   const yearPyqs = useMemo(() => {
     const seenIds = new Set<string>();
@@ -387,9 +506,23 @@ export const TestsView: React.FC<TestsViewProps> = ({
   }, [yearPyqs]);
 
   const groupedPyqs = useMemo(() => {
+    const qLower = searchQuery.trim().toLowerCase();
     const filtered = yearPyqs.filter((item) => {
-      if (sessionFilter === 'jan') return item.session === SESSION_JAN;
-      if (sessionFilter === 'apr') return item.session === SESSION_APR;
+      if (sessionFilter === 'jan' && item.session !== SESSION_JAN) return false;
+      if (sessionFilter === 'apr' && item.session !== SESSION_APR) return false;
+      if (
+        notAttemptedOnly &&
+        fullAttemptLookup.isAttempted(
+          [item.id, item.paper?.testId, item.publicEntry?.id],
+          item.title
+        )
+      ) {
+        return false;
+      }
+      if (qLower) {
+        const hay = `${item.title} ${item.shiftLabel} ${item.badge} ${item.session} ${item.year}`.toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
       return true;
     });
 
@@ -401,7 +534,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       }
     }
     return groups;
-  }, [yearPyqs, sessionFilter]);
+  }, [yearPyqs, sessionFilter, searchQuery, notAttemptedOnly, fullAttemptLookup]);
 
   if (subView === 'pyqs') {
     const hasAnyPyqs =
@@ -686,6 +819,46 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                aria-pressed={notAttemptedOnly}
+                onClick={() => setNotAttemptedOnly((v) => !v)}
+                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                  notAttemptedOnly
+                    ? 'border-[#16A34A] bg-[#ECFDF5] text-[#15803D]'
+                    : 'border-[#E6ECF5] bg-white text-[#475569] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Not attempted yet
+              </button>
+            </div>
+          )}
+
+          {yearPyqs.length > 0 && (
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search shift, session, or paper title..."
+                aria-label="Search PYQ papers"
+                className="w-full rounded-2xl border border-[#DCE5F2] bg-white py-2.5 pl-10 pr-9 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#475569]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -694,14 +867,27 @@ export const TestsView: React.FC<TestsViewProps> = ({
           <div className="app-card rounded-3xl p-8 text-center">
             <p className="text-sm font-semibold text-[#0F172A]">
               {hasAnyPyqs
-                ? `No papers for ${selectedYear}${sessionFilter === 'jan' ? ' (January Session)' : sessionFilter === 'apr' ? ' (April Session)' : ''} yet`
+                ? `No papers for ${selectedYear} match your current filters`
                 : 'No PYQ papers published yet'}
             </p>
             <p className="mt-1 text-xs text-[#64748B]">
               {hasAnyPyqs
-                ? 'Check back after developer updates or choose another filter above.'
+                ? 'Try clearing filters or choosing another year above.'
                 : 'Official shift papers published by the developer will appear here.'}
             </p>
+            {(searchQuery || notAttemptedOnly || sessionFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setNotAttemptedOnly(false);
+                  setSessionFilter('all');
+                }}
+                className="mt-3 rounded-full bg-[#EFF6FF] px-4 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#DBEAFE]"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-6">
@@ -717,7 +903,12 @@ export const TestsView: React.FC<TestsViewProps> = ({
                 </div>
 
                 <div className="space-y-3.5">
-                  {group.items.map((entry) => (
+                  {group.items.map((entry) => {
+                    const attempted = fullAttemptLookup.isAttempted(
+                      [entry.id, entry.paper?.testId, entry.publicEntry?.id],
+                      entry.title
+                    );
+                    return (
                     <article
                       key={entry.id}
                       className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
@@ -727,6 +918,12 @@ export const TestsView: React.FC<TestsViewProps> = ({
                           <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
                             {entry.badge}
                           </span>
+                          {attempted && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              Attempted
+                            </span>
+                          )}
                           {entry.shiftLabel && (
                             <span className="text-xs font-medium text-[#64748B] tabular-nums">
                               {entry.shiftLabel}
@@ -781,7 +978,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
                         )}
                       </button>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             ))}
@@ -807,26 +1005,87 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
         {/* Public Papers (From Developer) — visible to everyone, including Local-mode guests */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold text-[#0F172A]">
               Public Papers (From Developer)
             </h2>
             <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
-              {visiblePublicMocks.length} Available
+              {filteredPublicMocks.length} Available
             </span>
           </div>
 
-          {visiblePublicMocks.length === 0 ? (
+          {visiblePublicMocks.length > 0 && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search cloud mock papers..."
+                  aria-label="Search cloud mock papers"
+                  className="w-full rounded-2xl border border-[#DCE5F2] bg-white py-2 pl-10 pr-9 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#475569]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-pressed={notAttemptedOnly}
+                onClick={() => setNotAttemptedOnly((v) => !v)}
+                className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                  notAttemptedOnly
+                    ? 'border-[#16A34A] bg-[#ECFDF5] text-[#15803D]'
+                    : 'border-[#E6ECF5] bg-white text-[#475569] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Not attempted yet
+              </button>
+            </div>
+          )}
+
+          {filteredPublicMocks.length === 0 ? (
             <div className="app-card rounded-3xl p-6 text-center">
-              <p className="text-sm font-semibold text-[#0F172A]">No public mock series published yet</p>
-              <p className="mt-1 text-xs text-[#64748B]">
-                Developer-published mock tests will appear here automatically for everyone — no login needed.
+              <p className="text-sm font-semibold text-[#0F172A]">
+                {visiblePublicMocks.length === 0
+                  ? 'No public mock series published yet'
+                  : 'No cloud papers match your filters'}
               </p>
+              <p className="mt-1 text-xs text-[#64748B]">
+                {visiblePublicMocks.length === 0
+                  ? 'Developer-published mock tests will appear here automatically for everyone — no login needed.'
+                  : 'Clear the search or unattempted filter to view all published mocks.'}
+              </p>
+              {(searchQuery || notAttemptedOnly) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setNotAttemptedOnly(false);
+                  }}
+                  className="mt-3 rounded-full bg-[#EFF6FF] px-4 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#DBEAFE]"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
-              {visiblePublicMocks.map((entry) => {
+              {filteredPublicMocks.map((entry) => {
                 const isLoading = loadingPublicPaperId === entry.id;
+                const attempted = fullAttemptLookup.isAttempted([entry.id], entry.title);
                 return (
                   <article
                     key={entry.id}
@@ -837,6 +1096,12 @@ export const TestsView: React.FC<TestsViewProps> = ({
                         <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
                           {entry.badge}
                         </span>
+                        {attempted && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            Attempted
+                          </span>
+                        )}
                         {entry.isChunked && (
                           <span className="text-[11px] font-medium text-[#64748B]">
                             {(entry.sizeBytes / (1024 * 1024)).toFixed(1)} MB · Offline Cached on Start
@@ -982,33 +1247,134 @@ export const TestsView: React.FC<TestsViewProps> = ({
         </section>
       )}
 
-      {categories.length > 1 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter local papers">
-          {(['All', ...categories] as const).map((cat) => (
+      {papers.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search title, subject, or chapter..."
+                aria-label="Search local test papers"
+                className="w-full rounded-2xl border border-[#DCE5F2] bg-white py-2.5 pl-10 pr-9 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#475569]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {availableLocalChapters.length > 0 && (
+              <select
+                value={chapterFilter}
+                onChange={(e) => setChapterFilter(e.target.value)}
+                aria-label="Filter papers by chapter"
+                className="rounded-2xl border border-[#DCE5F2] bg-white px-3.5 py-2.5 text-sm font-medium text-[#334155] focus:border-[#2563EB] focus:outline-none sm:max-w-[230px]"
+              >
+                <option value="All">All Chapters</option>
+                {availableLocalChapters.map((ch) => (
+                  <option key={ch} value={ch}>
+                    {ch}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter local papers">
             <button
-              key={cat}
               type="button"
-              onClick={() => setCategoryFilter(cat)}
-              className={`min-h-[38px] shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                categoryFilter === cat
-                  ? 'bg-[#2563EB] text-white'
-                  : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+              aria-pressed={notAttemptedOnly}
+              onClick={() => setNotAttemptedOnly((v) => !v)}
+              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                notAttemptedOnly
+                  ? 'border-[#16A34A] bg-[#ECFDF5] text-[#15803D]'
+                  : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
               }`}
             >
-              {cat}
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Not attempted yet
             </button>
-          ))}
+
+            {availableLocalSubjects.length > 1 &&
+              (['All', ...availableLocalSubjects] as const).map((subj) => (
+                <button
+                  key={`subj-${subj}`}
+                  type="button"
+                  aria-pressed={subjectFilter === subj}
+                  onClick={() => {
+                    setSubjectFilter(subj);
+                    setChapterFilter('All');
+                  }}
+                  className={`min-h-[36px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    subjectFilter === subj
+                      ? 'bg-[#0F172A] text-white'
+                      : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                  }`}
+                >
+                  {subj === 'All' ? 'All Subjects' : subj}
+                </button>
+              ))}
+
+            {categories.length > 1 &&
+              (['All', ...categories] as const).map((cat) => (
+                <button
+                  key={`cat-${cat}`}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`min-h-[36px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    categoryFilter === cat
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                  }`}
+                >
+                  {cat === 'All' ? 'All Types' : cat}
+                </button>
+              ))}
+          </div>
         </div>
       )}
 
       {filteredLocalPapers.length === 0 ? (
         <div className="app-card rounded-3xl p-8 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">
-            {papers.length === 0 ? 'No local papers imported yet' : `No papers match "${categoryFilter}"`}
+            {papers.length === 0 ? 'No local papers imported yet' : 'No papers match your filters'}
           </p>
           <p className="mt-1 text-xs text-[#64748B]">
-            Tap Import in the top bar to upload a Test Paper (.json) file.
+            {papers.length === 0
+              ? 'Tap Import in the top bar to upload a Test Paper (.json) file.'
+              : 'Clear your search or filter chips to see all imported papers.'}
           </p>
+          {(searchQuery ||
+            subjectFilter !== 'All' ||
+            chapterFilter !== 'All' ||
+            categoryFilter !== 'All' ||
+            notAttemptedOnly) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSubjectFilter('All');
+                setChapterFilter('All');
+                setCategoryFilter('All');
+                setNotAttemptedOnly(false);
+              }}
+              className="mt-3 rounded-full bg-[#EFF6FF] px-4 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#DBEAFE]"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -1018,6 +1384,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
               paper.durationMinutes && paper.durationMinutes > 0
                 ? `${paper.durationMinutes} min`
                 : 'Untimed';
+            const attempted = fullAttemptLookup.isAttempted([paper.testId], paper.title);
             return (
               <article
                 key={paper.testId}
@@ -1028,6 +1395,12 @@ export const TestsView: React.FC<TestsViewProps> = ({
                     <span className="text-xs font-bold text-[#2563EB]">
                       {paper.examType || 'LOCAL PAPER'}
                     </span>
+                    {attempted && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-bold text-[#059669]">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        Attempted
+                      </span>
+                    )}
                     {subjects.length > 0 && (
                       <>
                         <span className="text-[#CBD5E1]" aria-hidden="true">·</span>

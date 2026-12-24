@@ -33,6 +33,7 @@ import {
   computeMistakeSummary,
   computeNextSrsState,
   computeReasonBreakdown,
+  computeReasonMarksCost,
   filterMistakeItems,
   formatSrsIntervalLabel,
   groupMistakesBySubjectChapter,
@@ -65,6 +66,7 @@ interface MistakeNotebookProps {
   initialStatus?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
   initialSearch?: string;
   studentName?: string;
+  autoStartDailyRetryNonce?: number;
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
 }
@@ -156,6 +158,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   initialStatus = 'all',
   initialSearch = '',
   studentName,
+  autoStartDailyRetryNonce = 0,
   onSaveMeta,
   onLaunchReattempt,
 }) => {
@@ -273,6 +276,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   const summary = useMemo(() => computeMistakeSummary(allItems, nowMs), [allItems, nowMs]);
   const reasonBreakdown = useMemo(() => computeReasonBreakdown(allItems), [allItems]);
+  const reasonMarksCost = useMemo(() => computeReasonMarksCost(allItems), [allItems]);
+  const reasonMarksCostMap = useMemo(() => {
+    const map = new Map<MistakeReasonTag, { count: number; marksLost: number }>();
+    for (const row of reasonMarksCost) map.set(row.tag, { count: row.count, marksLost: row.marksLost });
+    return map;
+  }, [reasonMarksCost]);
 
   // Base items scoped by view mode ('marked' vs 'mistakes')
   const modeScopedItems = useMemo(() => {
@@ -288,6 +297,48 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     () => allItems.filter((i) => isDueForSrs(i, nowMs)),
     [allItems, nowMs]
   );
+
+  const lastDailyRetryNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!autoStartDailyRetryNonce || autoStartDailyRetryNonce === lastDailyRetryNonceRef.current) {
+      return;
+    }
+    lastDailyRetryNonceRef.current = autoStartDailyRetryNonce;
+    const dueQueue = sortAndCapDueQueue(allDueItems.filter(isDrillableMistakeItem), 10, nowMs);
+    const chosen: MistakeNotebookItem[] = [...dueQueue];
+    const seen = new Set(chosen.map((i) => i.metaId));
+    if (chosen.length < 10) {
+      const starredFill = allItems.filter(
+        (i) => i.bookmarked && !seen.has(i.metaId) && isDrillableMistakeItem(i)
+      );
+      for (const s of starredFill) {
+        if (chosen.length >= 10) break;
+        chosen.push(s);
+        seen.add(s.metaId);
+      }
+    }
+    if (chosen.length < 10) {
+      const activeFill = allItems.filter(
+        (i) => !i.mastered && i.timesMissed > 0 && !seen.has(i.metaId) && isDrillableMistakeItem(i)
+      );
+      for (const m of activeFill) {
+        if (chosen.length >= 10) break;
+        chosen.push(m);
+        seen.add(m.metaId);
+      }
+    }
+    if (chosen.length > 0) {
+      setSrsMasteredToast(null);
+      setSrsSession({
+        title: `Daily Retry (${chosen.length} Q${chosen.length === 1 ? '' : 's'})`,
+        items: chosen,
+        index: 0,
+        selectedOption: '',
+        revealed: false,
+        reviewedCount: 0,
+      });
+    }
+  }, [autoStartDailyRetryNonce, allDueItems, allItems, nowMs]);
 
   const dueQueueItems = useMemo(
     () => sortAndCapDueQueue(allItems, srsDailyLimit, nowMs),
@@ -851,12 +902,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </div>
         )}
 
-        {/* Clickable Mistake Reason Breakdown Strip */}
+        {/* Clickable Mistake Reason Breakdown Strip (with Marks Cost) */}
         {(reasonBreakdown.length > 0 || reasonFilter !== 'All') && (
           <div className="space-y-1.5 border-t border-[#EEF2F8] pt-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
-                Top Mistake Reasons
+                Top Mistake Reasons · Marks Cost
               </p>
               {reasonFilter !== 'All' && (
                 <button
@@ -869,25 +920,44 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {reasonBreakdown.map(({ tag, count }) => {
-                const active = reasonFilter === tag;
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setReasonFilter(active ? 'All' : tag)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                        : 'border-[#DCE5F2] bg-[#F8FAFC] text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
-                    }`}
-                  >
-                    <span>{tag}:</span>
-                    <span className="font-mono tabular-nums">{count}</span>
-                  </button>
-                );
-              })}
+              {[...reasonBreakdown]
+                .sort(
+                  (a, b) =>
+                    (reasonMarksCostMap.get(b.tag)?.marksLost ?? 0) -
+                      (reasonMarksCostMap.get(a.tag)?.marksLost ?? 0) ||
+                    b.count - a.count
+                )
+                .map(({ tag, count }) => {
+                  const active = reasonFilter === tag;
+                  const lost = reasonMarksCostMap.get(tag)?.marksLost ?? 0;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setReasonFilter(active ? 'All' : tag)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                          : 'border-[#DCE5F2] bg-[#F8FAFC] text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
+                      }`}
+                    >
+                      <span>{tag}</span>
+                      <span className="font-mono tabular-nums opacity-80">({count})</span>
+                      {lost > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[#FEF2F2] text-[#DC2626]'
+                          }`}
+                        >
+                          −{lost}m
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
             </div>
           </div>
         )}

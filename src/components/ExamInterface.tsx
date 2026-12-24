@@ -1693,9 +1693,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const renderQuestionCard = () => (
     <div className="flex min-w-0 flex-1 flex-col">
       {/* Question Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-base font-bold text-slate-900 tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-3 py-2 sm:gap-2 sm:px-4 sm:py-3">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums sm:text-base">
             Q.{currentQuestion.qNo}
           </span>
           <span className="rounded bg-[#1E3A8A]/10 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
@@ -1820,7 +1820,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       </div>
 
       {/* Question Card Body */}
-      <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-5 sm:p-6">
+      <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-3 sm:p-5 lg:p-6">
         <MathContent
           html={currentQuestion.questionHtml}
           className={`min-w-0 ${fontMeta.stemClass}`}
@@ -1828,7 +1828,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
         {currentQuestion.type === 'MCQ' && (
           <div
-            className="mt-6 space-y-3 min-w-0"
+            className="mt-3.5 space-y-2 sm:mt-5 sm:space-y-2.5 lg:mt-6 lg:space-y-3 min-w-0"
             role="radiogroup"
             aria-label={`Options for Question ${currentQuestion.qNo}`}
           >
@@ -1842,14 +1842,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   role="radio"
                   aria-checked={selected}
                   onClick={() => selectMcqOption(optId)}
-                  className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
+                  className={`flex w-full min-w-0 items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors sm:gap-3.5 sm:p-3.5 lg:p-4 ${
                     selected
                       ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
                       : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                   }`}
                 >
                   <span
-                    className={`mt-0.5 flex h-7 min-w-7 px-1.5 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
+                    className={`mt-0.5 flex h-6 min-w-6 px-1 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold sm:h-7 sm:min-w-7 sm:px-1.5 ${
                       selected
                         ? 'bg-[#1E3A8A] text-white'
                         : 'border border-slate-300 bg-slate-100 text-slate-700'
@@ -1866,7 +1866,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
         {currentQuestion.type === 'MSQ' && (
           <div
-            className="mt-6 space-y-3 min-w-0"
+            className="mt-3.5 space-y-2 sm:mt-5 sm:space-y-2.5 lg:mt-6 lg:space-y-3 min-w-0"
             role="group"
             aria-label={`Multi-select options for Question ${currentQuestion.qNo}`}
           >
@@ -1883,7 +1883,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   role="checkbox"
                   aria-checked={selected}
                   onClick={() => toggleMsqOption(optId)}
-                  className={`flex w-full min-w-0 items-start gap-3.5 rounded-xl border p-4 text-left transition-colors ${
+                  className={`flex w-full min-w-0 items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors sm:gap-3.5 sm:p-3.5 lg:p-4 ${
                     selected
                       ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
                       : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
@@ -2211,7 +2211,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           className="exam-scroll-container flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-none"
         >
           <div
-            className={`exam-card-container mx-auto flex w-full min-w-0 flex-1 flex-col p-4 sm:p-6 ${
+            className={`exam-card-container mx-auto flex w-full min-w-0 flex-1 flex-col p-2.5 sm:p-4 lg:p-6 ${
               activePassage ? 'max-w-6xl' : 'max-w-4xl'
             }`}
           >
@@ -2295,35 +2295,41 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
 
           {/* Sticky Bottom Action Bar */}
-          <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white px-2.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-5 sm:py-3">
-            <div className="mx-auto grid max-w-4xl grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
+          <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-2 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-xs sm:px-5 sm:py-3">
+            <div className="mx-auto grid max-w-4xl grid-cols-[auto_auto_auto_1fr] items-center gap-1.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
               <button
                 type="button"
                 onClick={() => commitQuestionAction('clear', false)}
-                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                title="Clear Response"
+                className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
               >
-                Clear Response
+                <span className="sm:hidden">Clear</span>
+                <span className="hidden sm:inline">Clear Response</span>
               </button>
 
               <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save_and_mark', true)}
-                  className="min-h-[40px] rounded-lg bg-[#D97706] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  title="Save & Mark for Review"
+                  className="min-h-[38px] rounded-lg bg-[#D97706] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
-                  Save &amp; Mark
+                  <span className="sm:hidden">S&amp;M</span>
+                  <span className="hidden sm:inline">Save &amp; Mark</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('mark_for_review', true)}
-                  className="min-h-[40px] rounded-lg bg-[#2563EB] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  title="Mark for Review & Next"
+                  className="min-h-[38px] rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
-                  Mark &amp; Next
+                  <span className="sm:hidden">Mark</span>
+                  <span className="hidden sm:inline">Mark &amp; Next</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save', true)}
-                  className="min-h-[40px] rounded-lg bg-[#16A34A] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#15803D] sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[38px] rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#15803D] sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
                   Save &amp; Next
                 </button>
