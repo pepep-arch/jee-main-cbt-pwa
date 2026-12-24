@@ -896,7 +896,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               crossAnalytics.negativeLeak.totalMarksLost > 0) && (
               <section
                 aria-label="Daily practice and weekly marks plan"
-                className="grid gap-3.5 lg:grid-cols-2"
+                className="grid gap-3.5 md:grid-cols-2"
               >
                 {dailyRetryPreview.totalCount > 0 && (
                   <div className="app-card flex flex-col justify-between gap-3 rounded-3xl border-[#BFDBFE] bg-[#EFF6FF] p-5">

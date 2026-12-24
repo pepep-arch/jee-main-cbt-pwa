@@ -270,7 +270,8 @@ html[data-theme="warm"] .bg-\[\#F4F6F8\] {
 }
 
 html[data-theme="warm"] .bg-white,
-html[data-theme="warm"] .bg-white\/95 {
+html[data-theme="warm"] .bg-white\/95,
+html[data-theme="warm"] .bg-white\/70 {
   background-color: #FFFBF2 !important;
 }
 
@@ -286,6 +287,24 @@ html[data-theme="warm"] .bg-slate-200\/70 {
   background-color: #EDE3D0 !important;
 }
 
+html[data-theme="warm"] .bg-\[\#EFF6FF\],
+html[data-theme="warm"] .bg-\[\#DBEAFE\] {
+  background-color: #EBF1F8 !important;
+}
+
+html[data-theme="warm"] .bg-\[\#ECFDF5\] {
+  background-color: #E9F5EE !important;
+}
+
+html[data-theme="warm"] .bg-\[\#FFFBEB\],
+html[data-theme="warm"] .bg-\[\#FEF3C7\] {
+  background-color: #FBF0D9 !important;
+}
+
+html[data-theme="warm"] .bg-\[\#FEF2F2\] {
+  background-color: #FBEAEA !important;
+}
+
 html[data-theme="warm"] .border-\[\#E6ECF5\],
 html[data-theme="warm"] .border-\[\#EEF2F8\],
 html[data-theme="warm"] .border-\[\#DCE5F2\],
@@ -297,6 +316,22 @@ html[data-theme="warm"] .border-slate-100 {
 html[data-theme="warm"] .border-\[\#CBD5E1\],
 html[data-theme="warm"] .border-slate-300 {
   border-color: #D1BFA1 !important;
+}
+
+html[data-theme="warm"] .border-\[\#BFDBFE\] {
+  border-color: #BBD0E8 !important;
+}
+
+html[data-theme="warm"] .border-\[\#A7F3D0\] {
+  border-color: #A8D7BE !important;
+}
+
+html[data-theme="warm"] .border-\[\#FDE68A\] {
+  border-color: #E8CF93 !important;
+}
+
+html[data-theme="warm"] .border-\[\#FECACA\] {
+  border-color: #E5B9B9 !important;
 }
 
 html[data-theme="warm"] .text-\[\#0F172A\],
@@ -486,15 +521,38 @@ html[data-theme="dark"] .text-\[\#15803D\] {
 
 html[data-theme="dark"] .text-\[\#92400E\],
 html[data-theme="dark"] .text-\[\#B45309\],
-html[data-theme="dark"] .text-amber-700 {
+html[data-theme="dark"] .text-\[\#D97706\],
+html[data-theme="dark"] .text-amber-700,
+html[data-theme="dark"] .text-amber-800 {
   color: #FBBF24 !important;
 }
 
 html[data-theme="dark"] .text-\[\#991B1B\],
 html[data-theme="dark"] .text-\[\#9F1239\],
 html[data-theme="dark"] .text-\[\#DC2626\],
-html[data-theme="dark"] .text-\[\#E11D48\] {
+html[data-theme="dark"] .text-\[\#E11D48\],
+html[data-theme="dark"] .text-rose-700 {
   color: #F87171 !important;
+}
+
+html[data-theme="dark"] .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.16) !important;
+}
+
+html[data-theme="dark"] .bg-\[\#2563EB\]\/10 {
+  background-color: rgba(59, 130, 246, 0.22) !important;
+}
+
+html[data-theme="dark"] .bg-white\/70 {
+  background-color: #162032 !important;
+}
+
+html[data-theme="dark"] .ring-rose-200 {
+  --tw-ring-color: rgba(248, 113, 113, 0.4) !important;
+}
+
+html[data-theme="dark"] .ring-amber-200 {
+  --tw-ring-color: rgba(251, 191, 36, 0.4) !important;
 }
 
 /* Keep solid primary/blue buttons bright white text in Dark mode */
@@ -520,6 +578,8 @@ html[data-theme="dark"] textarea {
 html[data-theme="dark"] .hover\:bg-\[\#F8FAFC\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#F8FAFF\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#EFF6FF\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#DBEAFE\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#DBEAFE\]\/60:hover,
 html[data-theme="dark"] .hover\:bg-slate-50:hover {
   background-color: #1B2740 !important;
 }

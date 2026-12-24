@@ -254,14 +254,14 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
         </div>
       </div>
 
-      {/* Chapter checklist */}
-      <div className="space-y-2.5">
-        {visibleItems.length === 0 ? (
-          <div className="app-card rounded-3xl p-8 text-center text-sm text-[#64748B]">
-            No chapters match your search or filter.
-          </div>
-        ) : (
-          visibleItems.map((item) => {
+      {/* Chapter checklist — clean 2-column grid on iPad/tablet */}
+      {visibleItems.length === 0 ? (
+        <div className="app-card rounded-3xl p-8 text-center text-sm text-[#64748B]">
+          No chapters match your search or filter.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {visibleItems.map((item) => {
             const currentStatus = chapterStatusMap[item.key] ?? 'not_started';
             const accColor =
               item.accuracy === null
@@ -274,7 +274,7 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
             return (
               <div
                 key={item.key}
-                className="app-card flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
+                className="app-card flex flex-col justify-between gap-3 rounded-2xl p-4"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -307,7 +307,7 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
                 </div>
 
                 <div
-                  className="inline-flex shrink-0 flex-wrap items-center gap-1"
+                  className="grid grid-cols-3 gap-1.5"
                   role="group"
                   aria-label={`Status for ${item.chapter}`}
                 >
@@ -319,7 +319,7 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onChangeChapterStatus(item.key, opt.id)}
-                        className={`min-h-[34px] rounded-xl border px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        className={`min-h-[40px] rounded-xl border px-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
                           active
                             ? opt.activeClass
                             : 'border-[#EEF2F8] bg-white text-[#94A3B8] hover:border-[#CBD5E1] hover:text-[#475569]'
@@ -332,9 +332,9 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 };
