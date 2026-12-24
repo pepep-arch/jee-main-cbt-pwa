@@ -145,7 +145,9 @@ function readInitialTabFromUrl(): DashboardTab | undefined {
 }
 
 export default function App() {
-  const [initialDashboardTab] = useState<DashboardTab | undefined>(() => readInitialTabFromUrl());
+  const [initialDashboardTab, setInitialDashboardTab] = useState<DashboardTab | undefined>(() =>
+    readInitialTabFromUrl()
+  );
   const [userPrefs, setUserPrefs] = useState<UserPreferences>(() => loadUserPreferences());
   const [loading, setLoading] = useState(true);
   const [splashDone, setSplashDone] = useState(false);
@@ -212,7 +214,25 @@ export default function App() {
   authUserRef.current = authUser;
   const bgSyncTimerRef = useRef<number | null>(null);
   const bgSyncInFlightRef = useRef(false);
+  const bgSyncPromiseRef = useRef<Promise<void> | null>(null);
   const bgSyncDirtyRef = useRef(false);
+  const deletedDuringSyncRef = useRef<{
+    papers: Set<string>;
+    attempts: Set<string>;
+    analyses: Set<string>;
+    offlineAnalyses: Set<string>;
+  }>({
+    papers: new Set(),
+    attempts: new Set(),
+    analyses: new Set(),
+    offlineAnalyses: new Set(),
+  });
+
+  useEffect(() => {
+    if (!loading && view.name !== 'dashboard' && initialDashboardTab) {
+      setInitialDashboardTab(undefined);
+    }
+  }, [loading, view.name, initialDashboardTab]);
 
   const updatePrefs = useCallback((patch: Partial<UserPreferences>) => {
     setUserPrefs((prev) => {
@@ -587,7 +607,41 @@ export default function App() {
         const analysesToPush = local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId));
         const offlineToPush = local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id));
 
-        // 2. Push only new or locally-newer records & merged profile
+        const filterNotDeleted = (p: typeof pulled) => ({
+          papers: p.papers.filter((x) => !deletedDuringSyncRef.current.papers.has(x.testId)),
+          attempts: p.attempts.filter((x) => !deletedDuringSyncRef.current.attempts.has(x.attemptId)),
+          mistakeMeta: p.mistakeMeta,
+          analyses: p.analyses.filter((x) => !deletedDuringSyncRef.current.analyses.has(x.analysisId)),
+          offlineAnalyses: p.offlineAnalyses.filter(
+            (x) => !deletedDuringSyncRef.current.offlineAnalyses.has(x.id)
+          ),
+        });
+
+        const safePulled = filterNotDeleted(pulled);
+        const mergedCounts = {
+          paperCount: new Set([
+            ...local.papers.map((x) => x.testId),
+            ...safePulled.papers.map((x) => x.testId),
+          ]).size,
+          attemptCount: new Set([
+            ...local.attempts.map((x) => x.attemptId),
+            ...safePulled.attempts.map((x) => x.attemptId),
+          ]).size,
+          mistakeMetaCount: new Set([
+            ...local.mistakeMeta.map((x) => x.metaId),
+            ...safePulled.mistakeMeta.map((x) => x.metaId),
+          ]).size,
+          analysisCount: new Set([
+            ...local.analyses.map((x) => x.analysisId),
+            ...safePulled.analyses.map((x) => x.analysisId),
+          ]).size,
+          offlineAnalysisCount: new Set([
+            ...local.offlineAnalyses.map((x) => x.id),
+            ...safePulled.offlineAnalyses.map((x) => x.id),
+          ]).size,
+        };
+
+        // 2. Push only new or locally-newer records & merged profile with accurate TOTAL counts
         const pushRes = await pushLocalBackupToCloud({
           user: targetUser,
           papers: papersToPush,
@@ -601,10 +655,11 @@ export default function App() {
             storageMode: resolvedStorageMode,
             preferences: mergedPrefs,
           },
+          profileCounts: mergedCounts,
         });
 
         // 3. Merge cloud records into local IndexedDB (newest-edit-wins for attempts & mistakeMeta)
-        const merged = await mergeLocalRecords(pulled);
+        const merged = await mergeLocalRecords(filterNotDeleted(pulled));
 
         updatePrefs({
           ...mergedPrefs,
@@ -616,13 +671,28 @@ export default function App() {
         });
 
         await refreshAllFromDB();
+        const pushedTotal =
+          pushRes.papersSynced +
+          pushRes.attemptsSynced +
+          pushRes.mistakeMetaSynced +
+          pushRes.analysesSynced +
+          pushRes.offlineAnalysesSynced;
+        const pulledTotal =
+          merged.papersAdded +
+          merged.attemptsAdded +
+          merged.analysesAdded +
+          merged.mistakeMetaMerged +
+          merged.offlineAnalysesAdded;
         const skippedNote =
           pushRes.skippedOversized.length > 0
             ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
             : '';
         setFeedback({
           type: pushRes.skippedOversized.length > 0 ? 'warning' : 'success',
-          text: `Cloud backup synced: ${pushRes.papersSynced} papers, ${pushRes.attemptsSynced} attempts, ${pushRes.offlineAnalysesSynced} offline tests saved; ${merged.papersAdded + merged.attemptsAdded + merged.offlineAnalysesAdded} new pulled${skippedNote}.`,
+          text:
+            pushedTotal === 0 && pulledTotal === 0
+              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}.`
+              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}.`,
         });
       } catch (err) {
         setFeedback({
@@ -642,63 +712,119 @@ export default function App() {
     const curPrefs = userPrefsRef.current;
     if (!targetUser || curPrefs.storageMode !== 'cloud') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (bgSyncInFlightRef.current) {
+    if (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
       bgSyncDirtyRef.current = true;
+      await bgSyncPromiseRef.current;
       return;
     }
 
     bgSyncInFlightRef.current = true;
-    try {
-      const local = await refreshAllFromDB();
-      const pulled = await pullCloudBackupRecords(targetUser.uid);
-      const cloudPaperIds = new Set(pulled.papers.map((p) => p.testId));
-      const cloudAttemptMap = new Map(pulled.attempts.map((a) => [a.attemptId, a]));
-      const cloudMetaMap = new Map(pulled.mistakeMeta.map((m) => [m.metaId, m]));
-      const cloudAnalysisIds = new Set(pulled.analyses.map((an) => an.analysisId));
-      const cloudOfflineIds = new Set(pulled.offlineAnalyses.map((o) => o.id));
+    const task = (async () => {
+      try {
+        const local = await refreshAllFromDB();
+        const pulled = await pullCloudBackupRecords(targetUser.uid);
+        const cloudPaperIds = new Set(pulled.papers.map((p) => p.testId));
+        const cloudAttemptMap = new Map(pulled.attempts.map((a) => [a.attemptId, a]));
+        const cloudMetaMap = new Map(pulled.mistakeMeta.map((m) => [m.metaId, m]));
+        const cloudAnalysisIds = new Set(pulled.analyses.map((an) => an.analysisId));
+        const cloudOfflineIds = new Set(pulled.offlineAnalyses.map((o) => o.id));
 
-      await pushLocalBackupToCloud({
-        user: targetUser,
-        papers: local.papers.filter((p) => !cloudPaperIds.has(p.testId)),
-        attempts: local.attempts.filter((a) => {
-          const c = cloudAttemptMap.get(a.attemptId);
-          return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
-        }),
-        mistakeMeta: local.mistakeMeta.filter((m) => {
-          const c = cloudMetaMap.get(m.metaId);
-          return !c || m.updatedAt > c.updatedAt;
-        }),
-        analyses: local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId)),
-        offlineAnalyses: local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id)),
-        profile: {
-          displayName: curPrefs.displayName ?? targetUser.displayName ?? 'Student',
-          username: curPrefs.username,
-          storageMode: 'cloud',
-          preferences: curPrefs,
-        },
-      });
-      const merged = await mergeLocalRecords(pulled);
-      if (
-        merged.papersAdded +
-          merged.attemptsAdded +
-          merged.analysesAdded +
-          merged.mistakeMetaMerged +
-          merged.offlineAnalysesAdded >
-        0
-      ) {
-        await refreshAllFromDB();
+        const safePulled = {
+          papers: pulled.papers.filter((x) => !deletedDuringSyncRef.current.papers.has(x.testId)),
+          attempts: pulled.attempts.filter(
+            (x) => !deletedDuringSyncRef.current.attempts.has(x.attemptId)
+          ),
+          mistakeMeta: pulled.mistakeMeta,
+          analyses: pulled.analyses.filter(
+            (x) => !deletedDuringSyncRef.current.analyses.has(x.analysisId)
+          ),
+          offlineAnalyses: pulled.offlineAnalyses.filter(
+            (x) => !deletedDuringSyncRef.current.offlineAnalyses.has(x.id)
+          ),
+        };
+
+        const mergedCounts = {
+          paperCount: new Set([
+            ...local.papers.map((x) => x.testId),
+            ...safePulled.papers.map((x) => x.testId),
+          ]).size,
+          attemptCount: new Set([
+            ...local.attempts.map((x) => x.attemptId),
+            ...safePulled.attempts.map((x) => x.attemptId),
+          ]).size,
+          mistakeMetaCount: new Set([
+            ...local.mistakeMeta.map((x) => x.metaId),
+            ...safePulled.mistakeMeta.map((x) => x.metaId),
+          ]).size,
+          analysisCount: new Set([
+            ...local.analyses.map((x) => x.analysisId),
+            ...safePulled.analyses.map((x) => x.analysisId),
+          ]).size,
+          offlineAnalysisCount: new Set([
+            ...local.offlineAnalyses.map((x) => x.id),
+            ...safePulled.offlineAnalyses.map((x) => x.id),
+          ]).size,
+        };
+
+        await pushLocalBackupToCloud({
+          user: targetUser,
+          papers: local.papers.filter((p) => !cloudPaperIds.has(p.testId)),
+          attempts: local.attempts.filter((a) => {
+            const c = cloudAttemptMap.get(a.attemptId);
+            return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
+          }),
+          mistakeMeta: local.mistakeMeta.filter((m) => {
+            const c = cloudMetaMap.get(m.metaId);
+            return !c || m.updatedAt > c.updatedAt;
+          }),
+          analyses: local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId)),
+          offlineAnalyses: local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id)),
+          profile: {
+            displayName: curPrefs.displayName ?? targetUser.displayName ?? 'Student',
+            username: curPrefs.username,
+            storageMode: 'cloud',
+            preferences: curPrefs,
+          },
+          profileCounts: mergedCounts,
+        });
+        const merged = await mergeLocalRecords({
+          papers: pulled.papers.filter((x) => !deletedDuringSyncRef.current.papers.has(x.testId)),
+          attempts: pulled.attempts.filter(
+            (x) => !deletedDuringSyncRef.current.attempts.has(x.attemptId)
+          ),
+          mistakeMeta: pulled.mistakeMeta,
+          analyses: pulled.analyses.filter(
+            (x) => !deletedDuringSyncRef.current.analyses.has(x.analysisId)
+          ),
+          offlineAnalyses: pulled.offlineAnalyses.filter(
+            (x) => !deletedDuringSyncRef.current.offlineAnalyses.has(x.id)
+          ),
+        });
+        if (
+          merged.papersAdded +
+            merged.attemptsAdded +
+            merged.analysesAdded +
+            merged.mistakeMetaMerged +
+            merged.offlineAnalysesAdded >
+          0
+        ) {
+          await refreshAllFromDB();
+        }
+      } catch {
+        // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
+      } finally {
+        bgSyncInFlightRef.current = false;
+        bgSyncPromiseRef.current = null;
+        if (bgSyncDirtyRef.current) {
+          bgSyncDirtyRef.current = false;
+          window.setTimeout(() => {
+            void runSilentBackgroundSync();
+          }, 1200);
+        }
       }
-    } catch {
-      // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
-    } finally {
-      bgSyncInFlightRef.current = false;
-      if (bgSyncDirtyRef.current) {
-        bgSyncDirtyRef.current = false;
-        window.setTimeout(() => {
-          void runSilentBackgroundSync();
-        }, 1200);
-      }
-    }
+    })();
+    bgSyncPromiseRef.current = task;
+    await task;
   }, [refreshAllFromDB]);
 
   const scheduleBackgroundSync = useCallback(
@@ -766,12 +892,20 @@ export default function App() {
   }, [syncWithFirebase]);
 
   const handleCloudSignOut = useCallback(async () => {
-    await signOutFromBackup();
-    updatePrefs({ cloudSignedIn: false, storageMode: 'local' });
-    setFeedback({
-      type: 'success',
-      text: 'Signed out. Switched back to Local Device offline mode.',
-    });
+    try {
+      await signOutFromBackup();
+      updatePrefs({ cloudSignedIn: false, storageMode: 'local' });
+      setFeedback({
+        type: 'success',
+        text: 'Signed out. Switched back to Local Device offline mode.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: `Sign out failed: ${friendlyAuthError(err)}`,
+      });
+      throw err;
+    }
   }, [updatePrefs]);
 
   const handleSyncCloudNow = useCallback(async () => {
@@ -979,6 +1113,7 @@ export default function App() {
   };
 
   const handleDeleteOfflineAnalysis = async (id: string) => {
+    deletedDuringSyncRef.current.offlineAnalyses.add(id);
     await deleteOfflineAnalysis(id);
     const activeUser = authUserRef.current;
     if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
@@ -1271,8 +1406,15 @@ export default function App() {
       userPrefsRef.current.storageMode === 'cloud' &&
       (typeof navigator === 'undefined' || navigator.onLine !== false);
     if (shouldSyncBeforeReload) {
+      const waitForFullPostSubmitSync = async () => {
+        await runSilentBackgroundSync();
+        if (bgSyncDirtyRef.current) {
+          bgSyncDirtyRef.current = false;
+          await runSilentBackgroundSync();
+        }
+      };
       await Promise.race([
-        runSilentBackgroundSync(),
+        waitForFullPostSubmitSync(),
         new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
       ]);
     } else {
@@ -1282,6 +1424,7 @@ export default function App() {
   };
 
   const handleDeletePaper = async (testId: string) => {
+    deletedDuringSyncRef.current.papers.add(testId);
     await deletePaper(testId);
     const activeUser = authUserRef.current;
     if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
@@ -1292,6 +1435,12 @@ export default function App() {
   };
 
   const handleDeleteAttempt = async (attemptId: string) => {
+    deletedDuringSyncRef.current.attempts.add(attemptId);
+    for (const an of analyses) {
+      if (an.attemptId === attemptId) {
+        deletedDuringSyncRef.current.analyses.add(an.analysisId);
+      }
+    }
     await deleteAttempt(attemptId);
     const activeUser = authUserRef.current;
     if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
@@ -1361,7 +1510,7 @@ export default function App() {
     });
   };
 
-  const handleImportAnalysis = async (attemptId: string, file: File) => {
+  const handleImportAnalysis = async (attemptId: string, file: File): Promise<boolean> => {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -1391,11 +1540,13 @@ export default function App() {
           syncedRemarksCount > 0 ? ` · synced ${syncedRemarksCount} question notes to Mistakes.` : '.'
         }`,
       });
+      return true;
     } catch (err) {
       setFeedback({
         type: 'error',
         text: `Analysis import failed: ${err instanceof Error ? err.message : 'Invalid file.'}`,
       });
+      return false;
     }
   };
 

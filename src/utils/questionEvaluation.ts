@@ -17,10 +17,14 @@ export function sanitizeSavedAnswer(
   if (
     type !== 'TEXT' &&
     type !== 'MCQ' &&
-    type !== 'MSQ' &&
-    (INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed) || INCOMPLETE_EXPONENT_RE.test(trimmed))
+    type !== 'MSQ'
   ) {
-    return '';
+    if (INCOMPLETE_NUMERICAL_ANSWERS.has(trimmed) || INCOMPLETE_EXPONENT_RE.test(trimmed)) {
+      return '';
+    }
+    if (type === 'NUMERICAL' && !Number.isFinite(Number(trimmed))) {
+      return '';
+    }
   }
   return trimmed;
 }

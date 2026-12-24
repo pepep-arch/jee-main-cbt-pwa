@@ -90,8 +90,17 @@ export interface CloudPullResult {
 }
 
 function toSafeDocId(raw: string): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return (cleaned || 'record').slice(0, 128);
+  const cleaned = (raw.replace(/[^a-zA-Z0-9_-]/g, '_') || 'record');
+  if (cleaned.length <= 128) return cleaned;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  const suffix = `_${h1.toString(36)}${h2.toString(36)}`.slice(0, 14);
+  return `${cleaned.slice(0, 128 - suffix.length)}${suffix}`;
 }
 
 function toSafeUsername(raw: string): string {
@@ -400,6 +409,13 @@ export async function pushLocalBackupToCloud(params: {
     storageMode?: StorageMode;
     preferences?: Partial<UserPreferences>;
   };
+  profileCounts?: {
+    paperCount: number;
+    attemptCount: number;
+    mistakeMetaCount: number;
+    analysisCount: number;
+    offlineAnalysisCount: number;
+  };
   onProgress?: (label: string) => void;
 }): Promise<CloudPushResult> {
   const {
@@ -410,6 +426,7 @@ export async function pushLocalBackupToCloud(params: {
     analyses,
     offlineAnalyses = [],
     profile,
+    profileCounts,
     onProgress,
   } = params;
   const uid = user.uid;
@@ -691,11 +708,11 @@ export async function pushLocalBackupToCloud(params: {
       ...(profile?.preferences
         ? { preferences: compactPreferencesForCloud(profile.preferences) }
         : {}),
-      paperCount: papersSynced,
-      attemptCount: attemptsSynced,
-      mistakeMetaCount: mistakeMetaSynced,
-      analysisCount: analysesSynced,
-      offlineAnalysisCount: offlineAnalysesSynced,
+      paperCount: profileCounts?.paperCount ?? papersSynced,
+      attemptCount: profileCounts?.attemptCount ?? attemptsSynced,
+      mistakeMetaCount: profileCounts?.mistakeMetaCount ?? mistakeMetaSynced,
+      analysisCount: profileCounts?.analysisCount ?? analysesSynced,
+      offlineAnalysisCount: profileCounts?.offlineAnalysisCount ?? offlineAnalysesSynced,
       updatedAt: serverTimestamp(),
     };
     if (profileSnap.exists()) {

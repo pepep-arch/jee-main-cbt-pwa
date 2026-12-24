@@ -128,6 +128,8 @@ export default defineConfig(({ command }) => {
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
+            /^\/pyqs\//,
+            /\.json$/i,
             /^\/googlea38518705a27d11b\.html$/,
             /^\/robots\.txt$/,
             /^\/sitemap\.xml$/,

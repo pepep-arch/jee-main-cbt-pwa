@@ -268,9 +268,10 @@ export function evaluateExamAttempt(params: {
         subjectMap.set(q.subject, subjBucket);
       }
       subjBucket.activeTimeSeconds += Math.round(rt.activeTimeSeconds);
-      const list = subjBucket.sectionMarks.get(q.section) ?? [];
+      const normSec = q.section.trim().toLowerCase();
+      const list = subjBucket.sectionMarks.get(normSec) ?? [];
       list.push(rule.correct);
-      subjBucket.sectionMarks.set(q.section, list);
+      subjBucket.sectionMarks.set(normSec, list);
     }
 
     const selectedAnswer = sanitizeSavedAnswer(rt.selectedAnswer, q.type);
@@ -427,6 +428,7 @@ export function evaluateExamAttempt(params: {
     subjects: paperSubjects,
     startedAt: session.startedAt,
     submittedAt,
+    updatedAt: submittedAt,
     totalScore,
     maxMarks: computedPaperMaxMarks,
     accuracy,
@@ -470,7 +472,9 @@ export function computeSectionStats(attempt: ExamAttempt): SectionStats[] {
   >();
 
   for (const row of attempt.questionTelemetry) {
-    const key = hasSubjects ? `${row.subject}::${row.section}` : row.section;
+    const key = hasSubjects
+      ? `${row.subject.trim().toLowerCase()}::${row.section.trim().toLowerCase()}`
+      : row.section.trim().toLowerCase();
     let entry = grouped.get(key);
     if (!entry) {
       entry = {
