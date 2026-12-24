@@ -360,7 +360,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const timeSinkSummary = useMemo(
-    () => computeTimeSinkTraps(windowedAttempts),
+    () => computeTimeSinkTraps(windowedAttempts, { subjectAware: true }),
     [windowedAttempts]
   );
 

@@ -569,4 +569,67 @@ test('buildMistakeNotebook includes offline analysis errors and live-exam paper 
   assert.equal(paperItem?.bookmarked, true);
 });
 
+test('buildMistakeNotebook auto un-masters a question missed again in a newer attempt', () => {
+  const att1 = makeAttempt('a1', 1000, ['wrong', 'correct', 'correct']);
+  const att2 = makeAttempt('a2', 5000, ['wrong', 'correct', 'correct']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: false,
+      mastered: true,
+      note: '',
+      updatedAt: 2000,
+    },
+  ];
+  const items = buildMistakeNotebook([att1, att2], meta);
+  const q1 = items.find((i) => i.questionId === 'q1');
+  assert.ok(q1);
+  assert.equal(q1.mastered, false);
+});
+
+test('clampDueAtToExamDate stops clamping passed dates and keeps again rating due soon near exam', () => {
+  const DAY = 86_400_000;
+  const now = Date.UTC(2026, 5, 10);
+  const raw = now + 7 * DAY;
+  assert.equal(clampDueAtToExamDate(raw, '2026-01-10', now), raw);
+  const nearNow = Date.UTC(2026, 0, 1);
+  const nearAgain = clampDueAtToExamDate(nearNow + DAY, '2026-01-03', nearNow, 'again');
+  assert.equal(nearAgain, nearNow + 3_600_000);
+});
+
+test('buildReattemptPaper links questions via originMetaId and buildMistakeNotebook updates original without duplicating', () => {
+  const att1 = makeAttempt('a1', 1000, ['wrong', 'correct', 'correct']);
+  const items1 = buildMistakeNotebook([att1], []);
+  const drillPaper = buildReattemptPaper({
+    items: [items1[0]],
+    title: 'Reattempt Drill',
+    durationMinutes: 5,
+    nowMs: 3000,
+  });
+  assert.equal(drillPaper.questions[0].originMetaId, items1[0].metaId);
+  const drillAttempt: ExamAttempt = {
+    ...makeAttempt('a-drill', 4000, ['correct', 'correct', 'correct']),
+    testId: drillPaper.testId,
+    paperTitle: drillPaper.title,
+    paperSnapshot: drillPaper,
+    questionTelemetry: [
+      {
+        ...att1.questionTelemetry[0],
+        questionId: drillPaper.questions[0].id,
+        qNo: 1,
+        status: 'correct',
+        marks: 4,
+      },
+    ],
+  };
+  const items2 = buildMistakeNotebook([att1, drillAttempt], []);
+  assert.equal(items2.length, 1);
+  assert.equal(items2[0].metaId, items1[0].metaId);
+  assert.equal(items2[0].latestStatus, 'correct');
+  assert.equal(items2[0].timesCorrectAfterMiss, 1);
+  assert.equal(items2[0].paperTitle, att1.paperTitle);
+});
+
 

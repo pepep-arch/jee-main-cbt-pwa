@@ -64,19 +64,43 @@ export function filterAttemptsForAnalysis(attempts: ExamAttempt[]): ExamAttempt[
   return attempts.filter((attempt) => attempt.includeInAnalysis !== false);
 }
 
+function canonicalInsightSubject(raw: string): string {
+  const low = raw.trim().toLowerCase();
+  if (low === 'maths' || low === 'math' || low === 'mathematics') return 'mathematics';
+  if (low === 'phy' || low === 'physics') return 'physics';
+  if (low === 'chem' || low === 'chemistry') return 'chemistry';
+  return low;
+}
+
 /**
- * Finds questions where more than `thresholdSeconds` (default 150s) was spent,
- * yet the outcome was `wrong` or `unattempted`.
+ * Returns realistic JEE Main per-question time-sink thresholds by subject.
+ */
+export function getSubjectTimeSinkThresholdSec(subject: string): number {
+  const key = canonicalInsightSubject(subject || '');
+  if (key === 'chemistry') return 90;
+  if (key === 'mathematics') return 210;
+  if (key === 'physics') return 150;
+  return DEFAULT_TIME_SINK_THRESHOLD_SEC;
+}
+
+/**
+ * Finds questions where more than `thresholdSeconds` (or subject-aware threshold when enabled)
+ * was spent, yet the outcome was `wrong` or `unattempted`.
  */
 export function computeTimeSinkTraps(
   attempts: ExamAttempt[],
   options?: {
     thresholdSeconds?: number;
     subject?: string;
+    subjectAware?: boolean;
   }
 ): TimeSinkTrapSummary {
-  const thresholdSeconds = options?.thresholdSeconds ?? DEFAULT_TIME_SINK_THRESHOLD_SEC;
+  const explicitThreshold = options?.thresholdSeconds;
+  const useSubjectAware = Boolean(options?.subjectAware && explicitThreshold === undefined);
+  const thresholdSeconds = explicitThreshold ?? DEFAULT_TIME_SINK_THRESHOLD_SEC;
   const subjectFilter = options?.subject?.trim();
+  const subjectFilterKey =
+    subjectFilter && subjectFilter !== 'All' ? canonicalInsightSubject(subjectFilter) : null;
   const included = filterAttemptsForAnalysis(attempts);
 
   const items: TimeSinkTrapItem[] = [];
@@ -86,8 +110,13 @@ export function computeTimeSinkTraps(
   for (const attempt of included) {
     for (const row of attempt.questionTelemetry) {
       if (row.status !== 'wrong' && row.status !== 'unattempted') continue;
-      if (subjectFilter && subjectFilter !== 'All' && row.subject !== subjectFilter) continue;
-      if (row.activeTimeSeconds <= thresholdSeconds) continue;
+      if (subjectFilterKey && canonicalInsightSubject(row.subject || '') !== subjectFilterKey) {
+        continue;
+      }
+      const rowThreshold = useSubjectAware
+        ? getSubjectTimeSinkThresholdSec(row.subject || '')
+        : thresholdSeconds;
+      if (row.activeTimeSeconds <= rowThreshold) continue;
 
       const maxMarks = typeof row.maxMarks === 'number' && row.maxMarks > 0 ? row.maxMarks : 4;
       // Recoverable marks: full marks if unattempted, or full marks + negated penalty if wrong

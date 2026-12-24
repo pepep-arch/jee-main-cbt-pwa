@@ -1130,6 +1130,13 @@ function scorePriority(params: {
   if (accuracyDelta !== null && accuracyDelta <= -10) {
     score += 8;
   }
+  // Confidence weighting: avoid letting 1–2 question rare topics outrank high-weightage chapters.
+  const totalSeen = attempted + unattempted;
+  if (totalSeen === 1) {
+    score *= 0.6;
+  } else if (totalSeen === 2) {
+    score *= 0.8;
+  }
   return Math.max(1, Math.min(100, Math.round(score)));
 }
 

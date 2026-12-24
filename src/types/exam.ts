@@ -95,6 +95,9 @@ export interface Question {
   marks?: number;
   negativeMarks?: number;
   solutionHtml: string;
+  originMetaId?: string;
+  originTestId?: string;
+  originQuestionId?: string;
 }
 
 export interface RawSectionRule {
@@ -659,10 +662,14 @@ export interface UserPreferences {
   srsDailyLimit?: SrsDailyLimit;
   srsIntroDismissed?: boolean;
   themeMode?: ThemeMode;
+  chapterStatusMap?: Record<string, SyllabusChapterStatus>;
+  dailyRetryGoal?: number;
   hasCompletedOnboarding: boolean;
   hasUsedSampleTemplates: boolean;
   readNotificationIds: string[];
 }
+
+export type SyllabusChapterStatus = 'not_started' | 'revising' | 'confident';
 
 export type ThemeMode = 'light' | 'dark' | 'system' | 'warm';
 

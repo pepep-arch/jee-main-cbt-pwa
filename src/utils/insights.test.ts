@@ -244,3 +244,22 @@ test('computeSubjectOrderInsights groups sequences and respects includeInAnalysi
   assert.equal(insights.bestRow?.avgScore, 190);
   assert.equal(insights.bestRow?.attemptCount, 2);
 });
+
+test('computeTimeSinkTraps supports subject-aware thresholds and case/alias-insensitive filtering', () => {
+  const att = makeAttempt({
+    attemptId: 'sa-1',
+    questionTelemetry: [
+      makeQ({ questionId: 'chem-trap', subject: 'Chemistry', status: 'wrong', activeTimeSeconds: 110 }),
+      makeQ({ questionId: 'math-ok', subject: 'Mathematics', status: 'wrong', activeTimeSeconds: 185 }),
+      makeQ({ questionId: 'math-trap', subject: 'Maths', status: 'wrong', activeTimeSeconds: 225 }),
+    ],
+  });
+  const res = computeTimeSinkTraps([att], { subjectAware: true });
+  assert.deepEqual(
+    res.items.map((i) => i.questionId).sort(),
+    ['chem-trap', 'math-trap']
+  );
+  const mathOnly = computeTimeSinkTraps([att], { subject: 'Mathematics', subjectAware: true });
+  assert.equal(mathOnly.trapCount, 1);
+  assert.equal(mathOnly.items[0].questionId, 'math-trap');
+});

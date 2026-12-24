@@ -310,6 +310,11 @@ export const TestsView: React.FC<TestsViewProps> = ({
         markingScheme: resolvedRule,
         marks: resolvedRule.correct,
         negativeMarks: resolvedRule.wrong,
+        originMetaId: `${row.paper.testId}__${row.question.id}`
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .slice(0, 120),
+        originTestId: row.paper.testId,
+        originQuestionId: row.question.id,
       };
     });
     const baseScheme = rows[0].paper.markingScheme;

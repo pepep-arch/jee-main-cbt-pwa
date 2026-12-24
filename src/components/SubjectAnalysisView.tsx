@@ -92,7 +92,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
   const subjectTraps = useMemo(
     () =>
       active
-        ? computeTimeSinkTraps(attempts, { subject: active.subject })
+        ? computeTimeSinkTraps(attempts, { subject: active.subject, subjectAware: true })
         : { thresholdSeconds: 150, trapCount: 0, totalSecondsLost: 0, totalMinutesLost: 0, estimatedRecoverableMarks: 0, items: [] },
     [attempts, active]
   );

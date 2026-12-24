@@ -188,13 +188,20 @@ function parseTargetExamDateMs(targetExamDate?: string): number | null {
 export function clampDueAtToExamDate(
   dueAtMs: number,
   targetExamDate: string | undefined,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  rating?: MistakeSrsRating
 ): number {
   const examDateMs = parseTargetExamDateMs(targetExamDate);
   if (examDateMs === null) return dueAtMs;
 
+  // If the exam date has already passed, do not trap reviews in a perpetual tomorrow loop.
+  if (examDateMs <= nowMs) return dueAtMs;
+
   const bufferMs = SRS_EXAM_BUFFER_DAYS * DAY_MS;
   if (examDateMs - nowMs <= bufferMs) {
+    if (rating === 'again') {
+      return Math.min(dueAtMs, nowMs + 3_600_000);
+    }
     return nowMs + DAY_MS;
   }
 
@@ -308,7 +315,7 @@ export function computeNextSrsState(
     intervalDays,
     easeFactor,
     reps,
-    dueAt: clampDueAtToExamDate(rawDueAt, targetExamDate, nowMs),
+    dueAt: clampDueAtToExamDate(rawDueAt, targetExamDate, nowMs, rating),
     lastReviewedAt: nowMs,
   };
 }
@@ -557,7 +564,13 @@ export function buildMistakeNotebook(
       const fullQ = qLookup.get(row.questionId);
       if (!fullQ) continue;
 
-      const metaId = buildMistakeMetaId(attempt.testId, row.questionId);
+      const originMetaId =
+        fullQ.originMetaId ||
+        (fullQ.originTestId && fullQ.originQuestionId
+          ? buildMistakeMetaId(fullQ.originTestId, fullQ.originQuestionId)
+          : undefined);
+      const isLinkedDrillRow = Boolean(originMetaId);
+      const metaId = originMetaId ?? buildMistakeMetaId(attempt.testId, row.questionId);
       const savedMeta = metaMap.get(metaId);
       const isMiss =
         row.status === 'wrong' || row.status === 'unattempted' || row.status === 'partial';
@@ -575,10 +588,10 @@ export function buildMistakeNotebook(
         if (!isMiss && !hasUserMeta) continue;
         acc = {
           metaId,
-          testId: attempt.testId,
-          paperTitle: attempt.paperTitle,
+          testId: fullQ.originTestId ?? attempt.testId,
+          paperTitle: fullQ.sourceTag || attempt.paperTitle,
           source: 'cbt',
-          questionId: row.questionId,
+          questionId: fullQ.originQuestionId ?? row.questionId,
           qNo: row.qNo,
           subject: row.subject || fullQ.subject || 'General',
           section: row.section || fullQ.section || 'A',
@@ -610,10 +623,12 @@ export function buildMistakeNotebook(
       acc.correctAnswer = row.correctAnswer;
       acc.lastAttemptId = attempt.attemptId;
       acc.lastAttemptAt = attempt.submittedAt;
-      acc.question = fullQ;
-      acc.sourcePaper = attempt.paperSnapshot;
-      acc.paperTitle = attempt.paperTitle;
-      acc.qNo = row.qNo;
+      if (!isLinkedDrillRow) {
+        acc.question = fullQ;
+        acc.sourcePaper = attempt.paperSnapshot;
+        acc.paperTitle = attempt.paperTitle;
+        acc.qNo = row.qNo;
+      }
       acc.chapter = row.chapter || fullQ.chapter || acc.chapter;
       acc.topic = row.topic || fullQ.topic || acc.topic;
 
@@ -752,6 +767,14 @@ export function buildMistakeNotebook(
     const saved = metaMap.get(acc.metaId);
     const timesMissed = acc.timesWrong + acc.timesSkipped + acc.timesPartial;
     const remark = saved ? getEffectiveRemark(saved) : acc.inlineRemark || '';
+    const latestIsMiss =
+      acc.latestStatus === 'wrong' ||
+      acc.latestStatus === 'unattempted' ||
+      acc.latestStatus === 'partial';
+    const remissedAfterMastery = Boolean(
+      saved?.mastered && latestIsMiss && acc.lastAttemptAt > (saved.updatedAt || 0)
+    );
+    const effectiveMastered = Boolean(saved?.mastered && !remissedAfterMastery);
     items.push({
       metaId: acc.metaId,
       testId: acc.testId,
@@ -776,7 +799,7 @@ export function buildMistakeNotebook(
       timesCorrectAfterMiss: acc.timesCorrectAfterMiss,
       avgTimeSeconds: acc.timesSeen > 0 ? Math.round(acc.totalTimeSeconds / acc.timesSeen) : 0,
       bookmarked: Boolean(saved?.bookmarked ?? acc.inlineBookmarked),
-      mastered: Boolean(saved?.mastered),
+      mastered: effectiveMastered,
       note: saved?.note ?? remark,
       reasonTag: saved ? saved.reasonTag : acc.inlineReasonTag,
       remark,
@@ -784,9 +807,7 @@ export function buildMistakeNotebook(
         saved?.srs &&
         saved.srs.enabled &&
         acc.lastAttemptAt > saved.srs.lastReviewedAt &&
-        (acc.latestStatus === 'wrong' ||
-          acc.latestStatus === 'unattempted' ||
-          acc.latestStatus === 'partial')
+        latestIsMiss
           ? {
               ...saved.srs,
               reps: 0,
@@ -1154,6 +1175,9 @@ export function buildReattemptPaper(params: {
       markingScheme: resolvedRule,
       marks: resolvedRule.correct,
       negativeMarks: resolvedRule.wrong,
+      originMetaId: item.metaId,
+      originTestId: item.testId,
+      originQuestionId: item.questionId,
       ...(passageFromPaper ? { passageHtml: passageFromPaper, passageId: undefined } : {}),
     };
 
