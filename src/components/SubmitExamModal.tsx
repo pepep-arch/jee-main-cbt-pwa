@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { Question, QuestionRuntimeState, TestPaper } from '../types/exam';
 import { getPaperSubjects } from '../utils/scoring';
@@ -80,6 +80,14 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
     }),
     { total: 0, answered: 0, notAnswered: 0, marked: 0, ansAndMark: 0, notVisited: 0 }
   );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onReturn();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onReturn]);
 
   if (typeof document === 'undefined') return null;
 

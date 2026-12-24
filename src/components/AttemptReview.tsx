@@ -77,7 +77,7 @@ interface AttemptReviewProps {
   ) => Promise<void>;
   onBackToDashboard: () => void;
   onExportResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
-  onImportAnalysis: (attemptId: string, file: File) => Promise<void>;
+  onImportAnalysis: (attemptId: string, file: File) => Promise<boolean | void>;
   onOpenBugReport?: (ctx: {
     testId: string;
     paperTitle: string;
@@ -505,8 +505,8 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
           const file = e.target.files?.[0];
           e.target.value = '';
           if (file) {
-            await onImportAnalysis(attempt.attemptId, file);
-            setActiveView('analysis');
+            const ok = await onImportAnalysis(attempt.attemptId, file);
+            if (ok !== false) setActiveView('analysis');
           }
         }}
       />
@@ -575,6 +575,10 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 setExportingPdf(true);
                 try {
                   await exportAttemptPdfReport(attempt);
+                } catch (err) {
+                  window.alert(
+                    `PDF export failed: ${err instanceof Error ? err.message : 'Please try again.'}`
+                  );
                 } finally {
                   setExportingPdf(false);
                 }

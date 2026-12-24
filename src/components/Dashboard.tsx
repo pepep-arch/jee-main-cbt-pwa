@@ -181,7 +181,7 @@ interface DashboardProps {
   onDeletePaper: (testId: string) => void;
   onReviewAttempt: (attempt: ExamAttempt) => void;
   onExportAttemptResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
-  onImportAnalysisForAttempt: (attemptId: string, file: File) => Promise<void>;
+  onImportAnalysisForAttempt: (attemptId: string, file: File) => Promise<boolean | void>;
   onDeleteAttempt: (attemptId: string) => void;
   onDownloadSampleTest: () => void;
   onDownloadSampleAnalysis: () => void;

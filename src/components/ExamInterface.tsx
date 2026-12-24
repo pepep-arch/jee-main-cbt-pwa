@@ -299,6 +299,63 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     [persistNow]
   );
 
+  const applyDraftCommitForPreview = useCallback(
+    (base: InProgressExam, rawDraft: string): InProgressExam => {
+      const currentQ = paper.questions[base.currentQuestionIndex];
+      if (!currentQ || isQuestionLocked(currentQ)) return base;
+      const draftClean = sanitizeSavedAnswer(rawDraft, currentQ.type);
+      const existingState = base.questionStates[currentQ.id];
+      if (
+        !draftClean ||
+        !existingState ||
+        sanitizeSavedAnswer(existingState.selectedAnswer, currentQ.type) === draftClean
+      ) {
+        return base;
+      }
+      const secRule = getSectionRule(paper.sections, currentQ.subject, currentQ.section);
+      const alreadyAnswered =
+        existingState.status === 'answered' || existingState.status === 'answered_and_marked';
+      if (secRule?.maxAttempt && !alreadyAnswered) {
+        const secSubjLower = currentQ.subject.trim().toLowerCase();
+        const secNameLower = currentQ.section.trim().toLowerCase();
+        const count = paper.questions.reduce((acc, q) => {
+          if (
+            q.id === currentQ.id ||
+            q.subject.trim().toLowerCase() !== secSubjLower ||
+            q.section.trim().toLowerCase() !== secNameLower
+          ) {
+            return acc;
+          }
+          const st = base.questionStates[q.id];
+          return st && (st.status === 'answered' || st.status === 'answered_and_marked')
+            ? acc + 1
+            : acc;
+        }, 0);
+        if (count >= secRule.maxAttempt) {
+          return base;
+        }
+      }
+      const keepMarked =
+        existingState.status === 'marked_for_review' ||
+        existingState.status === 'answered_and_marked' ||
+        Boolean(existingState.markedForReview);
+      const nextMeta = computeNextPaletteStatus('save', true, existingState.status);
+      return {
+        ...base,
+        questionStates: {
+          ...base.questionStates,
+          [currentQ.id]: {
+            ...existingState,
+            selectedAnswer: draftClean,
+            status: keepMarked ? 'answered_and_marked' : nextMeta.status,
+            markedForReview: keepMarked ? true : nextMeta.markedForReview,
+          },
+        },
+      };
+    },
+    [isQuestionLocked, paper.questions, paper.sections]
+  );
+
   const finalizeSubmit = useCallback(
     (
       autoSubmitted: boolean,
@@ -334,37 +391,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const atSec = getElapsedSec(now);
       const currentQ = paper.questions[sessionRef.current.currentQuestionIndex];
       const baseSnap = buildMergedSessionSnapshot(sessionRef.current, now);
-      let snap = baseSnap;
+      const snap = applyDraftCommitForPreview(baseSnap, draftAnswerRef.current);
       if (currentQ) {
-        const draftClean = sanitizeSavedAnswer(draftAnswerRef.current, currentQ.type);
-        const existingState = baseSnap.questionStates[currentQ.id];
-        if (
-          draftClean.length > 0 &&
-          existingState &&
-          sanitizeSavedAnswer(existingState.selectedAnswer, currentQ.type) !== draftClean
-        ) {
-          const nextMeta = computeNextPaletteStatus('save', true, existingState.status);
-          snap = {
-            ...baseSnap,
-            questionStates: {
-              ...baseSnap.questionStates,
-              [currentQ.id]: {
-                ...existingState,
-                selectedAnswer: draftClean,
-                status:
-                  existingState.status === 'marked_for_review' ||
-                  existingState.status === 'answered_and_marked'
-                    ? 'answered_and_marked'
-                    : nextMeta.status,
-                markedForReview:
-                  existingState.status === 'marked_for_review' ||
-                  existingState.status === 'answered_and_marked'
-                    ? true
-                    : nextMeta.markedForReview,
-              },
-            },
-          };
-        }
         const committedVal =
           sanitizeSavedAnswer(
             snap.questionStates[currentQ.id]?.selectedAnswer,
@@ -392,7 +420,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       onExamSubmitted(attempt);
     },
-    [buildMergedSessionSnapshot, getElapsedSec, onExamSubmitted, paper]
+    [applyDraftCommitForPreview, buildMergedSessionSnapshot, getElapsedSec, onExamSubmitted, paper]
   );
 
   const handleTimerExpire = useCallback(() => {
@@ -410,35 +438,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   }, [finalizeSubmit, isUntimed]);
 
   const openSubmitModal = useCallback(() => {
-    applySessionUpdate((prev) => {
-      const merged = buildMergedSessionSnapshot(prev, Date.now());
-      const currentQ = paper.questions[merged.currentQuestionIndex];
-      if (!currentQ) return merged;
-      const draftClean = sanitizeSavedAnswer(draftAnswerRef.current, currentQ.type);
-      const prevSt = merged.questionStates[currentQ.id];
-      if (
-        draftClean.length > 0 &&
-        prevSt &&
-        sanitizeSavedAnswer(prevSt.selectedAnswer, currentQ.type) !== draftClean
-      ) {
-        const nextMeta = computeNextPaletteStatus('save', true, prevSt.status);
-        return {
-          ...merged,
-          questionStates: {
-            ...merged.questionStates,
-            [currentQ.id]: {
-              ...prevSt,
-              selectedAnswer: draftClean,
-              status: nextMeta.status,
-              markedForReview: nextMeta.markedForReview,
-            },
-          },
-        };
-      }
-      return merged;
-    }, true);
+    // Only merge timing snapshot — unsaved draft is previewed inside SubmitExamModal without mutating state on Cancel
+    applySessionUpdate((prev) => buildMergedSessionSnapshot(prev, Date.now()), true);
     setShowSubmitModal(true);
-  }, [applySessionUpdate, buildMergedSessionSnapshot, paper.questions]);
+  }, [applySessionUpdate, buildMergedSessionSnapshot]);
 
   useEffect(() => {
     mainScrollRef.current?.scrollTo({
@@ -1385,7 +1388,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       showSubmitModal ||
       mobileDrawerOpen ||
       shortcutsOpen ||
-      calcOpen ||
+      calcOpen && !calcMinimized ||
       scratchpadOpen ||
       isPaused,
     calculatorEnabled: Boolean(session.allowCalculator ?? paper.allowCalculator),
@@ -1956,7 +1959,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:gap-2">
             {activeSectionRemaining !== null && !isUntimed && (
               <span
                 className={`inline-flex rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tabular-nums sm:px-2.5 sm:py-1.5 sm:text-xs ${
@@ -2296,12 +2299,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
           {/* Sticky Bottom Action Bar */}
           <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-2 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-xs sm:px-5 sm:py-3">
-            <div className="mx-auto grid max-w-4xl grid-cols-[auto_auto_auto_1fr] items-center gap-1.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
+            <div className="mx-auto grid max-w-4xl grid-cols-[auto_auto_auto_minmax(0,1fr)] items-center gap-1.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
               <button
                 type="button"
                 onClick={() => commitQuestionAction('clear', false)}
                 title="Clear Response"
-                className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
               >
                 <span className="sm:hidden">Clear</span>
                 <span className="hidden sm:inline">Clear Response</span>
@@ -2312,16 +2315,16 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   type="button"
                   onClick={() => commitQuestionAction('save_and_mark', true)}
                   title="Save & Mark for Review"
-                  className="min-h-[38px] rounded-lg bg-[#D97706] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[42px] rounded-lg bg-[#D97706] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
-                  <span className="sm:hidden">S&amp;M</span>
+                  <span className="sm:hidden">Save*</span>
                   <span className="hidden sm:inline">Save &amp; Mark</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('mark_for_review', true)}
                   title="Mark for Review & Next"
-                  className="min-h-[38px] rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[42px] rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
                   <span className="sm:hidden">Mark</span>
                   <span className="hidden sm:inline">Mark &amp; Next</span>
@@ -2329,7 +2332,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save', true)}
-                  className="min-h-[38px] rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#15803D] sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className="min-h-[42px] rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#15803D] truncate sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
                 >
                   Save &amp; Next
                 </button>
@@ -2380,7 +2383,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         <SubmitExamModal
           paper={paper}
           questions={paper.questions}
-          questionStates={session.questionStates}
+          questionStates={applyDraftCommitForPreview(session, draftAnswerRef.current).questionStates}
           onReturn={() => setShowSubmitModal(false)}
           onConfirmSubmit={() => {
             setShowSubmitModal(false);
@@ -2502,31 +2505,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   type="button"
                   onClick={() => {
                     const now = Date.now();
-                    let snap = buildMergedSessionSnapshot(sessionRef.current, now);
-                    const currentQ = paper.questions[snap.currentQuestionIndex];
-                    if (currentQ) {
-                      const draftClean = sanitizeSavedAnswer(draftAnswerRef.current, currentQ.type);
-                      const prevSt = snap.questionStates[currentQ.id];
-                      if (
-                        draftClean.length > 0 &&
-                        prevSt &&
-                        sanitizeSavedAnswer(prevSt.selectedAnswer, currentQ.type) !== draftClean
-                      ) {
-                        const nextMeta = computeNextPaletteStatus('save', true, prevSt.status);
-                        snap = {
-                          ...snap,
-                          questionStates: {
-                            ...snap.questionStates,
-                            [currentQ.id]: {
-                              ...prevSt,
-                              selectedAnswer: draftClean,
-                              status: nextMeta.status,
-                              markedForReview: nextMeta.markedForReview,
-                            },
-                          },
-                        };
-                      }
-                    }
+                    const snap = applyDraftCommitForPreview(
+                      buildMergedSessionSnapshot(sessionRef.current, now),
+                      draftAnswerRef.current
+                    );
                     void saveInProgressExam({
                       ...snap,
                       pausedAt: snap.pausedAt ?? now,

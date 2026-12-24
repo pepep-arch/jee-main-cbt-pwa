@@ -67,9 +67,28 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   }>({ active: false, offsetX: 0, offsetY: 0 });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const [isDesktop, setIsDesktop] = useState<boolean>(
+    () => (typeof window !== 'undefined' ? window.innerWidth >= 768 : true)
+  );
 
   useEffect(() => {
-    containerRef.current?.focus({ preventScroll: true });
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && !minimized) {
+      window.setTimeout(() => {
+        containerRef.current?.focus({ preventScroll: true });
+      }, 0);
+    }
+  }, [isOpen, minimized]);
+
+  useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -251,16 +270,16 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
       tabIndex={0}
       onKeyDown={handleKeyDown}
       style={
-        typeof window !== 'undefined' && window.innerWidth >= 768
+        isDesktop
           ? { left: `${position.x}px`, top: `${position.y}px`, width: `${CALC_WIDTH}px` }
           : undefined
       }
-      className="fixed inset-x-3 bottom-24 z-40 rounded-xl border border-slate-300 bg-white shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/40 md:inset-x-auto md:bottom-auto"
+      className="fixed inset-x-3 bottom-16 z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-slate-300 bg-white shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/40 md:inset-x-auto md:bottom-auto md:max-h-none md:overflow-visible"
     >
       {/* Title Bar (Draggable on desktop) */}
       <div
         onPointerDown={(e) => {
-          if (typeof window === 'undefined' || window.innerWidth < 768) return;
+          if (!isDesktop) return;
           if ((e.target as HTMLElement).closest('button')) return;
           dragRef.current = {
             active: true,

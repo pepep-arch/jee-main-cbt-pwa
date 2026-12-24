@@ -278,7 +278,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               <p className="truncate text-xs text-blue-100">{paper.title}</p>
             </div>
           </div>
-          <span className="font-mono text-xs font-semibold tabular-nums text-blue-100 whitespace-nowrap shrink-0">
+          <span className="font-mono text-[11px] font-semibold tabular-nums text-blue-100 sm:text-xs sm:whitespace-nowrap sm:shrink-0">
             {effectiveTimerSummary} · {maxMarks} marks
           </span>
         </div>
@@ -299,13 +299,13 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             <strong className="font-mono">{maxMarks} marks</strong>.{' '}
             {timerMode === 'untimed' || (timerMode === 'default' && defaultIsUntimed) ? (
               <>You are running in <strong>Untimed Practice Mode</strong> (count-up stopwatch).</>
+            ) : timerMode === 'custom' && !customMinutesValid ? (
+              <>Enter a valid custom duration (1–600 minutes) below before starting.</>
             ) : (
               <>
                 Duration:{' '}
                 <strong className="font-mono">
-                  {timerMode === 'custom' && customMinutesValid
-                    ? Math.round(parsedCustomMinutes)
-                    : paper.durationMinutes}{' '}
+                  {timerMode === 'custom' ? Math.round(parsedCustomMinutes) : paper.durationMinutes}{' '}
                   minutes
                 </strong>
                 . The test auto-submits when the countdown reaches{' '}
