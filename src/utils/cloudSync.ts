@@ -41,7 +41,11 @@ import type {
 import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { formatRelativeTime } from './adminConfig';
-import { sanitizeUsername } from './appPrefs';
+import {
+  type DeletedRecordTombstones,
+  sanitizeDeletedTombstones,
+  sanitizeUsername,
+} from './appPrefs';
 import { validateAndNormalizePaper } from './scoring';
 
 const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
@@ -64,6 +68,7 @@ export interface CloudUserProfile {
   email?: string;
   storageMode?: StorageMode;
   preferences?: Partial<UserPreferences>;
+  deletedRecords?: DeletedRecordTombstones;
   paperCount: number;
   attemptCount: number;
   mistakeMetaCount: number;
@@ -89,9 +94,8 @@ export interface CloudPullResult {
   offlineAnalyses: OfflineTestAnalysis[];
 }
 
-function toSafeDocId(raw: string): string {
-  const cleaned = (raw.replace(/[^a-zA-Z0-9_-]/g, '_') || 'record');
-  if (cleaned.length <= 128) return cleaned;
+function hashBoundedKey(raw: string, sanitized: string, maxLen: number): string {
+  if (sanitized.length <= maxLen) return sanitized;
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < raw.length; i += 1) {
@@ -100,7 +104,12 @@ function toSafeDocId(raw: string): string {
     h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
   }
   const suffix = `_${h1.toString(36)}${h2.toString(36)}`.slice(0, 14);
-  return `${cleaned.slice(0, 128 - suffix.length)}${suffix}`;
+  return `${sanitized.slice(0, maxLen - suffix.length)}${suffix}`;
+}
+
+function toSafeDocId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_') || 'record';
+  return hashBoundedKey(raw, cleaned, 128);
 }
 
 function toSafeUsername(raw: string): string {
@@ -135,7 +144,10 @@ export function estimateByteSize(obj: unknown): number {
   }
 }
 
-function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<string, unknown> {
+function compactPreferencesForCloud(
+  prefs: Partial<UserPreferences>,
+  deletedRecords?: DeletedRecordTombstones
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (prefs.fourthStatKind) out.fourthStatKind = prefs.fourthStatKind;
   if (prefs.targetExam) out.targetExam = prefs.targetExam;
@@ -195,12 +207,12 @@ function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<str
     out.themeMode = prefs.themeMode;
   }
   if (prefs.chapterStatusMap && typeof prefs.chapterStatusMap === 'object') {
-    const cleanMap: Record<string, 'not_started' | 'revising' | 'confident'> = {};
+    const cleanMap: Record<string, 'revising' | 'confident'> = {};
     let count = 0;
     for (const [k, v] of Object.entries(prefs.chapterStatusMap)) {
       if (count >= 250) break;
-      if (v === 'not_started' || v === 'revising' || v === 'confident') {
-        cleanMap[k.slice(0, 120)] = v;
+      if (v === 'revising' || v === 'confident') {
+        cleanMap[hashBoundedKey(k, k, 120)] = v;
         count += 1;
       }
     }
@@ -213,6 +225,24 @@ function compactPreferencesForCloud(prefs: Partial<UserPreferences>): Record<str
     prefs.dailyRetryGoal <= 50
   ) {
     out.dailyRetryGoal = Math.round(prefs.dailyRetryGoal);
+  }
+  if (
+    typeof prefs.prefsUpdatedAt === 'number' &&
+    Number.isFinite(prefs.prefsUpdatedAt) &&
+    prefs.prefsUpdatedAt >= 0
+  ) {
+    out.prefsUpdatedAt = Math.round(prefs.prefsUpdatedAt);
+  }
+  if (deletedRecords) {
+    const clean = sanitizeDeletedTombstones(deletedRecords);
+    const hasAny =
+      Object.keys(clean.papers).length > 0 ||
+      Object.keys(clean.attempts).length > 0 ||
+      Object.keys(clean.analyses).length > 0 ||
+      Object.keys(clean.offlineAnalyses).length > 0;
+    if (hasAny) {
+      out.deletedRecords = clean;
+    }
   }
   return out;
 }
@@ -332,10 +362,16 @@ export async function fetchUserProfileFromCloud(userId: string): Promise<CloudUs
     const snap = await getDoc(doc(db, 'users', userId));
     if (!snap.exists()) return null;
     const data = snap.data();
-    const prefsMap =
+    const rawPrefs =
       data.preferences && typeof data.preferences === 'object'
-        ? (data.preferences as Partial<UserPreferences>)
+        ? ({ ...(data.preferences as Record<string, unknown>) })
         : undefined;
+    let deletedRecords: DeletedRecordTombstones | undefined;
+    if (rawPrefs && 'deletedRecords' in rawPrefs) {
+      deletedRecords = sanitizeDeletedTombstones(rawPrefs.deletedRecords);
+      delete rawPrefs.deletedRecords;
+    }
+    const prefsMap = rawPrefs as Partial<UserPreferences> | undefined;
     return {
       ownerId: String(data.ownerId ?? userId),
       displayName: typeof data.displayName === 'string' ? data.displayName : undefined,
@@ -346,6 +382,7 @@ export async function fetchUserProfileFromCloud(userId: string): Promise<CloudUs
           ? data.storageMode
           : undefined,
       preferences: prefsMap,
+      ...(deletedRecords ? { deletedRecords } : {}),
       paperCount: typeof data.paperCount === 'number' ? data.paperCount : 0,
       attemptCount: typeof data.attemptCount === 'number' ? data.attemptCount : 0,
       mistakeMetaCount: typeof data.mistakeMetaCount === 'number' ? data.mistakeMetaCount : 0,
@@ -428,6 +465,7 @@ export async function pushLocalBackupToCloud(params: {
     username?: string;
     storageMode?: StorageMode;
     preferences?: Partial<UserPreferences>;
+    deletedRecords?: DeletedRecordTombstones;
   };
   profileCounts?: {
     paperCount: number;
@@ -451,6 +489,7 @@ export async function pushLocalBackupToCloud(params: {
   } = params;
   const uid = user.uid;
   const skippedOversized: string[] = [];
+  const skippedNewCounts = { papers: 0, attempts: 0, analyses: 0, offlineAnalyses: 0 };
 
   let papersSynced = 0;
   let attemptsSynced = 0;
@@ -480,6 +519,7 @@ export async function pushLocalBackupToCloud(params: {
     const cleanPayload = stripUndefinedDeep(paper);
     if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
       skippedOversized.push(`Paper: ${paper.title}`);
+      if (!existingPaperIds.has(docId)) skippedNewCounts.papers += 1;
       continue;
     }
     const path = `users/${uid}/papers/${docId}`;
@@ -521,6 +561,7 @@ export async function pushLocalBackupToCloud(params: {
     const cleanPayload = stripUndefinedDeep(attempt);
     if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
       skippedOversized.push(`Attempt: ${attempt.paperTitle}`);
+      if (!existingAttemptIds.has(docId)) skippedNewCounts.attempts += 1;
       continue;
     }
     const path = `users/${uid}/attempts/${docId}`;
@@ -635,6 +676,7 @@ export async function pushLocalBackupToCloud(params: {
     const cleanPayload = stripUndefinedDeep(analysis);
     if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
       skippedOversized.push(`Analysis: ${analysis.title}`);
+      if (!existingAnalysisIds.has(docId)) skippedNewCounts.analyses += 1;
       continue;
     }
     const path = `users/${uid}/analyses/${docId}`;
@@ -676,6 +718,7 @@ export async function pushLocalBackupToCloud(params: {
     const cleanPayload = stripUndefinedDeep(off);
     if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
       skippedOversized.push(`Offline test: ${off.title}`);
+      if (!existingOfflineIds.has(docId)) skippedNewCounts.offlineAnalyses += 1;
       continue;
     }
     const path = `users/${uid}/offlineAnalyses/${docId}`;
@@ -726,13 +769,28 @@ export async function pushLocalBackupToCloud(params: {
       ...(resolvedEmail ? { email: resolvedEmail } : {}),
       ...(profile?.storageMode ? { storageMode: profile.storageMode } : {}),
       ...(profile?.preferences
-        ? { preferences: compactPreferencesForCloud(profile.preferences) }
+        ? {
+            preferences: compactPreferencesForCloud(
+              profile.preferences,
+              profile.deletedRecords
+            ),
+          }
         : {}),
-      paperCount: profileCounts?.paperCount ?? papersSynced,
-      attemptCount: profileCounts?.attemptCount ?? attemptsSynced,
+      paperCount: Math.max(0, (profileCounts?.paperCount ?? papersSynced) - skippedNewCounts.papers),
+      attemptCount: Math.max(
+        0,
+        (profileCounts?.attemptCount ?? attemptsSynced) - skippedNewCounts.attempts
+      ),
       mistakeMetaCount: profileCounts?.mistakeMetaCount ?? mistakeMetaSynced,
-      analysisCount: profileCounts?.analysisCount ?? analysesSynced,
-      offlineAnalysisCount: profileCounts?.offlineAnalysisCount ?? offlineAnalysesSynced,
+      analysisCount: Math.max(
+        0,
+        (profileCounts?.analysisCount ?? analysesSynced) - skippedNewCounts.analyses
+      ),
+      offlineAnalysisCount: Math.max(
+        0,
+        (profileCounts?.offlineAnalysisCount ?? offlineAnalysesSynced) -
+          skippedNewCounts.offlineAnalyses
+      ),
       updatedAt: serverTimestamp(),
     };
     if (profileSnap.exists()) {
@@ -848,6 +906,11 @@ export async function deleteCloudPaper(userId: string, testId: string): Promise<
 export async function deleteCloudAttempt(userId: string, attemptId: string): Promise<void> {
   const docId = toSafeDocId(attemptId);
   await deleteDoc(doc(db, 'users', userId, 'attempts', docId));
+}
+
+export async function deleteCloudAnalysis(userId: string, analysisId: string): Promise<void> {
+  const docId = toSafeDocId(analysisId);
+  await deleteDoc(doc(db, 'users', userId, 'analyses', docId));
 }
 
 export async function deleteCloudOfflineAnalysis(userId: string, id: string): Promise<void> {

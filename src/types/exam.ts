@@ -63,6 +63,9 @@ export interface RawQuestion {
   sourceTag?: string;
   passageId?: string;
   passageHtml?: string;
+  originMetaId?: string;
+  originTestId?: string;
+  originQuestionId?: string;
   questionHtml?: string;
   image?: string;
   options?: Array<RawQuestionOption | string>;
@@ -664,6 +667,7 @@ export interface UserPreferences {
   themeMode?: ThemeMode;
   chapterStatusMap?: Record<string, SyllabusChapterStatus>;
   dailyRetryGoal?: number;
+  prefsUpdatedAt?: number;
   hasCompletedOnboarding: boolean;
   hasUsedSampleTemplates: boolean;
   readNotificationIds: string[];

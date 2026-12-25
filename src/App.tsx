@@ -52,6 +52,7 @@ import {
   savePapersBatch,
 } from './utils/db';
 import {
+  deleteCloudAnalysis,
   deleteCloudAttempt,
   deleteCloudOfflineAnalysis,
   deleteCloudPaper,
@@ -90,7 +91,15 @@ import {
   validateAndNormalizePaper,
 } from './utils/scoring';
 import { createInitialTelemetrySession } from './utils/telemetry';
-import { loadUserPreferences, saveUserPreferences } from './utils/appPrefs';
+import {
+  type DeletedRecordTombstones,
+  loadDeletedTombstones,
+  loadUserPreferences,
+  mergeDeletedTombstones,
+  mergePreferencesNewestWins,
+  saveDeletedTombstones,
+  saveUserPreferences,
+} from './utils/appPrefs';
 import {
   SAMPLE_OFFLINE_ANALYSIS_TEMPLATE,
   extractMetaPatchesFromAttemptAnalysis,
@@ -216,6 +225,9 @@ export default function App() {
   const bgSyncInFlightRef = useRef(false);
   const bgSyncPromiseRef = useRef<Promise<void> | null>(null);
   const bgSyncDirtyRef = useRef(false);
+  const scheduleBgSyncRef = useRef<((delayMs?: number) => void) | null>(null);
+  const oversizedWarnedKeysRef = useRef<Set<string>>(new Set());
+  const deletedTombstonesRef = useRef<DeletedRecordTombstones>(loadDeletedTombstones());
   const deletedDuringSyncRef = useRef<{
     papers: Set<string>;
     attempts: Set<string>;
@@ -228,19 +240,55 @@ export default function App() {
     offlineAnalyses: new Set(),
   });
 
+  const recordTombstone = useCallback(
+    (kind: keyof DeletedRecordTombstones, id: string) => {
+      const now = Date.now();
+      deletedDuringSyncRef.current[kind].add(id);
+      deletedTombstonesRef.current = mergeDeletedTombstones(deletedTombstonesRef.current, {
+        [kind]: { [id]: now },
+      });
+      saveDeletedTombstones(deletedTombstonesRef.current);
+    },
+    []
+  );
+
+  const clearTombstone = useCallback((kind: keyof DeletedRecordTombstones, id: string) => {
+    deletedDuringSyncRef.current[kind].delete(id);
+    if (deletedTombstonesRef.current[kind][id]) {
+      const nextBucket = { ...deletedTombstonesRef.current[kind] };
+      delete nextBucket[id];
+      deletedTombstonesRef.current = {
+        ...deletedTombstonesRef.current,
+        [kind]: nextBucket,
+      };
+      saveDeletedTombstones(deletedTombstonesRef.current);
+    }
+  }, []);
+
   useEffect(() => {
     if (!loading && view.name !== 'dashboard' && initialDashboardTab) {
       setInitialDashboardTab(undefined);
     }
   }, [loading, view.name, initialDashboardTab]);
 
-  const updatePrefs = useCallback((patch: Partial<UserPreferences>) => {
-    setUserPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      saveUserPreferences(next);
-      return next;
-    });
-  }, []);
+  const updatePrefs = useCallback(
+    (patch: Partial<UserPreferences>, options?: { skipSync?: boolean }) => {
+      const skipSync = Boolean(options?.skipSync);
+      setUserPrefs((prev) => {
+        const next: UserPreferences = {
+          ...prev,
+          ...patch,
+          ...(!skipSync ? { prefsUpdatedAt: patch.prefsUpdatedAt ?? Date.now() } : {}),
+        };
+        saveUserPreferences(next);
+        return next;
+      });
+      if (!skipSync) {
+        scheduleBgSyncRef.current?.();
+      }
+    },
+    []
+  );
 
   // Apply selected display theme (light | dark | system | warm) immediately across the document
   useEffect(() => {
@@ -460,12 +508,15 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       if (user) {
-        updatePrefs({
-          cloudSignedIn: true,
-          email: user.email ?? userPrefsRef.current.email,
-        });
+        updatePrefs(
+          {
+            cloudSignedIn: true,
+            email: user.email ?? userPrefsRef.current.email,
+          },
+          { skipSync: true }
+        );
       } else {
-        updatePrefs({ cloudSignedIn: false });
+        updatePrefs({ cloudSignedIn: false }, { skipSync: true });
       }
     });
     return () => unsubscribe();
@@ -555,134 +606,247 @@ export default function App() {
     void refreshUserRequests();
   }, [authUser, isAdminSignedIn, refreshUserRequests]);
 
-  const syncWithFirebase = useCallback(
-    async (
-      targetUser: FirebaseUser,
-      overrideProfile?: { displayName?: string; username?: string; storageMode?: StorageMode }
-    ) => {
-      setSyncingCloud(true);
-      try {
-        const local = await refreshAllFromDB();
-        const curPrefs = userPrefsRef.current;
-        const cloudProfile = await fetchUserProfileFromCloud(targetUser.uid);
-        const mergedPrefs: UserPreferences = {
-          ...curPrefs,
-          ...(cloudProfile?.preferences ?? {}),
-          ...(overrideProfile?.displayName
-            ? { displayName: overrideProfile.displayName }
-            : cloudProfile?.displayName && !curPrefs.hasCompletedOnboarding
-              ? { displayName: cloudProfile.displayName }
-              : {}),
-          ...(overrideProfile?.username
-            ? { username: overrideProfile.username }
-            : cloudProfile?.username && !curPrefs.hasCompletedOnboarding
-              ? { username: cloudProfile.username }
-              : {}),
-        };
-        const resolvedDisplayName =
-          overrideProfile?.displayName ??
-          mergedPrefs.displayName ??
-          targetUser.displayName ??
-          'Student';
-        const resolvedUsername = overrideProfile?.username ?? mergedPrefs.username;
-        const resolvedStorageMode: StorageMode = overrideProfile?.storageMode ?? 'cloud';
+  const runUnifiedCloudSync = useCallback(
+    async (params: {
+      targetUser: FirebaseUser;
+      silent: boolean;
+      overrideProfile?: { displayName?: string; username?: string; storageMode?: StorageMode };
+    }) => {
+      const { targetUser, silent, overrideProfile } = params;
+      const local = await refreshAllFromDB();
+      const curPrefs = userPrefsRef.current;
+      const cloudProfile = await fetchUserProfileFromCloud(targetUser.uid);
 
-        // 1. Pull cloud records FIRST so another device's newer edits are never overwritten
-        const pulled = await pullCloudBackupRecords(targetUser.uid);
-        const cloudPaperIds = new Set(pulled.papers.map((p) => p.testId));
-        const cloudAttemptMap = new Map(pulled.attempts.map((a) => [a.attemptId, a]));
-        const cloudMetaMap = new Map(pulled.mistakeMeta.map((m) => [m.metaId, m]));
-        const cloudAnalysisIds = new Set(pulled.analyses.map((an) => an.analysisId));
-        const cloudOfflineIds = new Set(pulled.offlineAnalyses.map((o) => o.id));
+      // Merge persistent deletion tombstones (local + cloud)
+      let tombstones = mergeDeletedTombstones(
+        deletedTombstonesRef.current,
+        cloudProfile?.deletedRecords
+      );
+      deletedTombstonesRef.current = tombstones;
+      saveDeletedTombstones(tombstones);
 
-        const papersToPush = local.papers.filter((p) => !cloudPaperIds.has(p.testId));
-        const attemptsToPush = local.attempts.filter((a) => {
-          const c = cloudAttemptMap.get(a.attemptId);
-          return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
-        });
-        const metaToPush = local.mistakeMeta.filter((m) => {
-          const c = cloudMetaMap.get(m.metaId);
-          return !c || m.updatedAt > c.updatedAt;
-        });
-        const analysesToPush = local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId));
-        const offlineToPush = local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id));
+      // Pull cloud records FIRST so another device's newer edits are never overwritten
+      const pulled = await pullCloudBackupRecords(targetUser.uid);
 
-        const filterNotDeleted = (p: typeof pulled) => ({
-          papers: p.papers.filter((x) => !deletedDuringSyncRef.current.papers.has(x.testId)),
-          attempts: p.attempts.filter((x) => !deletedDuringSyncRef.current.attempts.has(x.attemptId)),
-          mistakeMeta: p.mistakeMeta,
-          analyses: p.analyses.filter((x) => !deletedDuringSyncRef.current.analyses.has(x.analysisId)),
-          offlineAnalyses: p.offlineAnalyses.filter(
-            (x) => !deletedDuringSyncRef.current.offlineAnalyses.has(x.id)
-          ),
-        });
+      const isTombstoned = (kind: keyof DeletedRecordTombstones, id: string) =>
+        Boolean(tombstones[kind][id] || deletedDuringSyncRef.current[kind].has(id));
 
-        const safePulled = filterNotDeleted(pulled);
-        const mergedCounts = {
-          paperCount: new Set([
-            ...local.papers.map((x) => x.testId),
-            ...safePulled.papers.map((x) => x.testId),
-          ]).size,
-          attemptCount: new Set([
-            ...local.attempts.map((x) => x.attemptId),
-            ...safePulled.attempts.map((x) => x.attemptId),
-          ]).size,
-          mistakeMetaCount: new Set([
-            ...local.mistakeMeta.map((x) => x.metaId),
-            ...safePulled.mistakeMeta.map((x) => x.metaId),
-          ]).size,
-          analysisCount: new Set([
-            ...local.analyses.map((x) => x.analysisId),
-            ...safePulled.analyses.map((x) => x.analysisId),
-          ]).size,
-          offlineAnalysisCount: new Set([
-            ...local.offlineAnalyses.map((x) => x.id),
-            ...safePulled.offlineAnalyses.map((x) => x.id),
-          ]).size,
-        };
+      // Propagate tombstones: remove tombstoned records locally & retry failed cloud deletes
+      let localTombstoneDeletes = 0;
+      const cloudDeletePromises: Promise<unknown>[] = [];
 
-        // 2. Push only new or locally-newer records & merged profile with accurate TOTAL counts
-        const pushRes = await pushLocalBackupToCloud({
-          user: targetUser,
-          papers: papersToPush,
-          attempts: attemptsToPush,
-          mistakeMeta: metaToPush,
-          analyses: analysesToPush,
-          offlineAnalyses: offlineToPush,
-          profile: {
-            displayName: resolvedDisplayName,
-            username: resolvedUsername,
-            storageMode: resolvedStorageMode,
-            preferences: mergedPrefs,
-          },
-          profileCounts: mergedCounts,
-        });
+      for (const p of local.papers) {
+        if (isTombstoned('papers', p.testId)) {
+          await deletePaper(p.testId);
+          localTombstoneDeletes += 1;
+        }
+      }
+      for (const a of local.attempts) {
+        if (isTombstoned('attempts', a.attemptId)) {
+          await deleteAttempt(a.attemptId);
+          localTombstoneDeletes += 1;
+        }
+      }
+      for (const off of local.offlineAnalyses) {
+        if (isTombstoned('offlineAnalyses', off.id)) {
+          await deleteOfflineAnalysis(off.id);
+          localTombstoneDeletes += 1;
+        }
+      }
 
-        // 3. Merge cloud records into local IndexedDB (newest-edit-wins for attempts & mistakeMeta)
-        const merged = await mergeLocalRecords(filterNotDeleted(pulled));
+      for (const p of pulled.papers) {
+        if (isTombstoned('papers', p.testId)) {
+          cloudDeletePromises.push(deleteCloudPaper(targetUser.uid, p.testId).catch(() => {}));
+        }
+      }
+      for (const a of pulled.attempts) {
+        if (isTombstoned('attempts', a.attemptId)) {
+          cloudDeletePromises.push(deleteCloudAttempt(targetUser.uid, a.attemptId).catch(() => {}));
+        }
+      }
+      for (const an of pulled.analyses) {
+        if (isTombstoned('analyses', an.analysisId) || isTombstoned('attempts', an.attemptId)) {
+          cloudDeletePromises.push(deleteCloudAnalysis(targetUser.uid, an.analysisId).catch(() => {}));
+        }
+      }
+      for (const off of pulled.offlineAnalyses) {
+        if (isTombstoned('offlineAnalyses', off.id)) {
+          cloudDeletePromises.push(
+            deleteCloudOfflineAnalysis(targetUser.uid, off.id).catch(() => {})
+          );
+        }
+      }
+      if (cloudDeletePromises.length > 0) {
+        await Promise.all(cloudDeletePromises);
+      }
 
-        updatePrefs({
-          ...mergedPrefs,
-          cloudSignedIn: true,
-          storageMode: resolvedStorageMode,
+      // Filter live records against tombstones (also refresh in case deletes happened during cloud wait)
+      const safeLocalPapers = local.papers.filter((p) => !isTombstoned('papers', p.testId));
+      const safeLocalAttempts = local.attempts.filter((a) => !isTombstoned('attempts', a.attemptId));
+      const safeLocalAnalyses = local.analyses.filter(
+        (an) => !isTombstoned('analyses', an.analysisId) && !isTombstoned('attempts', an.attemptId)
+      );
+      const safeLocalOffline = local.offlineAnalyses.filter(
+        (o) => !isTombstoned('offlineAnalyses', o.id)
+      );
+
+      const safePulled = {
+        papers: pulled.papers.filter((x) => !isTombstoned('papers', x.testId)),
+        attempts: pulled.attempts.filter((x) => !isTombstoned('attempts', x.attemptId)),
+        mistakeMeta: pulled.mistakeMeta,
+        analyses: pulled.analyses.filter(
+          (x) => !isTombstoned('analyses', x.analysisId) && !isTombstoned('attempts', x.attemptId)
+        ),
+        offlineAnalyses: pulled.offlineAnalyses.filter(
+          (x) => !isTombstoned('offlineAnalyses', x.id)
+        ),
+      };
+
+      const cloudPaperIds = new Set(safePulled.papers.map((p) => p.testId));
+      const cloudAttemptMap = new Map(safePulled.attempts.map((a) => [a.attemptId, a]));
+      const cloudMetaMap = new Map(safePulled.mistakeMeta.map((m) => [m.metaId, m]));
+      const cloudAnalysisIds = new Set(safePulled.analyses.map((an) => an.analysisId));
+      const cloudOfflineIds = new Set(safePulled.offlineAnalyses.map((o) => o.id));
+
+      const papersToPush = safeLocalPapers.filter((p) => !cloudPaperIds.has(p.testId));
+      const attemptsToPush = safeLocalAttempts.filter((a) => {
+        const c = cloudAttemptMap.get(a.attemptId);
+        return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
+      });
+      const metaToPush = local.mistakeMeta.filter((m) => {
+        const c = cloudMetaMap.get(m.metaId);
+        return !c || m.updatedAt > c.updatedAt;
+      });
+      const analysesToPush = safeLocalAnalyses.filter((an) => !cloudAnalysisIds.has(an.analysisId));
+      const offlineToPush = safeLocalOffline.filter((o) => !cloudOfflineIds.has(o.id));
+
+      const mergedPrefsBase = mergePreferencesNewestWins(curPrefs, cloudProfile?.preferences);
+      const mergedPrefs: UserPreferences = {
+        ...mergedPrefsBase,
+        ...(overrideProfile?.displayName
+          ? { displayName: overrideProfile.displayName }
+          : cloudProfile?.displayName && !curPrefs.hasCompletedOnboarding
+            ? { displayName: cloudProfile.displayName }
+            : {}),
+        ...(overrideProfile?.username
+          ? { username: overrideProfile.username }
+          : cloudProfile?.username && !curPrefs.hasCompletedOnboarding
+            ? { username: cloudProfile.username }
+            : {}),
+      };
+      const resolvedDisplayName =
+        overrideProfile?.displayName ??
+        mergedPrefs.displayName ??
+        targetUser.displayName ??
+        'Student';
+      const resolvedUsername = overrideProfile?.username ?? mergedPrefs.username;
+      const resolvedStorageMode: StorageMode = overrideProfile?.storageMode ?? 'cloud';
+
+      const mergedCounts = {
+        paperCount: new Set([
+          ...safeLocalPapers.map((x) => x.testId),
+          ...safePulled.papers.map((x) => x.testId),
+        ]).size,
+        attemptCount: new Set([
+          ...safeLocalAttempts.map((x) => x.attemptId),
+          ...safePulled.attempts.map((x) => x.attemptId),
+        ]).size,
+        mistakeMetaCount: new Set([
+          ...local.mistakeMeta.map((x) => x.metaId),
+          ...safePulled.mistakeMeta.map((x) => x.metaId),
+        ]).size,
+        analysisCount: new Set([
+          ...safeLocalAnalyses.map((x) => x.analysisId),
+          ...safePulled.analyses.map((x) => x.analysisId),
+        ]).size,
+        offlineAnalysisCount: new Set([
+          ...safeLocalOffline.map((x) => x.id),
+          ...safePulled.offlineAnalyses.map((x) => x.id),
+        ]).size,
+      };
+
+      // Re-merge any tombstones created while awaiting cloud pulls
+      tombstones = mergeDeletedTombstones(deletedTombstonesRef.current, tombstones);
+      deletedTombstonesRef.current = tombstones;
+
+      // Push only new or locally-newer records & merged profile with accurate TOTAL counts
+      const pushRes = await pushLocalBackupToCloud({
+        user: targetUser,
+        papers: papersToPush,
+        attempts: attemptsToPush,
+        mistakeMeta: metaToPush,
+        analyses: analysesToPush,
+        offlineAnalyses: offlineToPush,
+        profile: {
           displayName: resolvedDisplayName,
           username: resolvedUsername,
-          email: targetUser.email ?? cloudProfile?.email ?? curPrefs.email,
-        });
+          storageMode: resolvedStorageMode,
+          preferences: mergedPrefs,
+          deletedRecords: tombstones,
+        },
+        profileCounts: mergedCounts,
+      });
 
+      // Re-filter against any deletions made while uploading
+      const finalPulled = {
+        papers: safePulled.papers.filter((x) => !isTombstoned('papers', x.testId)),
+        attempts: safePulled.attempts.filter((x) => !isTombstoned('attempts', x.attemptId)),
+        mistakeMeta: safePulled.mistakeMeta,
+        analyses: safePulled.analyses.filter(
+          (x) => !isTombstoned('analyses', x.analysisId) && !isTombstoned('attempts', x.attemptId)
+        ),
+        offlineAnalyses: safePulled.offlineAnalyses.filter(
+          (x) => !isTombstoned('offlineAnalyses', x.id)
+        ),
+      };
+
+      const merged = await mergeLocalRecords(finalPulled);
+
+      updatePrefs(
+        {
+          ...mergedPrefs,
+          ...(silent
+            ? {}
+            : {
+                cloudSignedIn: true,
+                storageMode: resolvedStorageMode,
+                displayName: resolvedDisplayName,
+                username: resolvedUsername,
+                email: targetUser.email ?? cloudProfile?.email ?? curPrefs.email,
+              }),
+        },
+        { skipSync: true }
+      );
+
+      const pulledTotal =
+        merged.papersAdded +
+        merged.attemptsAdded +
+        merged.analysesAdded +
+        merged.mistakeMetaMerged +
+        merged.offlineAnalysesAdded;
+
+      if (!silent || pulledTotal > 0 || localTombstoneDeletes > 0) {
         await refreshAllFromDB();
+      }
+
+      if (silent) {
+        const newlyWarned = pushRes.skippedOversized.filter(
+          (label) => !oversizedWarnedKeysRef.current.has(label)
+        );
+        if (newlyWarned.length > 0) {
+          for (const label of newlyWarned) oversizedWarnedKeysRef.current.add(label);
+          setFeedback({
+            type: 'warning',
+            text: `${newlyWarned.length} oversized item${newlyWarned.length === 1 ? '' : 's'} (>900 KB) skipped during cloud backup. Export a local JSON backup to keep everything safe.`,
+          });
+        }
+      } else {
         const pushedTotal =
           pushRes.papersSynced +
           pushRes.attemptsSynced +
           pushRes.mistakeMetaSynced +
           pushRes.analysesSynced +
           pushRes.offlineAnalysesSynced;
-        const pulledTotal =
-          merged.papersAdded +
-          merged.attemptsAdded +
-          merged.analysesAdded +
-          merged.mistakeMetaMerged +
-          merged.offlineAnalysesAdded;
         const skippedNote =
           pushRes.skippedOversized.length > 0
             ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
@@ -690,10 +854,33 @@ export default function App() {
         setFeedback({
           type: pushRes.skippedOversized.length > 0 ? 'warning' : 'success',
           text:
-            pushedTotal === 0 && pulledTotal === 0
+            pushedTotal === 0 && pulledTotal === 0 && localTombstoneDeletes === 0
               ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}.`
               : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}.`,
         });
+      }
+    },
+    [refreshAllFromDB, updatePrefs]
+  );
+
+  const syncWithFirebase = useCallback(
+    async (
+      targetUser: FirebaseUser,
+      overrideProfile?: { displayName?: string; username?: string; storageMode?: StorageMode }
+    ) => {
+      setSyncingCloud(true);
+      try {
+        while (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
+          await bgSyncPromiseRef.current.catch(() => {});
+        }
+        bgSyncInFlightRef.current = true;
+        const task = runUnifiedCloudSync({
+          targetUser,
+          silent: false,
+          overrideProfile,
+        });
+        bgSyncPromiseRef.current = task;
+        await task;
       } catch (err) {
         setFeedback({
           type: 'error',
@@ -701,131 +888,59 @@ export default function App() {
         });
         throw err;
       } finally {
-        setSyncingCloud(false);
-      }
-    },
-    [refreshAllFromDB, updatePrefs]
-  );
-
-  const runSilentBackgroundSync = useCallback(async () => {
-    const targetUser = authUserRef.current;
-    const curPrefs = userPrefsRef.current;
-    if (!targetUser || curPrefs.storageMode !== 'cloud') return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
-      bgSyncDirtyRef.current = true;
-      await bgSyncPromiseRef.current;
-      return;
-    }
-
-    bgSyncInFlightRef.current = true;
-    const task = (async () => {
-      try {
-        const local = await refreshAllFromDB();
-        const pulled = await pullCloudBackupRecords(targetUser.uid);
-        const cloudPaperIds = new Set(pulled.papers.map((p) => p.testId));
-        const cloudAttemptMap = new Map(pulled.attempts.map((a) => [a.attemptId, a]));
-        const cloudMetaMap = new Map(pulled.mistakeMeta.map((m) => [m.metaId, m]));
-        const cloudAnalysisIds = new Set(pulled.analyses.map((an) => an.analysisId));
-        const cloudOfflineIds = new Set(pulled.offlineAnalyses.map((o) => o.id));
-
-        const safePulled = {
-          papers: pulled.papers.filter((x) => !deletedDuringSyncRef.current.papers.has(x.testId)),
-          attempts: pulled.attempts.filter(
-            (x) => !deletedDuringSyncRef.current.attempts.has(x.attemptId)
-          ),
-          mistakeMeta: pulled.mistakeMeta,
-          analyses: pulled.analyses.filter(
-            (x) => !deletedDuringSyncRef.current.analyses.has(x.analysisId)
-          ),
-          offlineAnalyses: pulled.offlineAnalyses.filter(
-            (x) => !deletedDuringSyncRef.current.offlineAnalyses.has(x.id)
-          ),
-        };
-
-        const mergedCounts = {
-          paperCount: new Set([
-            ...local.papers.map((x) => x.testId),
-            ...safePulled.papers.map((x) => x.testId),
-          ]).size,
-          attemptCount: new Set([
-            ...local.attempts.map((x) => x.attemptId),
-            ...safePulled.attempts.map((x) => x.attemptId),
-          ]).size,
-          mistakeMetaCount: new Set([
-            ...local.mistakeMeta.map((x) => x.metaId),
-            ...safePulled.mistakeMeta.map((x) => x.metaId),
-          ]).size,
-          analysisCount: new Set([
-            ...local.analyses.map((x) => x.analysisId),
-            ...safePulled.analyses.map((x) => x.analysisId),
-          ]).size,
-          offlineAnalysisCount: new Set([
-            ...local.offlineAnalyses.map((x) => x.id),
-            ...safePulled.offlineAnalyses.map((x) => x.id),
-          ]).size,
-        };
-
-        await pushLocalBackupToCloud({
-          user: targetUser,
-          papers: local.papers.filter((p) => !cloudPaperIds.has(p.testId)),
-          attempts: local.attempts.filter((a) => {
-            const c = cloudAttemptMap.get(a.attemptId);
-            return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
-          }),
-          mistakeMeta: local.mistakeMeta.filter((m) => {
-            const c = cloudMetaMap.get(m.metaId);
-            return !c || m.updatedAt > c.updatedAt;
-          }),
-          analyses: local.analyses.filter((an) => !cloudAnalysisIds.has(an.analysisId)),
-          offlineAnalyses: local.offlineAnalyses.filter((o) => !cloudOfflineIds.has(o.id)),
-          profile: {
-            displayName: curPrefs.displayName ?? targetUser.displayName ?? 'Student',
-            username: curPrefs.username,
-            storageMode: 'cloud',
-            preferences: curPrefs,
-          },
-          profileCounts: mergedCounts,
-        });
-        const merged = await mergeLocalRecords({
-          papers: pulled.papers.filter((x) => !deletedDuringSyncRef.current.papers.has(x.testId)),
-          attempts: pulled.attempts.filter(
-            (x) => !deletedDuringSyncRef.current.attempts.has(x.attemptId)
-          ),
-          mistakeMeta: pulled.mistakeMeta,
-          analyses: pulled.analyses.filter(
-            (x) => !deletedDuringSyncRef.current.analyses.has(x.analysisId)
-          ),
-          offlineAnalyses: pulled.offlineAnalyses.filter(
-            (x) => !deletedDuringSyncRef.current.offlineAnalyses.has(x.id)
-          ),
-        });
-        if (
-          merged.papersAdded +
-            merged.attemptsAdded +
-            merged.analysesAdded +
-            merged.mistakeMetaMerged +
-            merged.offlineAnalysesAdded >
-          0
-        ) {
-          await refreshAllFromDB();
-        }
-      } catch {
-        // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
-      } finally {
         bgSyncInFlightRef.current = false;
         bgSyncPromiseRef.current = null;
         if (bgSyncDirtyRef.current) {
           bgSyncDirtyRef.current = false;
-          window.setTimeout(() => {
-            void runSilentBackgroundSync();
-          }, 1200);
+          scheduleBgSyncRef.current?.(1200);
         }
+        setSyncingCloud(false);
       }
-    })();
-    bgSyncPromiseRef.current = task;
-    await task;
-  }, [refreshAllFromDB]);
+    },
+    [runUnifiedCloudSync]
+  );
+
+  const runSilentBackgroundSync = useCallback(
+    async (options?: { immediate?: boolean }) => {
+      const targetUser = authUserRef.current;
+      const curPrefs = userPrefsRef.current;
+      if (!targetUser || curPrefs.storageMode !== 'cloud') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      if (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
+        bgSyncDirtyRef.current = true;
+        await bgSyncPromiseRef.current.catch(() => {});
+        if (!options?.immediate) return;
+      }
+
+      if (bgSyncInFlightRef.current) {
+        bgSyncDirtyRef.current = true;
+        return;
+      }
+
+      bgSyncInFlightRef.current = true;
+      const task = (async () => {
+        try {
+          do {
+            bgSyncDirtyRef.current = false;
+            await runUnifiedCloudSync({ targetUser, silent: true });
+          } while (options?.immediate && bgSyncDirtyRef.current);
+        } catch {
+          // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
+        } finally {
+          bgSyncInFlightRef.current = false;
+          bgSyncPromiseRef.current = null;
+          if (bgSyncDirtyRef.current && !options?.immediate) {
+            bgSyncDirtyRef.current = false;
+            scheduleBgSyncRef.current?.(1200);
+          }
+        }
+      })();
+      bgSyncPromiseRef.current = task;
+      await task;
+    },
+    [runUnifiedCloudSync]
+  );
 
   const scheduleBackgroundSync = useCallback(
     (delayMs = 1800) => {
@@ -841,6 +956,10 @@ export default function App() {
     },
     [runSilentBackgroundSync]
   );
+
+  useEffect(() => {
+    scheduleBgSyncRef.current = scheduleBackgroundSync;
+  }, [scheduleBackgroundSync]);
 
   useEffect(() => {
     return () => {
@@ -862,13 +981,16 @@ export default function App() {
         password: params.password,
         displayName: params.displayName,
       });
-      updatePrefs({
-        displayName: params.displayName,
-        username: params.username,
-        email: params.email,
-        storageMode: 'cloud',
-        cloudSignedIn: true,
-      });
+      updatePrefs(
+        {
+          displayName: params.displayName,
+          username: params.username,
+          email: params.email,
+          storageMode: 'cloud',
+          cloudSignedIn: true,
+        },
+        { skipSync: true }
+      );
       await syncWithFirebase(user, {
         displayName: params.displayName,
         username: params.username,
@@ -894,7 +1016,7 @@ export default function App() {
   const handleCloudSignOut = useCallback(async () => {
     try {
       await signOutFromBackup();
-      updatePrefs({ cloudSignedIn: false, storageMode: 'local' });
+      updatePrefs({ cloudSignedIn: false, storageMode: 'local' }, { skipSync: true });
       setFeedback({
         type: 'success',
         text: 'Signed out. Switched back to Local Device offline mode.',
@@ -1059,6 +1181,7 @@ export default function App() {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const paper = validateAndNormalizePaper(parsed);
+      clearTombstone('papers', paper.testId);
       await savePaper(paper);
       await refreshAllFromDB();
       scheduleBackgroundSync();
@@ -1082,6 +1205,7 @@ export default function App() {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const normalized = normalizeOfflineTestAnalysis(parsed);
+      clearTombstone('offlineAnalyses', normalized.id);
       await saveOfflineAnalysis(normalized);
       const patches = extractMetaPatchesFromOfflineAnalysis(normalized);
       let syncedRemarksCount = 0;
@@ -1113,11 +1237,12 @@ export default function App() {
   };
 
   const handleDeleteOfflineAnalysis = async (id: string) => {
-    deletedDuringSyncRef.current.offlineAnalyses.add(id);
+    recordTombstone('offlineAnalyses', id);
     await deleteOfflineAnalysis(id);
     const activeUser = authUserRef.current;
     if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
       void deleteCloudOfflineAnalysis(activeUser.uid, id).catch(() => {});
+      scheduleBackgroundSync();
     }
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Offline test analysis removed.' });
@@ -1136,6 +1261,7 @@ export default function App() {
       try {
         const paper = await loadFullPublicPaper(entry);
         // Cache locally in IndexedDB for instant offline reuse
+        clearTombstone('papers', paper.testId);
         await savePaper(paper);
         setPublicPapers((prev) =>
           prev.map((item) => (item.id === entry.id ? { ...item, paper } : item))
@@ -1152,7 +1278,7 @@ export default function App() {
         setLoadingPublicPaperId(null);
       }
     },
-    [refreshAllFromDB, syncHistory]
+    [clearTombstone, refreshAllFromDB, syncHistory]
   );
 
   const handleStartPyqEntry = useCallback(
@@ -1180,6 +1306,7 @@ export default function App() {
             ...validateAndNormalizePaper(raw),
             importedAt: Date.now(),
           };
+          clearTombstone('papers', paper.testId);
           await savePaper(paper);
         }
         setStaticPyqCatalog((prev) =>
@@ -1197,7 +1324,7 @@ export default function App() {
         setLoadingPublicPaperId(null);
       }
     },
-    [refreshAllFromDB, syncHistory]
+    [clearTombstone, refreshAllFromDB, syncHistory]
   );
 
   const handleDownloadAll2026Pyqs = useCallback(async () => {
@@ -1233,6 +1360,7 @@ export default function App() {
               ...validateAndNormalizePaper(raw),
               importedAt: Date.now(),
             };
+            clearTombstone('papers', normalized.testId);
             downloaded.push(normalized);
           }
         } catch {
@@ -1273,7 +1401,7 @@ export default function App() {
       setDownloadingAllPyqs(false);
       window.setTimeout(() => setPyqDownloadProgress(null), 1500);
     }
-  }, [downloadingAllPyqs, papers, refreshAllFromDB, staticPyqCatalog]);
+  }, [clearTombstone, downloadingAllPyqs, papers, refreshAllFromDB, staticPyqCatalog]);
 
   const handleLaunchExam = async (
     paper: TestPaper,
@@ -1406,15 +1534,8 @@ export default function App() {
       userPrefsRef.current.storageMode === 'cloud' &&
       (typeof navigator === 'undefined' || navigator.onLine !== false);
     if (shouldSyncBeforeReload) {
-      const waitForFullPostSubmitSync = async () => {
-        await runSilentBackgroundSync();
-        if (bgSyncDirtyRef.current) {
-          bgSyncDirtyRef.current = false;
-          await runSilentBackgroundSync();
-        }
-      };
       await Promise.race([
-        waitForFullPostSubmitSync(),
+        runSilentBackgroundSync({ immediate: true }),
         new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
       ]);
     } else {
@@ -1424,27 +1545,33 @@ export default function App() {
   };
 
   const handleDeletePaper = async (testId: string) => {
-    deletedDuringSyncRef.current.papers.add(testId);
+    recordTombstone('papers', testId);
     await deletePaper(testId);
     const activeUser = authUserRef.current;
     if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
       void deleteCloudPaper(activeUser.uid, testId).catch(() => {});
+      scheduleBackgroundSync();
     }
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Paper deleted from local device storage.' });
   };
 
   const handleDeleteAttempt = async (attemptId: string) => {
-    deletedDuringSyncRef.current.attempts.add(attemptId);
-    for (const an of analyses) {
-      if (an.attemptId === attemptId) {
-        deletedDuringSyncRef.current.analyses.add(an.analysisId);
-      }
+    recordTombstone('attempts', attemptId);
+    const linkedAnalysisIds = analyses
+      .filter((an) => an.attemptId === attemptId)
+      .map((an) => an.analysisId);
+    for (const analysisId of linkedAnalysisIds) {
+      recordTombstone('analyses', analysisId);
     }
     await deleteAttempt(attemptId);
     const activeUser = authUserRef.current;
     if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
       void deleteCloudAttempt(activeUser.uid, attemptId).catch(() => {});
+      for (const analysisId of linkedAnalysisIds) {
+        void deleteCloudAnalysis(activeUser.uid, analysisId).catch(() => {});
+      }
+      scheduleBackgroundSync();
     }
     await refreshAllFromDB();
     setFeedback({ type: 'success', text: 'Attempt and linked analyses deleted.' });
@@ -1572,7 +1699,11 @@ export default function App() {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const summary = await restoreFullBackup(parsed);
-      await refreshAllFromDB();
+      const refreshed = await refreshAllFromDB();
+      for (const p of refreshed.papers) clearTombstone('papers', p.testId);
+      for (const a of refreshed.attempts) clearTombstone('attempts', a.attemptId);
+      for (const an of refreshed.analyses) clearTombstone('analyses', an.analysisId);
+      for (const off of refreshed.offlineAnalyses) clearTombstone('offlineAnalyses', off.id);
       setFeedback({
         type: summary.skippedPapers.length > 0 ? 'warning' : 'success',
         text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.offlineAnalysisCount ?? 0} offline tests.`,

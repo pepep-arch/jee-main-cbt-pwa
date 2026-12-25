@@ -851,6 +851,18 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       typeof q.passageId === 'string' && q.passageId.trim() ? q.passageId.trim() : undefined;
     const passageHtml =
       typeof q.passageHtml === 'string' && q.passageHtml.trim() ? q.passageHtml.trim() : undefined;
+    const originMetaId =
+      typeof q.originMetaId === 'string' && q.originMetaId.trim()
+        ? q.originMetaId.trim()
+        : undefined;
+    const originTestId =
+      typeof q.originTestId === 'string' && q.originTestId.trim()
+        ? q.originTestId.trim()
+        : undefined;
+    const originQuestionId =
+      typeof q.originQuestionId === 'string' && q.originQuestionId.trim()
+        ? q.originQuestionId.trim()
+        : undefined;
 
     return {
       id,
@@ -863,6 +875,9 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       sourceTag: String(q.sourceTag || ''),
       ...(passageId ? { passageId } : {}),
       ...(passageHtml ? { passageHtml } : {}),
+      ...(originMetaId ? { originMetaId } : {}),
+      ...(originTestId ? { originTestId } : {}),
+      ...(originQuestionId ? { originQuestionId } : {}),
       questionHtml,
       options,
       correctAnswer,

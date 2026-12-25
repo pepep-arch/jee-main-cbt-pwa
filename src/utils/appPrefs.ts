@@ -211,6 +211,11 @@ export function loadUserPreferences(): UserPreferences {
         parsed.dailyRetryGoal <= 50
           ? Math.round(parsed.dailyRetryGoal)
           : 10,
+      ...(typeof parsed.prefsUpdatedAt === 'number' &&
+      Number.isFinite(parsed.prefsUpdatedAt) &&
+      parsed.prefsUpdatedAt >= 0
+        ? { prefsUpdatedAt: Math.round(parsed.prefsUpdatedAt) }
+        : {}),
       hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
       hasUsedSampleTemplates: Boolean(parsed.hasUsedSampleTemplates),
       readNotificationIds: Array.isArray(parsed.readNotificationIds)
@@ -229,4 +234,150 @@ export function saveUserPreferences(prefs: UserPreferences): void {
   } catch {
     // Ignore storage quota / private mode errors
   }
+}
+
+export interface DeletedRecordTombstones {
+  papers: Record<string, number>;
+  attempts: Record<string, number>;
+  analyses: Record<string, number>;
+  offlineAnalyses: Record<string, number>;
+}
+
+const TOMBSTONES_STORAGE_KEY = 'jee_cbt_deleted_tombstones_v1';
+const MAX_TOMBSTONES_PER_BUCKET = 150;
+
+export function createEmptyTombstones(): DeletedRecordTombstones {
+  return { papers: {}, attempts: {}, analyses: {}, offlineAnalyses: {} };
+}
+
+function sanitizeTombstoneBucket(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries: Array<[string, number]> = [];
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      k &&
+      k.length <= 200 &&
+      typeof v === 'number' &&
+      Number.isFinite(v) &&
+      v > 0
+    ) {
+      entries.push([k, Math.round(v)]);
+    }
+  }
+  entries.sort((a, b) => b[1] - a[1]);
+  const out: Record<string, number> = {};
+  for (const [k, v] of entries.slice(0, MAX_TOMBSTONES_PER_BUCKET)) {
+    out[k] = v;
+  }
+  return out;
+}
+
+export function sanitizeDeletedTombstones(raw: unknown): DeletedRecordTombstones {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createEmptyTombstones();
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    papers: sanitizeTombstoneBucket(obj.papers),
+    attempts: sanitizeTombstoneBucket(obj.attempts),
+    analyses: sanitizeTombstoneBucket(obj.analyses),
+    offlineAnalyses: sanitizeTombstoneBucket(obj.offlineAnalyses),
+  };
+}
+
+export function mergeDeletedTombstones(
+  local: DeletedRecordTombstones,
+  remote?: Partial<DeletedRecordTombstones> | null
+): DeletedRecordTombstones {
+  const mergeBucket = (
+    a: Record<string, number>,
+    b?: Record<string, number>
+  ): Record<string, number> => {
+    const merged: Record<string, number> = { ...a };
+    if (b) {
+      for (const [k, v] of Object.entries(b)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v > (merged[k] ?? 0)) {
+          merged[k] = Math.round(v);
+        }
+      }
+    }
+    return sanitizeTombstoneBucket(merged);
+  };
+  return {
+    papers: mergeBucket(local.papers, remote?.papers),
+    attempts: mergeBucket(local.attempts, remote?.attempts),
+    analyses: mergeBucket(local.analyses, remote?.analyses),
+    offlineAnalyses: mergeBucket(local.offlineAnalyses, remote?.offlineAnalyses),
+  };
+}
+
+export function loadDeletedTombstones(): DeletedRecordTombstones {
+  if (typeof window === 'undefined') return createEmptyTombstones();
+  try {
+    const raw = window.localStorage.getItem(TOMBSTONES_STORAGE_KEY);
+    if (!raw) return createEmptyTombstones();
+    return sanitizeDeletedTombstones(JSON.parse(raw));
+  } catch {
+    return createEmptyTombstones();
+  }
+}
+
+export function saveDeletedTombstones(tombstones: DeletedRecordTombstones): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      TOMBSTONES_STORAGE_KEY,
+      JSON.stringify(sanitizeDeletedTombstones(tombstones))
+    );
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+export function mergePreferencesNewestWins(
+  localPrefs: UserPreferences,
+  cloudPrefs?: Partial<UserPreferences> | null
+): UserPreferences {
+  if (!cloudPrefs || typeof cloudPrefs !== 'object') {
+    return localPrefs;
+  }
+  const localTs =
+    typeof localPrefs.prefsUpdatedAt === 'number' && Number.isFinite(localPrefs.prefsUpdatedAt)
+      ? localPrefs.prefsUpdatedAt
+      : 0;
+  const cloudTs =
+    typeof cloudPrefs.prefsUpdatedAt === 'number' && Number.isFinite(cloudPrefs.prefsUpdatedAt)
+      ? cloudPrefs.prefsUpdatedAt
+      : 0;
+
+  const cloudWins = cloudTs > localTs;
+  const mergedChapterStatusMap: Record<string, 'not_started' | 'revising' | 'confident'> = {};
+  const addStatuses = (src?: Record<string, unknown>) => {
+    if (!src || typeof src !== 'object') return;
+    for (const [k, v] of Object.entries(src)) {
+      if (v === 'revising' || v === 'confident') {
+        mergedChapterStatusMap[k] = v;
+      } else if (v === 'not_started') {
+        delete mergedChapterStatusMap[k];
+      }
+    }
+  };
+  if (cloudWins) {
+    addStatuses(localPrefs.chapterStatusMap);
+    addStatuses(cloudPrefs.chapterStatusMap);
+  } else {
+    addStatuses(cloudPrefs.chapterStatusMap);
+    addStatuses(localPrefs.chapterStatusMap);
+  }
+
+  const base = cloudWins ? { ...localPrefs, ...cloudPrefs } : { ...cloudPrefs, ...localPrefs };
+  return {
+    ...base,
+    chapterStatusMap: mergedChapterStatusMap,
+    prefsUpdatedAt: Math.max(localTs, cloudTs) || undefined,
+    // Keep device-local session fields intact
+    cloudSignedIn: localPrefs.cloudSignedIn,
+    storageMode: localPrefs.storageMode,
+    email: localPrefs.email,
+  };
 }

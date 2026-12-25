@@ -29,6 +29,13 @@ export function sanitizeSavedAnswer(
   return trimmed;
 }
 
+export function numericalValuesMatch(selected: number, expected: number): boolean {
+  if (!Number.isFinite(selected) || !Number.isFinite(expected)) return false;
+  const absExpected = Math.abs(expected);
+  const tol = absExpected > 0 && absExpected < 1e-3 ? absExpected * 1e-3 : 1e-4;
+  return Math.abs(selected - expected) <= tol;
+}
+
 export function isAnswerCorrect(
   type: QuestionType,
   selectedAnswer: string,
@@ -70,7 +77,7 @@ export function isAnswerCorrect(
   const numSelected = Number(cleanSelected);
   const numCorrect = Number(cleanCorrect);
   if (Number.isFinite(numSelected) && Number.isFinite(numCorrect)) {
-    return Math.abs(numSelected - numCorrect) <= 1e-4;
+    return numericalValuesMatch(numSelected, numCorrect);
   }
   return false;
 }
@@ -162,7 +169,7 @@ export function evaluateQuestionResponse(
   if (question.acceptedNumericalValues && question.acceptedNumericalValues.length > 0) {
     const matched =
       Number.isFinite(numSelected) &&
-      question.acceptedNumericalValues.some((val) => Math.abs(numSelected - val) <= 1e-4);
+      question.acceptedNumericalValues.some((val) => numericalValuesMatch(numSelected, val));
     return matched
       ? { status: 'correct', marks: rule.correct }
       : { status: 'wrong', marks: rule.wrong };
