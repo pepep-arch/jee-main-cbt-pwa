@@ -88,7 +88,7 @@ import { verifyActiveInternetConnectivity } from '../hooks/usePWA';
 import { BasicCalculator } from './BasicCalculator';
 import { ExamTimer } from './ExamTimer';
 import { MathContent } from './MathContent';
-import { NumericKeypad } from './NumericKeypad';
+import { NumericKeypad, sanitizeNumericInput } from './NumericKeypad';
 import { OfflineHeaderBadge } from './PWAInstallButton';
 import { PaletteSymbol } from './PaletteSymbol';
 import { ScratchpadOverlay } from './ScratchpadOverlay';
@@ -161,14 +161,31 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcMinimized, setCalcMinimized] = useState(false);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
-  const [pacingLevel, setPacingLevel] = useState<0 | 1 | 2>(0);
+  const [scratchpadDocked, setScratchpadDocked] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false
+  );
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false
+  );
+  const [, setPacingTick] = useState(0);
   const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const isPaused = isUntimed && Boolean(session.pausedAt);
   const allowScratchpad = Boolean(session.allowScratchpad);
   const softPacingEnabled = Boolean(session.softPacingAlert && !session.strictMode);
+  const effectiveScratchpadDocked =
+    allowScratchpad && scratchpadOpen && scratchpadDocked && isDesktopViewport;
   const fontMeta = FONT_SCALE_META[fontScale];
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const sync = () => setIsDesktopViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const handleStepFont = useCallback((delta: -1 | 1) => {
     setFontScale((prev) => {
@@ -221,6 +238,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const lastTickMsRef = useRef<number>(Date.now());
 
   const currentQuestion = paper.questions[session.currentQuestionIndex] ?? paper.questions[0];
+
+  const currentWarnSec = getSubjectTimeSinkThresholdSec(currentQuestion?.subject || '');
+  const currentCritSec = currentWarnSec + 60;
+  const currentActiveSec = currentQuestion ? (activeTimeMapRef.current[currentQuestion.id] ?? 0) : 0;
+  const pacingLevel: 0 | 1 | 2 =
+    !softPacingEnabled || !currentQuestion
+      ? 0
+      : currentActiveSec >= currentCritSec
+        ? 2
+        : currentActiveSec >= currentWarnSec
+          ? 1
+          : 0;
 
   const resolveTimerKeyForQuestion = useCallback(
     (q: Question | undefined): string | null => {
@@ -643,14 +672,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         exitActiveSinceRef.current === null &&
         document.visibilityState === 'visible'
       ) {
-        const nextActive = (activeTimeMapRef.current[q.id] ?? 0) + Math.min(deltaSec, 2);
+        const prevActive = activeTimeMapRef.current[q.id] ?? 0;
+        const nextActive = prevActive + Math.min(deltaSec, 2);
         activeTimeMapRef.current[q.id] = nextActive;
 
         if (snap.softPacingAlert && !snap.strictMode) {
           const warnSec = getSubjectTimeSinkThresholdSec(q.subject || '');
           const critSec = warnSec + 60;
+          const prevLevel: 0 | 1 | 2 = prevActive >= critSec ? 2 : prevActive >= warnSec ? 1 : 0;
           const nextLevel: 0 | 1 | 2 = nextActive >= critSec ? 2 : nextActive >= warnSec ? 1 : 0;
-          setPacingLevel((prev) => (prev === nextLevel ? prev : nextLevel));
+          if (nextLevel !== prevLevel) {
+            setPacingTick((t) => t + 1);
+          }
         }
       }
 
@@ -658,18 +691,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     },
     [applySectionTimerSync, isUntimed, paper.questions]
   );
-
-  // Sync soft pacing indicator immediately when switching questions
-  useEffect(() => {
-    if (!softPacingEnabled || !currentQuestion) {
-      setPacingLevel(0);
-      return;
-    }
-    const elapsed = activeTimeMapRef.current[currentQuestion.id] ?? 0;
-    const warnSec = getSubjectTimeSinkThresholdSec(currentQuestion.subject || '');
-    const critSec = warnSec + 60;
-    setPacingLevel(elapsed >= critSec ? 2 : elapsed >= warnSec ? 1 : 0);
-  }, [currentQuestion, softPacingEnabled]);
 
   const toggleUntimedPause = useCallback(() => {
     if (!isUntimed || submittedRef.current) return;
@@ -2023,7 +2044,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               type="button"
               onClick={() => {
                 if (window.matchMedia(DOCKED_PALETTE_MEDIA_QUERY).matches) {
-                  setSidebarOpen((v) => !v);
+                  if (effectiveScratchpadDocked) {
+                    setScratchpadOpen(false);
+                    setSidebarOpen(true);
+                  } else {
+                    setSidebarOpen((v) => !v);
+                  }
                 } else {
                   setMobileDrawerOpen((v) => !v);
                 }
@@ -2356,7 +2382,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
         </main>
 
-        {sidebarOpen && (
+        {allowScratchpad && (
+          <ScratchpadOverlay
+            isOpen={scratchpadOpen}
+            questionKey={currentQuestion.id}
+            questionLabel={`Q.${currentQuestion.qNo}`}
+            docked={scratchpadDocked}
+            onDockedChange={setScratchpadDocked}
+            onClose={() => setScratchpadOpen(false)}
+          />
+        )}
+
+        {sidebarOpen && !effectiveScratchpadDocked && (
           <aside
             aria-label="Question Palette"
             className="palette-docked-sidebar w-64 shrink-0 border-l border-slate-200 bg-white md:w-72 xl:w-80"
@@ -2422,7 +2459,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           }}
           onInsertValue={(val) => {
             if (currentQuestion.type === 'NUMERICAL') {
-              updateDraftAnswer(val);
+              const cleaned = sanitizeNumericInput(val);
+              if (cleaned) updateDraftAnswer(cleaned);
             }
           }}
           onEvaluation={() => {
@@ -2481,14 +2519,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             </p>
           </div>
         </div>
-      )}
-      {allowScratchpad && (
-        <ScratchpadOverlay
-          isOpen={scratchpadOpen}
-          questionKey={currentQuestion.id}
-          questionLabel={`Q.${currentQuestion.qNo}`}
-          onClose={() => setScratchpadOpen(false)}
-        />
       )}
 
       {isPaused && (

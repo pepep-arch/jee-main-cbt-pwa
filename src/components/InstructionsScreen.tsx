@@ -570,7 +570,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                   Soft Pacing Alert (Practice)
                 </p>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Shows a gentle time cue after 2m 30s on one question. Automatically disabled in Strict Mode.
+                  Shows a gentle subject-aware time cue (1m 30s Chem, 2m 30s Phy, 3m 30s Math). Automatically disabled in Strict Mode.
                 </p>
               </div>
             </div>

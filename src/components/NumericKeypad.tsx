@@ -6,9 +6,21 @@ interface NumericKeypadProps {
   onChange: (next: string) => void;
 }
 
-function sanitizeNumericInput(raw: string): string {
-  // Allow optional leading minus, digits, and at most one decimal point
-  let cleaned = raw.replace(/[^0-9.-]/g, '');
+export function sanitizeNumericInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  // Preserve valid (or partially typed) scientific notation from calculator inserts (e.g. "1e-13", "1.5e+15")
+  const sciMatch = trimmed.match(/^([+-]?)(\d*(?:\.\d*)?)[eE]([+-]?\d{0,3})/);
+  if (sciMatch && (sciMatch[2].replace('.', '').length > 0)) {
+    const sign = sciMatch[1] === '-' ? '-' : '';
+    const mantissa = sciMatch[2];
+    const exponent = sciMatch[3];
+    return `${sign}${mantissa}e${exponent}`.slice(0, 20);
+  }
+
+  // Standard decimal: allow optional leading minus, digits, and at most one decimal point
+  let cleaned = trimmed.replace(/[^0-9.-]/g, '');
   const isNegative = cleaned.startsWith('-');
   cleaned = cleaned.replace(/-/g, '');
   const parts = cleaned.split('.');
@@ -16,7 +28,7 @@ function sanitizeNumericInput(raw: string): string {
     cleaned = `${parts[0]}.${parts.slice(1).join('')}`;
   }
   const result = (isNegative ? '-' : '') + cleaned;
-  return result.slice(0, 14);
+  return result.slice(0, 16);
 }
 
 export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange }) => {
@@ -30,7 +42,7 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
       return;
     }
     if (char === '.') {
-      if (value.includes('.') || value.length >= 14) return;
+      if (value.includes('.') || /[eE]/.test(value) || value.length >= 14) return;
       onChange(value === '' || value === '-' ? (value.length <= 12 ? `${value}0.` : value) : `${value}.`);
       return;
     }
