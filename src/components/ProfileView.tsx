@@ -1136,7 +1136,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           onClick={() => {
                             setDraftTargetExam(exam);
                             const nextMax = exam === 'JEE Advanced' ? 360 : 300;
-                            setDraftTargetScore((prev) => Math.max(0, Math.min(nextMax, prev)));
+                            const rawScore =
+                              draftTargetScoreText.trim() !== '' && Number.isFinite(Number(draftTargetScoreText))
+                                ? Math.round(Number(draftTargetScoreText))
+                                : draftTargetScore;
+                            const clamped = Math.max(0, Math.min(nextMax, rawScore));
+                            setDraftTargetScore(clamped);
+                            setDraftTargetScoreText(String(clamped));
                           }}
                           className={`min-h-[44px] rounded-2xl border text-sm font-semibold transition-colors ${
                             draftTargetExam === exam
@@ -1638,10 +1644,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     onClick={() => {
                       const maxScore = draftTargetExam === 'JEE Advanced' ? 360 : 300;
+                      const parsedYear = Number(draftTargetYearText);
+                      const nextYear =
+                        draftTargetYearText.trim() !== '' && Number.isFinite(parsedYear)
+                          ? Math.max(2025, Math.min(2035, Math.round(parsedYear)))
+                          : prefs.targetYear;
+                      const parsedScore = Number(draftTargetScoreText);
+                      const nextScore =
+                        draftTargetScoreText.trim() !== '' && Number.isFinite(parsedScore)
+                          ? Math.max(0, Math.min(maxScore, Math.round(parsedScore)))
+                          : 0;
                       onUpdatePrefs({
                         targetExam: draftTargetExam,
-                        targetYear: Math.max(2025, Math.min(2035, Math.round(draftTargetYear))),
-                        targetScore: Math.max(0, Math.min(maxScore, Math.round(draftTargetScore))),
+                        targetYear: nextYear,
+                        targetScore: nextScore,
                       });
                       setSheet(null);
                     }}

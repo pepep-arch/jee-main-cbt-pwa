@@ -192,6 +192,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     setBulkProgress(null);
     setBulkSummary(null);
     setFileError(null);
+    setAlsoNotify(true);
   };
 
   const handlePaperFiles = async (fileList: FileList | File[] | null | undefined) => {
@@ -1185,59 +1186,85 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             ) : (
               <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
                 {publicPapers.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 ${
-                      entry.isHidden ? 'border-[#E2E8F0] bg-[#F8FAFC] opacity-80' : 'border-[#E6ECF5]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="truncate text-xs font-bold text-[#0F172A]">{entry.title}</p>
-                        {entry.isHidden && (
-                          <span className="rounded-full bg-[#E2E8F0] px-1.5 py-0.5 text-[10px] font-bold text-[#475569]">
-                            Hidden
-                          </span>
-                        )}
+                  <div key={entry.id} className="space-y-2">
+                    <div
+                      className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 ${
+                        entry.isHidden ? 'border-[#E2E8F0] bg-[#F8FAFC] opacity-80' : 'border-[#E6ECF5]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-xs font-bold text-[#0F172A]">{entry.title}</p>
+                          {entry.isHidden && (
+                            <span className="rounded-full bg-[#E2E8F0] px-1.5 py-0.5 text-[10px] font-bold text-[#475569]">
+                              Hidden
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#64748B]">
+                          {entry.category === 'pyq' ? `PYQ ${entry.year}` : 'Public Mock'} ·{' '}
+                          {entry.questionCount} Qs
+                          {entry.isChunked ? ` · ${entry.chunkCount} parts` : ''}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-[#64748B]">
-                        {entry.category === 'pyq' ? `PYQ ${entry.year}` : 'Public Mock'} ·{' '}
-                        {entry.questionCount} Qs
-                        {entry.isChunked ? ` · ${entry.chunkCount} parts` : ''}
-                      </p>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy || !emailVerified}
+                          aria-label={entry.isHidden ? `Show ${entry.title}` : `Hide ${entry.title}`}
+                          title={entry.isHidden ? 'Show to everyone' : 'Hide from users'}
+                          onClick={() => void handleToggleHidden(entry)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F1F5F9]"
+                        >
+                          {entry.isHidden ? (
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || !emailVerified}
+                          aria-label={`Delete published paper ${entry.title}`}
+                          onClick={() =>
+                            setConfirmDelete({
+                              kind: 'public_paper',
+                              id: entry.id,
+                              label: entry.title,
+                              entry,
+                            })
+                          }
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#FEE2E2] bg-white text-[#EF4444] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={busy || !emailVerified}
-                        aria-label={entry.isHidden ? `Show ${entry.title}` : `Hide ${entry.title}`}
-                        title={entry.isHidden ? 'Show to everyone' : 'Hide from users'}
-                        onClick={() => void handleToggleHidden(entry)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F1F5F9]"
-                      >
-                        {entry.isHidden ? (
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || !emailVerified}
-                        aria-label={`Delete published paper ${entry.title}`}
-                        onClick={() =>
-                          setConfirmDelete({
-                            kind: 'public_paper',
-                            id: entry.id,
-                            label: entry.title,
-                            entry,
-                          })
-                        }
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#FEE2E2] bg-white text-[#EF4444] hover:bg-[#FEF2F2]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {confirmDelete?.kind === 'public_paper' && confirmDelete.id === entry.id && (
+                      <div className="space-y-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3">
+                        <p className="text-xs font-semibold text-[#991B1B]">
+                          Permanently delete <strong>{confirmDelete.label}</strong> for all users?
+                        </p>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDelete(null)}
+                            className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleConfirmDelete()}
+                            className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                          >
+                            {busy ? 'Deleting...' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1301,27 +1328,51 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               )}
               <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
                 {pyqCatalog.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-[#E6ECF5] px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-[#0F172A]">{item.title}</p>
-                      <p className="text-[11px] text-[#64748B]">
-                        {item.year} · {item.questionCount} Qs
-                      </p>
+                  <div key={item.id} className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#E6ECF5] px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-[#0F172A]">{item.title}</p>
+                        <p className="text-[11px] text-[#64748B]">
+                          {item.year} · {item.questionCount} Qs
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !emailVerified}
+                        aria-label={`Delete published PYQ ${item.title}`}
+                        onClick={() =>
+                          setConfirmDelete({ kind: 'pyq', id: item.id, label: item.title })
+                        }
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#FEE2E2] text-[#EF4444] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy || !emailVerified}
-                      aria-label={`Delete published PYQ ${item.title}`}
-                      onClick={() =>
-                        setConfirmDelete({ kind: 'pyq', id: item.id, label: item.title })
-                      }
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#FEE2E2] text-[#EF4444] hover:bg-[#FEF2F2]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    {confirmDelete?.kind === 'pyq' && confirmDelete.id === item.id && (
+                      <div className="space-y-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3">
+                        <p className="text-xs font-semibold text-[#991B1B]">
+                          Permanently delete <strong>{confirmDelete.label}</strong> for all users?
+                        </p>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDelete(null)}
+                            className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleConfirmDelete()}
+                            className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                          >
+                            {busy ? 'Deleting...' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1344,27 +1395,51 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             ) : (
               <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
                 {notifications.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-[#E6ECF5] px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-[#0F172A]">{item.title}</p>
-                      <p className="text-[11px] text-[#64748B]">
-                        {item.badge} · {item.relativeTime}
-                      </p>
+                  <div key={item.id} className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#E6ECF5] px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-[#0F172A]">{item.title}</p>
+                        <p className="text-[11px] text-[#64748B]">
+                          {item.badge} · {item.relativeTime}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !emailVerified}
+                        aria-label={`Delete notification ${item.title}`}
+                        onClick={() =>
+                          setConfirmDelete({ kind: 'notif', id: item.id, label: item.title })
+                        }
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#FEE2E2] text-[#EF4444] hover:bg-[#FEF2F2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy || !emailVerified}
-                      aria-label={`Delete notification ${item.title}`}
-                      onClick={() =>
-                        setConfirmDelete({ kind: 'notif', id: item.id, label: item.title })
-                      }
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#FEE2E2] text-[#EF4444] hover:bg-[#FEF2F2]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    {confirmDelete?.kind === 'notif' && confirmDelete.id === item.id && (
+                      <div className="space-y-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3">
+                        <p className="text-xs font-semibold text-[#991B1B]">
+                          Permanently delete <strong>{confirmDelete.label}</strong> for all users?
+                        </p>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDelete(null)}
+                            className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleConfirmDelete()}
+                            className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                          >
+                            {busy ? 'Deleting...' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1476,6 +1551,32 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                       </button>
                     </div>
 
+                    {confirmDelete?.kind === 'request' && confirmDelete.id === req.id && (
+                      <div className="space-y-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3">
+                        <p className="text-xs font-semibold text-[#991B1B]">
+                          Permanently delete <strong>{confirmDelete.label}</strong> for all users?
+                        </p>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDelete(null)}
+                            className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleConfirmDelete()}
+                            className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626] disabled:opacity-60"
+                          >
+                            {busy ? 'Deleting...' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#334155]">
                       {req.details}
                     </p>
@@ -1557,35 +1658,6 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               })}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Inline Delete Confirmation (single-item deletes) */}
-      {confirmDelete &&
-        confirmDelete.kind !== 'bulk_public_pyqs' &&
-        confirmDelete.kind !== 'bulk_legacy_pyqs' && (
-        <div className="space-y-2.5 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-3.5">
-          <p className="text-xs font-semibold text-[#991B1B]">
-            Permanently delete <strong>{confirmDelete.label}</strong> for all users?
-          </p>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmDelete(null)}
-              className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleConfirmDelete()}
-              className="rounded-xl bg-[#EF4444] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#DC2626]"
-            >
-              {busy ? 'Deleting...' : 'Delete'}
-            </button>
-          </div>
         </div>
       )}
     </section>

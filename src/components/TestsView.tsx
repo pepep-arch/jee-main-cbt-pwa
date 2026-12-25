@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -16,7 +16,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { ExamAttempt, PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
+import type { ExamAttempt, PassageItem, PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
+import { buildMistakeMetaId } from '../utils/mistakeNotebook';
 import { computePaperMaxMarks, getPaperSubjects } from '../utils/scoring';
 import { resolveQuestionMarkingScheme } from '../utils/testParser';
 
@@ -180,17 +181,34 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const [selectedYear, setSelectedYear] = useState<number>(availableYears[0] ?? 2026);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [filtersBySubView, setFiltersBySubView] = useState<
+    Record<TestsSubView, { searchQuery: string; notAttemptedOnly: boolean }>
+  >({
+    local: { searchQuery: '', notAttemptedOnly: false },
+    cloud: { searchQuery: '', notAttemptedOnly: false },
+    pyqs: { searchQuery: '', notAttemptedOnly: false },
+  });
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [chapterFilter, setChapterFilter] = useState<string>('All');
-  const [notAttemptedOnly, setNotAttemptedOnly] = useState(false);
   const [chapSubject, setChapSubject] = useState<string>('Physics');
   const [chapTimed, setChapTimed] = useState(false);
 
-  useEffect(() => {
-    setSearchQuery('');
-    setNotAttemptedOnly(false);
-  }, [subView]);
+  const searchQuery = filtersBySubView[subView].searchQuery;
+  const notAttemptedOnly = filtersBySubView[subView].notAttemptedOnly;
+  const setSearchQuery = (value: string) =>
+    setFiltersBySubView((prev) => ({
+      ...prev,
+      [subView]: { ...prev[subView], searchQuery: value },
+    }));
+  const setNotAttemptedOnly = (value: boolean | ((prev: boolean) => boolean)) =>
+    setFiltersBySubView((prev) => {
+      const cur = prev[subView].notAttemptedOnly;
+      const next = typeof value === 'function' ? value(cur) : value;
+      return {
+        ...prev,
+        [subView]: { ...prev[subView], notAttemptedOnly: next },
+      };
+    });
 
   const pyq2026StaticIds = useMemo(
     () => staticPyqCatalog.filter((e) => e.year === 2026).map((e) => e.id),
@@ -298,8 +316,23 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const launchChapterwisePyq = (chapter: string, rows: Array<{ question: Question; paper: TestPaper }>) => {
     if (rows.length === 0) return;
     const nowMs = Date.now();
+    const collectedPassages: Record<string, PassageItem> = {};
     const clonedQuestions: Question[] = rows.map((row, idx) => {
       const resolvedRule = resolveQuestionMarkingScheme(row.question, row.paper);
+      const srcPassageId = row.question.passageId;
+      const srcPassage = srcPassageId ? row.paper.passages?.[srcPassageId] : undefined;
+      let nextPassageId = srcPassageId;
+      if (srcPassageId && srcPassage) {
+        const namespacedId = `${row.paper.testId}__${srcPassageId}`
+          .replace(/[^a-zA-Z0-9_-]/g, '_');
+        if (!collectedPassages[namespacedId]) {
+          collectedPassages[namespacedId] = {
+            ...srcPassage,
+            id: namespacedId,
+          };
+        }
+        nextPassageId = namespacedId;
+      }
       return {
         ...row.question,
         id: `${row.paper.testId}__${row.question.id}__cw${idx + 1}`,
@@ -307,18 +340,19 @@ export const TestsView: React.FC<TestsViewProps> = ({
         subject: activeChapSubject,
         section: row.question.section || 'Sec A',
         sourceTag: row.paper.title,
+        ...(nextPassageId ? { passageId: nextPassageId } : {}),
+        ...(srcPassage && !row.question.passageHtml ? { passageHtml: srcPassage.html } : {}),
         markingScheme: resolvedRule,
         marks: resolvedRule.correct,
         negativeMarks: resolvedRule.wrong,
-        originMetaId: `${row.paper.testId}__${row.question.id}`
-          .replace(/[^a-zA-Z0-9_-]/g, '_')
-          .slice(0, 120),
+        originMetaId: buildMistakeMetaId(row.paper.testId, row.question.id),
         originTestId: row.paper.testId,
         originQuestionId: row.question.id,
       };
     });
     const baseScheme = rows[0].paper.markingScheme;
     const maxMarks = computePaperMaxMarks(clonedQuestions, undefined, baseScheme);
+    const hasCollectedPassages = Object.keys(collectedPassages).length > 0;
     const paper: TestPaper = {
       testId: `PYQ2026-CW-${nowMs}`,
       title: `2026 PYQs: ${chapter}`,
@@ -328,6 +362,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       durationMinutes: chapTimed ? Math.max(5, clonedQuestions.length * 2) : null,
       subjects: [activeChapSubject],
       hasSubjects: true,
+      ...(hasCollectedPassages ? { passages: collectedPassages } : {}),
       markingScheme: baseScheme,
       allowCalculator: false,
       questions: clonedQuestions,

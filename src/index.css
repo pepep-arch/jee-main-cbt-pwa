@@ -297,7 +297,8 @@ html[data-theme="warm"] .bg-\[\#ECFDF5\] {
 }
 
 html[data-theme="warm"] .bg-\[\#FFFBEB\],
-html[data-theme="warm"] .bg-\[\#FEF3C7\] {
+html[data-theme="warm"] .bg-\[\#FEF3C7\],
+html[data-theme="warm"] .bg-amber-50\/40 {
   background-color: #FBF0D9 !important;
 }
 
@@ -788,13 +789,40 @@ html[data-theme="dark"] [role="tab"][aria-selected="true"].bg-white {
   background-color: #24324B !important;
 }
 
+html[data-theme="dark"] .bg-\[\#E2E8F0\] {
+  background-color: #24324B !important;
+}
+
+html[data-theme="dark"] .text-\[\#9A3412\] {
+  color: #FDBA74 !important;
+}
+
+html[data-theme="dark"] .border-\[\#D1FAE5\] {
+  border-color: rgba(52, 211, 153, 0.35) !important;
+}
+
 html[data-theme="dark"] .hover\:bg-slate-100:hover,
 html[data-theme="dark"] .hover\:bg-slate-200:hover,
 html[data-theme="dark"] .hover\:bg-slate-200\/70:hover,
+html[data-theme="dark"] .hover\:bg-slate-300:hover,
 html[data-theme="dark"] .hover\:bg-\[\#F1F5F9\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#E2E8F0\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#F4F8FF\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#F8FBFF\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#DBEAFE\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#D1FAE5\]:hover {
   background-color: #24324B !important;
+}
+
+html[data-theme="dark"] .hover\:bg-\[\#FEF2F2\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#FEE2E2\]:hover,
+html[data-theme="dark"] .hover\:bg-red-50:hover {
+  background-color: rgba(239, 68, 68, 0.22) !important;
+}
+
+html[data-theme="dark"] .hover\:bg-\[\#FEF3C7\]:hover,
+html[data-theme="dark"] .hover\:bg-amber-200\/80:hover {
+  background-color: rgba(245, 158, 11, 0.26) !important;
 }
 
 /* Keep diagrams and chemical structures inside crisp white rounded boxes in dark mode */
