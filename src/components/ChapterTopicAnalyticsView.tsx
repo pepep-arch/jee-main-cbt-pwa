@@ -107,7 +107,7 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
 
   const speedAccuracyQuadrants = useMemo(() => {
     const rows = filterRowsBySubject(analytics.chapterRows, safeSubject).filter(
-      (r) => r.correct + r.wrong + r.partial > 0 && r.avgTimePerQuestionSec > 0
+      (r) => r.correct + r.wrong + r.partial > 0
     );
     const fastRight: typeof rows = [];
     const slowRight: typeof rows = [];
@@ -115,8 +115,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
     const slowWrong: typeof rows = [];
     for (const r of rows) {
       const limit = getSubjectTimeSinkThresholdSec(r.subject);
-      const isRight = r.accuracy >= 65;
-      const isSlow = r.avgTimePerQuestionSec > limit;
+      const paceSec = r.avgTimePerAttemptedSec ?? r.avgTimePerQuestionSec;
+      const isRight = r.accuracy >= 75;
+      const isSlow = paceSec > limit;
       if (isRight && !isSlow) fastRight.push(r);
       else if (isRight && isSlow) slowRight.push(r);
       else if (!isRight && !isSlow) fastWrong.push(r);
@@ -425,17 +426,33 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                       </div>
                       {q.rows.length > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
-                          {q.rows.slice(0, 6).map((ch) => (
-                            <button
-                              key={`${q.key}-${ch.subject}-${ch.normalizedKey}`}
-                              type="button"
-                              onClick={() => onPracticeWeak(ch.subject, ch.chapter)}
-                              className={`max-w-full truncate rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-opacity hover:opacity-80 ${q.pill}`}
-                              title={`${ch.chapter} (${ch.subject}): ${Math.round(ch.accuracy)}% · ${formatDurationShort(ch.avgTimePerQuestionSec)}/Q`}
-                            >
-                              {ch.chapter} · {Math.round(ch.accuracy)}%
-                            </button>
-                          ))}
+                          {q.rows.slice(0, 6).map((ch) => {
+                            const hasMistakes = ch.wrong + ch.unattempted + ch.partial > 0;
+                            const paceSec = ch.avgTimePerAttemptedSec ?? ch.avgTimePerQuestionSec;
+                            const labelText = `${ch.chapter} · ${Math.round(ch.accuracy)}%`;
+                            const titleText = hasMistakes
+                              ? `${ch.chapter} (${ch.subject}): ${Math.round(ch.accuracy)}% · ${formatDurationShort(paceSec)}/attempted Q`
+                              : `${ch.chapter} (${ch.subject}): ${Math.round(ch.accuracy)}% · ${formatDurationShort(paceSec)}/attempted Q (no mistakes to drill)`;
+                            return hasMistakes ? (
+                              <button
+                                key={`${q.key}-${ch.subject}-${ch.normalizedKey}`}
+                                type="button"
+                                onClick={() => onPracticeWeak(ch.subject, ch.chapter)}
+                                className={`max-w-full truncate rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-opacity hover:opacity-80 ${q.pill}`}
+                                title={titleText}
+                              >
+                                {labelText}
+                              </button>
+                            ) : (
+                              <span
+                                key={`${q.key}-${ch.subject}-${ch.normalizedKey}`}
+                                className={`max-w-full truncate rounded-full border px-2.5 py-0.5 text-[11px] font-semibold opacity-85 ${q.pill}`}
+                                title={titleText}
+                              >
+                                {labelText}
+                              </span>
+                            );
+                          })}
                           {q.rows.length > 6 && (
                             <span className="self-center text-[10px] font-semibold text-[#64748B]">
                               +{q.rows.length - 6} more

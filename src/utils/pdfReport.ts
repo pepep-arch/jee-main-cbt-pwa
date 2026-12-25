@@ -440,7 +440,11 @@ export function generateAttemptPdfDocument(attempt: ExamAttempt): jsPDF {
     const subjKey =
       lowSubj === 'maths' || lowSubj === 'math' || lowSubj === 'mathematics'
         ? 'mathematics'
-        : lowSubj;
+        : lowSubj === 'phy' || lowSubj === 'physics'
+          ? 'physics'
+          : lowSubj === 'chem' || lowSubj === 'chemistry'
+            ? 'chemistry'
+            : lowSubj;
     const key = `${subjKey}::${normalizeChapterKey(ch)}`;
     const entry = chapterMap.get(key) ?? {
       subject: rawSubj,
@@ -1096,13 +1100,28 @@ function stripHtmlForPdf(html: string): string {
     .replace(/&alpha;/gi, 'alpha')
     .replace(/&beta;/gi, 'beta')
     .replace(/&gamma;/gi, 'gamma')
-    .replace(/&delta;/gi, 'delta')
+    .replace(/&delta;/g, 'delta')
+    .replace(/&Delta;/g, 'Delta')
+    .replace(/&epsilon;/gi, 'eps')
     .replace(/&theta;/gi, 'theta')
     .replace(/&lambda;/gi, 'lambda')
     .replace(/&mu;/gi, 'mu')
     .replace(/&pi;/gi, 'pi')
+    .replace(/&rho;/gi, 'rho')
+    .replace(/&phi;/gi, 'phi')
     .replace(/&sigma;/gi, 'sigma')
-    .replace(/&omega;/gi, 'omega')
+    .replace(/&omega;/g, 'omega')
+    .replace(/&Omega;/g, 'ohm')
+    .replace(/&le;/gi, '<=')
+    .replace(/&ge;/gi, '>=')
+    .replace(/&ne;/gi, '!=')
+    .replace(/&approx;/gi, '~=')
+    .replace(/&times;/gi, 'x')
+    .replace(/&divide;/gi, '/')
+    .replace(/&plusmn;/gi, '±')
+    .replace(/&infin;/gi, 'inf')
+    .replace(/&sum;/gi, 'sum')
+    .replace(/&radic;/gi, 'sqrt')
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
       const cp = parseInt(hex, 16);
       return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
@@ -1203,7 +1222,8 @@ export function generateMistakesPdfDocument(input: MistakesPdfInput): jsPDF {
     const snippetLines = snippet ? doc.splitTextToSize(snippet, CONTENT_W - 10) : [];
     const maxSnippetLines = snippetLines.slice(0, 3);
     if (snippetLines.length > 3 && maxSnippetLines.length > 0) {
-      maxSnippetLines[2] = `${String(maxSnippetLines[2]).slice(0, -3).trimEnd()}...`;
+      const last = String(maxSnippetLines[2]).trimEnd();
+      maxSnippetLines[2] = last.length > 3 ? `${last.slice(0, -3).trimEnd()}...` : `${last}...`;
     }
 
     doc.setFont('helvetica', 'italic');
@@ -1213,7 +1233,8 @@ export function generateMistakesPdfDocument(input: MistakesPdfInput): jsPDF {
       : [];
     const remarkLines = rawRemarkLines.slice(0, 14);
     if (rawRemarkLines.length > 14 && remarkLines.length > 0) {
-      remarkLines[13] = `${String(remarkLines[13]).slice(0, -3).trimEnd()}...`;
+      const last = String(remarkLines[13]).trimEnd();
+      remarkLines[13] = last.length > 3 ? `${last.slice(0, -3).trimEnd()}...` : `${last}...`;
     }
 
     const reasonLineH = item.reasonTag ? 4.5 : 0;

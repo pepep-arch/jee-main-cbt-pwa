@@ -397,13 +397,53 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [reasonMarksCost]
   );
 
+  const [dayTick, setDayTick] = useState(0);
+
+  useEffect(() => {
+    const refreshIfNewDay = () => setDayTick((t) => t + 1);
+    const now = new Date();
+    const nextMidnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      0,
+      0,
+      5
+    );
+    const msUntilMidnight = Math.max(1000, nextMidnight.getTime() - now.getTime());
+    const timer = window.setTimeout(refreshIfNewDay, msUntilMidnight);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshIfNewDay();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [dayTick]);
+
+  const currentNowMs = useMemo(() => {
+    void dayTick;
+    return Date.now();
+  }, [dayTick]);
+
+  const currentDayKey = useMemo(() => {
+    const d = new Date(currentNowMs);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }, [currentNowMs]);
+
+  const allTimeCrossAnalytics = useMemo(
+    () => computeCrossAttemptAnalytics(analysisAttempts),
+    [analysisAttempts]
+  );
+
   const dailyRetryGoal = Math.max(5, Math.min(50, userPrefs.dailyRetryGoal ?? 10));
   const [dailyGoalPickerOpen, setDailyGoalPickerOpen] = useState(false);
 
   const dailyRetryPreview = useMemo(() => {
     const { queue, dueCount, starredFillCount, activeFillCount } = buildDailyRetryQueue(
       mistakeNotebookItems,
-      Date.now(),
+      currentNowMs,
       dailyRetryGoal
     );
     return {
@@ -412,15 +452,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
       activeFillCount,
       totalCount: queue.length,
     };
-  }, [mistakeNotebookItems, dailyRetryGoal]);
+  }, [mistakeNotebookItems, currentNowMs, dailyRetryGoal]);
 
   const reviewedTodayCount = useMemo(
-    () => countReviewedToday(mistakeNotebookItems, Date.now()),
-    [mistakeNotebookItems]
+    () => countReviewedToday(mistakeNotebookItems, currentNowMs),
+    [mistakeNotebookItems, currentNowMs]
   );
   const examCountdown = useMemo(
-    () => getExamCountdown(userPrefs.targetExamDate, userPrefs.targetExam, Date.now()),
-    [userPrefs.targetExamDate, userPrefs.targetExam]
+    () => getExamCountdown(userPrefs.targetExamDate, userPrefs.targetExam, currentNowMs),
+    [userPrefs.targetExamDate, userPrefs.targetExam, currentNowMs]
   );
 
   const mistakeBadgeCount = userPrefs.mistakeSrsEnabled
@@ -494,8 +534,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return map;
   }, [analyses]);
 
-  const greeting = getTimeGreeting(new Date().getHours());
-  const dateLabel = formatFriendlyDate(new Date());
+  const greeting = useMemo(
+    () => getTimeGreeting(new Date(currentNowMs).getHours()),
+    [currentNowMs]
+  );
+  const dateLabel = useMemo(
+    () => formatFriendlyDate(new Date(currentNowMs)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentDayKey]
+  );
 
   const allTimeMetrics = useMemo(
     () => computeCombinedDashboardMetrics(analysisAttempts, offlineAnalyses),
@@ -891,14 +938,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </section>
 
             {/* Quick Action: Daily Retry + Weekly Marks Gain Plan */}
-            {(dailyRetryPreview.totalCount > 0 ||
-              focusRecommendations.weakChapters.length > 0 ||
-              crossAnalytics.negativeLeak.totalMarksLost > 0) && (
+            {(() => {
+              const showDailyCard =
+                dailyRetryPreview.totalCount > 0 ||
+                reviewedTodayCount > 0 ||
+                mistakeNotebookItems.length > 0;
+              const showFocusCard =
+                focusRecommendations.weakChapters.length > 0 ||
+                sillyMistakeCost !== null ||
+                crossAnalytics.negativeLeak.totalMarksLost > 0;
+              if (!showDailyCard && !showFocusCard) return null;
+              const twoCols = showDailyCard && showFocusCard;
+              const goalDone = reviewedTodayCount >= dailyRetryGoal;
+              return (
               <section
                 aria-label="Daily practice and weekly marks plan"
-                className="grid gap-3.5 md:grid-cols-2"
+                className={`grid gap-3.5 ${twoCols ? 'md:grid-cols-2' : 'grid-cols-1'}`}
               >
-                {dailyRetryPreview.totalCount > 0 && (
+                {showDailyCard && (
                   <div className="app-card flex flex-col justify-between gap-3 rounded-3xl border-[#BFDBFE] bg-[#EFF6FF] p-5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1 min-w-0">
@@ -907,38 +964,48 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           Daily Retry · Untimed
                         </div>
                         <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
-                          Quick {dailyRetryPreview.totalCount}-question refresh
+                          {dailyRetryPreview.totalCount > 0
+                            ? `Quick ${dailyRetryPreview.totalCount}-question refresh`
+                            : goalDone
+                              ? 'Daily goal hit — great work!'
+                              : 'All caught up for today'}
                         </h2>
                         <p className="text-xs leading-relaxed text-[#475569]">
-                          {(() => {
-                            const parts: string[] = [];
-                            if (dailyRetryPreview.dueCount > 0) {
-                              parts.push(
-                                `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}`
-                              );
-                            }
-                            if (dailyRetryPreview.starredFillCount > 0) {
-                              parts.push(
-                                `${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
-                              );
-                            }
-                            if (dailyRetryPreview.activeFillCount > 0) {
-                              parts.push(
-                                `${dailyRetryPreview.activeFillCount} active mistake${dailyRetryPreview.activeFillCount === 1 ? '' : 's'}`
-                              );
-                            }
-                            return parts.length > 0
-                              ? `${parts.join(' + ')} · instant answer feedback.`
-                              : `${dailyRetryPreview.totalCount} saved question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice · instant answer feedback.`;
-                          })()}
+                          {dailyRetryPreview.totalCount > 0
+                            ? (() => {
+                                const parts: string[] = [];
+                                if (dailyRetryPreview.dueCount > 0) {
+                                  parts.push(
+                                    `${dailyRetryPreview.dueCount} due mistake${dailyRetryPreview.dueCount === 1 ? '' : 's'}`
+                                  );
+                                }
+                                if (dailyRetryPreview.starredFillCount > 0) {
+                                  parts.push(
+                                    `${dailyRetryPreview.starredFillCount} starred question${dailyRetryPreview.starredFillCount === 1 ? '' : 's'}`
+                                  );
+                                }
+                                if (dailyRetryPreview.activeFillCount > 0) {
+                                  parts.push(
+                                    `${dailyRetryPreview.activeFillCount} active mistake${dailyRetryPreview.activeFillCount === 1 ? '' : 's'}`
+                                  );
+                                }
+                                return parts.length > 0
+                                  ? `${parts.join(' + ')} · instant answer feedback.`
+                                  : `${dailyRetryPreview.totalCount} saved question${dailyRetryPreview.totalCount === 1 ? '' : 's'} ready for practice · instant answer feedback.`;
+                              })()
+                            : goalDone
+                              ? `You reviewed ${reviewedTodayCount} question${reviewedTodayCount === 1 ? '' : 's'} today. Tap the ring to adjust your daily target.`
+                              : 'No due questions left right now. Check the Mistake Notebook to browse or practice more.'}
                         </p>
                       </div>
                       {/* Tappable Daily Goal Ring */}
                       {(() => {
                         const pct = Math.min(1, reviewedTodayCount / Math.max(1, dailyRetryGoal));
-                        const r = 21;
+                        const r = 24;
                         const circ = 2 * Math.PI * r;
-                        const done = reviewedTodayCount >= dailyRetryGoal;
+                        const ratioText = `${reviewedTodayCount}/${dailyRetryGoal}`;
+                        const ringTextCls =
+                          ratioText.length >= 6 ? 'text-[9px]' : 'text-[10px]';
                         return (
                           <button
                             type="button"
@@ -948,11 +1015,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             className="flex shrink-0 flex-col items-center gap-0.5 rounded-2xl p-1 transition-colors hover:bg-[#DBEAFE]/60 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40"
                             title="Tap to change daily goal"
                           >
-                            <div className="relative h-12 w-12">
-                              <svg className="h-12 w-12 -rotate-90" viewBox="0 0 50 50" aria-hidden="true">
+                            <div className="relative h-14 w-14">
+                              <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56" aria-hidden="true">
                                 <circle
-                                  cx="25"
-                                  cy="25"
+                                  cx="28"
+                                  cy="28"
                                   r={r}
                                   fill="none"
                                   stroke="#CBD5E1"
@@ -960,23 +1027,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                   strokeWidth="4.5"
                                 />
                                 <circle
-                                  cx="25"
-                                  cy="25"
+                                  cx="28"
+                                  cy="28"
                                   r={r}
                                   fill="none"
-                                  stroke={done ? '#059669' : '#2563EB'}
+                                  stroke={goalDone ? '#059669' : '#2563EB'}
                                   strokeWidth="4.5"
                                   strokeLinecap="round"
                                   strokeDasharray={circ}
                                   strokeDashoffset={circ * (1 - pct)}
                                 />
                               </svg>
-                              <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] font-bold text-[#0F172A] tabular-nums">
-                                {reviewedTodayCount}/{dailyRetryGoal}
+                              <span className={`absolute inset-0 flex items-center justify-center font-mono ${ringTextCls} font-bold text-[#0F172A] tabular-nums`}>
+                                {ratioText}
                               </span>
                             </div>
                             <span className="text-[10px] font-semibold text-[#64748B]">
-                              {done ? 'Goal hit!' : 'Edit goal'}
+                              {goalDone ? 'Goal hit!' : 'Edit goal'}
                             </span>
                           </button>
                         );
@@ -1003,7 +1070,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                   onUpdatePrefs({ dailyRetryGoal: goal });
                                   setDailyGoalPickerOpen(false);
                                 }}
-                                className={`min-h-[34px] min-w-[38px] rounded-xl px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                                className={`min-h-[40px] min-w-[40px] rounded-xl px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
                                   active
                                     ? 'bg-[#2563EB] text-white'
                                     : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#DBEAFE] hover:text-[#1E3A8A]'
@@ -1017,28 +1084,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       </div>
                     )}
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMistakePrefilter('All');
-                          setMistakeChapterPrefilter('All');
-                          setMistakeStatusPrefilter('all');
-                          setMistakeReasonPrefilter('All');
-                          setBottomTab('mistakes');
-                          setDailyRetryNonce((n) => n + 1);
-                        }}
-                        className="inline-flex min-h-[40px] items-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1E3A8A] sm:text-sm"
-                      >
-                        <Zap className="h-4 w-4 fill-current" aria-hidden="true" />
-                        Start Daily Retry ({dailyRetryPreview.totalCount} Qs)
-                      </button>
+                      {dailyRetryPreview.totalCount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMistakePrefilter('All');
+                            setMistakeChapterPrefilter('All');
+                            setMistakeStatusPrefilter('all');
+                            setMistakeReasonPrefilter('All');
+                            setBottomTab('mistakes');
+                            setDailyRetryNonce((n) => n + 1);
+                          }}
+                          className="inline-flex min-h-[40px] items-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1E3A8A] sm:text-sm"
+                        >
+                          <Zap className="h-4 w-4 fill-current" aria-hidden="true" />
+                          Start Daily Retry ({dailyRetryPreview.totalCount} Qs)
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openMistakeLibrary({ subject: 'All', chapter: 'All', status: 'all' })}
+                          className="inline-flex min-h-[40px] items-center gap-2 rounded-2xl border border-[#BFDBFE] bg-white px-4 py-2 text-xs font-bold text-[#1E3A8A] transition-colors hover:bg-[#DBEAFE] sm:text-sm"
+                        >
+                          Open Mistake Notebook
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {(focusRecommendations.weakChapters.length > 0 ||
-                  sillyMistakeCost !== null ||
-                  crossAnalytics.negativeLeak.totalMarksLost > 0) && (
+                {showFocusCard && (
                   <div className="app-card flex flex-col justify-between gap-3 rounded-3xl p-5">
                     <div className="space-y-1">
                       <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E]">
@@ -1084,28 +1159,41 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         );
                       })}
 
-                      {(sillyMistakeCost || crossAnalytics.negativeLeak.totalMarksLost > 0) && (
+                      {sillyMistakeCost && (
                         <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs">
                           <span className="font-semibold text-[#991B1B]">
-                            {sillyMistakeCost
-                              ? `Silly mistakes: up to +${sillyMistakeCost.marksLost}m recoverable (${sillyMistakeCost.count} Qs · all time)`
-                              : `Wrong answers: −${crossAnalytics.negativeLeak.totalMarksLost}m negative (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
+                            {`Silly mistakes: up to +${sillyMistakeCost.marksLost}m recoverable (${sillyMistakeCost.count} Qs · all time)`}
                           </span>
                           <button
                             type="button"
                             onClick={() =>
-                              sillyMistakeCost
-                                ? openMistakeLibrary({
-                                    subject: 'All',
-                                    chapter: 'All',
-                                    status: 'all',
-                                    reasonTag: 'Silly Mistake',
-                                  })
-                                : openMistakeLibrary({
-                                    subject: 'All',
-                                    chapter: 'All',
-                                    status: 'wrong',
-                                  })
+                              openMistakeLibrary({
+                                subject: 'All',
+                                chapter: 'All',
+                                status: 'all',
+                                reasonTag: 'Silly Mistake',
+                              })
+                            }
+                            className="shrink-0 font-bold text-[#DC2626] hover:underline whitespace-nowrap"
+                          >
+                            Fix
+                          </button>
+                        </div>
+                      )}
+
+                      {crossAnalytics.negativeLeak.totalMarksLost > 0 && (
+                        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs">
+                          <span className="font-semibold text-[#991B1B]">
+                            {`Wrong answers: −${crossAnalytics.negativeLeak.totalMarksLost}m negative (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMistakeLibrary({
+                                subject: 'All',
+                                chapter: 'All',
+                                status: 'wrong',
+                              })
                             }
                             className="shrink-0 font-bold text-[#DC2626] hover:underline whitespace-nowrap"
                           >
@@ -1117,7 +1205,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                 )}
               </section>
-            )}
+              );
+            })()}
 
             {/* Overall Performance Dual-Line/Area Card */}
             <section className="app-card rounded-3xl p-5 sm:p-6">
@@ -1559,7 +1648,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         Time-Sink Traps
                       </h2>
                       <p className="text-xs text-[#64748B]">
-                        Questions with &gt; 2m 30s spent yet wrong or unattempted
+                        Chem &gt; 1m 30s · Phy &gt; 2m 30s · Math &gt; 3m 30s (wrong or unattempted)
                       </p>
                     </div>
                   </div>
@@ -1962,16 +2051,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {/* TAB: ANALYSIS — SYLLABUS & REVISION TRACKER */}
         {bottomTab === 'analysis' && analysisView === 'syllabus' && (
           <SyllabusTracker
-            analytics={crossAnalytics}
+            analytics={allTimeCrossAnalytics}
+            offlineAnalyses={offlineAnalyses}
             chapterStatusMap={userPrefs.chapterStatusMap ?? {}}
             onChangeChapterStatus={(key, status) => {
-              const prev = userPrefs.chapterStatusMap ?? {};
-              onUpdatePrefs({
-                chapterStatusMap: {
-                  ...prev,
-                  [key]: status,
-                },
-              });
+              const next = { ...(userPrefs.chapterStatusMap ?? {}) };
+              if (status === 'not_started') {
+                delete next[key];
+              } else {
+                next[key] = status;
+              }
+              onUpdatePrefs({ chapterStatusMap: next });
             }}
             onPracticeChapter={(subject, chapter) =>
               openMistakeLibrary({ subject, chapter, status: 'wrong' })
@@ -2001,6 +2091,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               targetExamDate={userPrefs.targetExamDate}
               studentName={userPrefs.displayName}
               autoStartDailyRetryNonce={dailyRetryNonce}
+              onConsumeDailyRetryNonce={() => setDailyRetryNonce(0)}
               dailyRetryGoal={dailyRetryGoal}
               onSaveMeta={onSaveMistakeMeta}
               onLaunchReattempt={onLaunchReattempt}

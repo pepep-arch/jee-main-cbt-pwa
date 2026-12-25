@@ -4,6 +4,7 @@ import type {
   SubjectStats,
   TopicStats,
 } from '../types/exam';
+import { getSubjectTimeSinkThresholdSec } from './insights';
 
 export type MasteryBand = 'weak' | 'developing' | 'strong' | 'unattempted';
 export type AnalysisTimeWindow = 'all' | 'last_5' | 'last_30_days';
@@ -43,6 +44,8 @@ export interface AggregatedChapterRow extends ChapterStats {
   questionsCount: number;
   scorePercent: number;
   avgTimePerQuestionSec: number;
+  /** Average active time spent on attempted questions (excludes 0s skips). */
+  avgTimePerAttemptedSec?: number;
   band: MasteryBand;
   /** Recent-half minus earlier-half accuracy (percentage points), null if < 2 attempts. */
   accuracyDelta: number | null;
@@ -642,6 +645,7 @@ export function computeCrossAttemptAnalytics(
 
   type ChapterBucket = ChapterStats & {
     normalizedKey: string;
+    attemptedActiveTimeSeconds: number;
     attemptSeries: Map<number, { correct: number; attempted: number }>;
   };
 
@@ -788,6 +792,7 @@ export function computeCrossAttemptAnalytics(
             unattempted: 0,
             accuracy: 0,
             activeTimeSeconds: 0,
+            attemptedActiveTimeSeconds: 0,
             attemptSeries: new Map(),
           };
           chapterMap.set(cKey, cEntry);
@@ -803,6 +808,7 @@ export function computeCrossAttemptAnalytics(
         else cEntry.unattempted += 1;
 
         if (row.status === 'correct' || row.status === 'wrong' || row.status === 'partial') {
+          cEntry.attemptedActiveTimeSeconds += activeSec;
           const perAtt = cEntry.attemptSeries.get(attIdx) ?? { correct: 0, attempted: 0 };
           perAtt.attempted += 1;
           if (row.status === 'correct') perAtt.correct += 1;
@@ -900,6 +906,9 @@ export function computeCrossAttemptAnalytics(
   const chapterRows: AggregatedChapterRow[] = Array.from(chapterMap.values())
     .map((c) => {
       const fin = finalizeRowsWithBand(c);
+      const attemptedCount = c.correct + c.wrong + c.partial;
+      const avgTimePerAttemptedSec =
+        attemptedCount > 0 ? Math.round(c.attemptedActiveTimeSeconds / attemptedCount) : 0;
       const orderedKeys = Array.from(c.attemptSeries.keys()).sort((a, b) => a - b);
       const series = orderedKeys.map((k) => c.attemptSeries.get(k)!);
       return {
@@ -917,6 +926,7 @@ export function computeCrossAttemptAnalytics(
         questionsCount: fin.questionsCount,
         scorePercent: fin.scorePercent,
         avgTimePerQuestionSec: fin.avgTimePerQuestionSec,
+        avgTimePerAttemptedSec,
         band: fin.band,
         accuracyDelta: computeAccuracyDelta(series),
       };
@@ -1107,6 +1117,8 @@ function classifyFocusReason(params: {
 }
 
 function scorePriority(params: {
+  subject: string;
+  attemptCount: number;
   accuracy: number;
   wrong: number;
   unattempted: number;
@@ -1115,27 +1127,40 @@ function scorePriority(params: {
   accuracyDelta: number | null;
   hasTimeData: boolean;
 }): number {
-  const { accuracy, wrong, unattempted, attempted, avgTimePerQuestionSec, accuracyDelta, hasTimeData } = params;
+  const {
+    subject,
+    attemptCount,
+    accuracy,
+    wrong,
+    unattempted,
+    attempted,
+    avgTimePerQuestionSec,
+    accuracyDelta,
+    hasTimeData,
+  } = params;
   // Base deficit (0..50)
   let score = attempted > 0 ? Math.max(0, 100 - accuracy) * 0.5 : 22;
   // Wrong-answer volume impact (0..25)
   score += Math.min(25, wrong * 7);
   // Skipped volume impact (0..12)
   score += Math.min(12, unattempted * 4);
-  // Time-sink penalty (0..15)
-  if (hasTimeData && avgTimePerQuestionSec >= 150 && accuracy < 65) {
-    score += Math.min(15, 6 + Math.round((avgTimePerQuestionSec - 150) / 30) * 3);
+  // Subject-aware time-sink penalty (0..15)
+  const thresholdSec = getSubjectTimeSinkThresholdSec(subject);
+  if (hasTimeData && avgTimePerQuestionSec >= thresholdSec && accuracy < 65) {
+    score += Math.min(15, 6 + Math.round((avgTimePerQuestionSec - thresholdSec) / 30) * 3);
   }
   // Declining trend boost (0..10)
   if (accuracyDelta !== null && accuracyDelta <= -10) {
     score += 8;
   }
-  // Confidence weighting: avoid letting 1–2 question rare topics outrank high-weightage chapters.
+  // Gentle confidence weighting only once enough mock history exists so 1-mock users aren't harshly suppressed
   const totalSeen = attempted + unattempted;
-  if (totalSeen === 1) {
-    score *= 0.6;
-  } else if (totalSeen === 2) {
-    score *= 0.8;
+  if (attemptCount >= 3) {
+    if (totalSeen === 1) {
+      score *= 0.72;
+    } else if (totalSeen === 2) {
+      score *= 0.86;
+    }
   }
   return Math.max(1, Math.min(100, Math.round(score)));
 }
@@ -1168,13 +1193,14 @@ export function computeFocusRecommendations(
       totalTimeOnWeakChaptersSec += ch.activeTimeSeconds;
     }
 
+    const paceSec = attempted > 0 ? (ch.avgTimePerAttemptedSec ?? ch.avgTimePerQuestionSec) : ch.avgTimePerQuestionSec;
     const hasTimeData = ch.activeTimeSeconds > 0;
     const info = classifyFocusReason({
       accuracy: ch.accuracy,
       wrong: ch.wrong,
       unattempted: ch.unattempted,
       attempted,
-      avgTimePerQuestionSec: ch.avgTimePerQuestionSec,
+      avgTimePerQuestionSec: paceSec,
       accuracyDelta: ch.accuracyDelta,
       hasTimeData,
     });
@@ -1197,11 +1223,13 @@ export function computeFocusRecommendations(
       accuracyDelta: ch.accuracyDelta,
       band: ch.band,
       priorityScore: scorePriority({
+        subject: ch.subject,
+        attemptCount: analytics.attemptCount,
         accuracy: ch.accuracy,
         wrong: ch.wrong,
         unattempted: ch.unattempted,
         attempted,
-        avgTimePerQuestionSec: ch.avgTimePerQuestionSec,
+        avgTimePerQuestionSec: paceSec,
         accuracyDelta: ch.accuracyDelta,
         hasTimeData,
       }),
@@ -1256,6 +1284,8 @@ export function computeFocusRecommendations(
       accuracyDelta: null,
       band: tp.band,
       priorityScore: scorePriority({
+        subject: tp.subject,
+        attemptCount: analytics.attemptCount,
         accuracy: tp.accuracy,
         wrong: tp.wrong,
         unattempted: tp.unattempted,

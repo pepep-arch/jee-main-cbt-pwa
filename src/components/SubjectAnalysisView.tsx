@@ -17,7 +17,7 @@ import {
 import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
 import type { AnalysisTimeWindow } from '../utils/analytics';
 import { buildCombinedSubjectBreakdown } from '../utils/offlineAnalysis';
-import { computeTimeSinkTraps } from '../utils/insights';
+import { computeTimeSinkTraps, getSubjectTimeSinkThresholdSec } from '../utils/insights';
 import { formatDurationShort } from '../utils/scoring';
 
 interface SubjectAnalysisViewProps {
@@ -517,7 +517,7 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
                     Time-Sink Traps ({active.subject})
                   </h2>
                   <p className="text-[11px] text-[#64748B]">
-                    &gt; 2m 30s spent, still wrong or unattempted
+                    &gt; {formatDurationShort(getSubjectTimeSinkThresholdSec(active.subject))} spent, still wrong or unattempted
                   </p>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, Search } from 'lucide-react';
-import type { SyllabusChapterStatus } from '../types/exam';
+import type { OfflineTestAnalysis, SyllabusChapterStatus } from '../types/exam';
 import type { CrossAttemptAnalytics } from '../utils/analytics';
 import {
   JEE_MAIN_SYLLABUS,
@@ -11,13 +11,18 @@ import {
 
 interface SyllabusTrackerProps {
   analytics: CrossAttemptAnalytics;
+  offlineAnalyses?: OfflineTestAnalysis[];
   chapterStatusMap: Record<string, SyllabusChapterStatus>;
   onChangeChapterStatus: (key: string, status: SyllabusChapterStatus) => void;
   onPracticeChapter: (subject: string, chapter: string) => void;
   onBackToOverall: () => void;
 }
 
-const SUBJECTS: SyllabusSubject[] = ['Physics', 'Chemistry', 'Mathematics'];
+const CORE_SUBJECTS: Array<Exclude<SyllabusSubject, 'Other'>> = [
+  'Physics',
+  'Chemistry',
+  'Mathematics',
+];
 
 const STATUS_OPTIONS: Array<{
   id: SyllabusChapterStatus;
@@ -43,7 +48,8 @@ const STATUS_OPTIONS: Array<{
 
 interface MergedChapterItem {
   key: string;
-  subject: SyllabusSubject;
+  subject: string;
+  syllabusSubject: SyllabusSubject;
   chapter: string;
   accuracy: number | null;
   attempted: number;
@@ -51,8 +57,19 @@ interface MergedChapterItem {
   isCustomFromMock: boolean;
 }
 
+interface StatAccum {
+  correct: number;
+  wrong: number;
+  partial: number;
+  weightedAccSum: number;
+  weightedAccCount: number;
+  chapter: string;
+  rawSubject: string;
+}
+
 export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
   analytics,
+  offlineAnalyses = [],
   chapterStatusMap,
   onChangeChapterStatus,
   onPracticeChapter,
@@ -67,65 +84,149 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
       Physics: [],
       Chemistry: [],
       Mathematics: [],
+      Other: [],
     };
     const seen = new Set<string>();
+    const statsByKey = new Map<string, StatAccum>();
 
-    const statsByKey = new Map<
-      string,
-      { accuracy: number; attempted: number; wrong: number; chapter: string }
-    >();
+    const addStat = (params: {
+      subject: string;
+      chapter: string;
+      correct: number;
+      wrong: number;
+      partial: number;
+      accuracy: number;
+      fallbackWeight?: number;
+    }) => {
+      const k = buildSyllabusKey(params.subject, params.chapter);
+      if (!k || k.endsWith('::')) return;
+      const att = params.correct + params.wrong + params.partial;
+      const prev = statsByKey.get(k);
+      if (prev) {
+        prev.correct += params.correct;
+        prev.wrong += params.wrong;
+        prev.partial += params.partial;
+        if (att > 0) {
+          prev.weightedAccSum += params.accuracy * att;
+          prev.weightedAccCount += att;
+        } else if (params.fallbackWeight && params.fallbackWeight > 0) {
+          prev.weightedAccSum += params.accuracy * params.fallbackWeight;
+          prev.weightedAccCount += params.fallbackWeight;
+        }
+      } else {
+        const w = att > 0 ? att : params.fallbackWeight ?? 0;
+        statsByKey.set(k, {
+          correct: params.correct,
+          wrong: params.wrong,
+          partial: params.partial,
+          weightedAccSum: w > 0 ? params.accuracy * w : 0,
+          weightedAccCount: w,
+          chapter: params.chapter,
+          rawSubject: params.subject,
+        });
+      }
+    };
+
     for (const row of analytics.chapterRows) {
-      const k = buildSyllabusKey(row.subject, row.chapter);
-      statsByKey.set(k, {
-        accuracy: row.accuracy,
-        attempted: row.correct + row.wrong + row.partial,
-        wrong: row.wrong,
+      addStat({
+        subject: row.subject,
         chapter: row.chapter,
+        correct: row.correct,
+        wrong: row.wrong,
+        partial: row.partial,
+        accuracy: row.accuracy,
       });
     }
 
-    for (const subj of SUBJECTS) {
+    for (const off of offlineAnalyses) {
+      for (const ch of off.chapters) {
+        const c = ch.correct ?? 0;
+        const w = ch.wrong ?? 0;
+        const att = c + w;
+        addStat({
+          subject: ch.subject,
+          chapter: ch.chapter,
+          correct: c,
+          wrong: w,
+          partial: 0,
+          accuracy: ch.accuracy,
+          fallbackWeight: att === 0 && Number.isFinite(ch.accuracy) ? 1 : 0,
+        });
+      }
+    }
+
+    const computeMergedAcc = (stat: StatAccum | undefined): { accuracy: number | null; attempted: number; wrong: number } => {
+      if (!stat) return { accuracy: null, attempted: 0, wrong: 0 };
+      const attempted = stat.correct + stat.wrong + stat.partial;
+      if (attempted > 0) {
+        return {
+          accuracy: Number(((stat.correct / attempted) * 100).toFixed(1)),
+          attempted,
+          wrong: stat.wrong,
+        };
+      }
+      if (stat.weightedAccCount > 0) {
+        return {
+          accuracy: Number((stat.weightedAccSum / stat.weightedAccCount).toFixed(1)),
+          attempted: 0,
+          wrong: stat.wrong,
+        };
+      }
+      return { accuracy: null, attempted: 0, wrong: stat.wrong };
+    };
+
+    for (const subj of CORE_SUBJECTS) {
       for (const chapter of JEE_MAIN_SYLLABUS[subj]) {
         const key = buildSyllabusKey(subj, chapter);
         seen.add(key);
-        const stat = statsByKey.get(key);
+        const merged = computeMergedAcc(statsByKey.get(key));
         out[subj].push({
           key,
           subject: subj,
+          syllabusSubject: subj,
           chapter,
-          accuracy: stat && stat.attempted > 0 ? stat.accuracy : null,
-          attempted: stat?.attempted ?? 0,
-          wrong: stat?.wrong ?? 0,
+          accuracy: merged.accuracy,
+          attempted: merged.attempted,
+          wrong: merged.wrong,
           isCustomFromMock: false,
         });
       }
     }
 
-    for (const row of analytics.chapterRows) {
-      const subj = canonicalSyllabusSubject(row.subject);
-      const key = buildSyllabusKey(subj, row.chapter);
+    for (const [key, stat] of statsByKey.entries()) {
       if (seen.has(key)) continue;
       seen.add(key);
-      const attempted = row.correct + row.wrong + row.partial;
-      out[subj].push({
+      const syllabusSubject = canonicalSyllabusSubject(stat.rawSubject);
+      const merged = computeMergedAcc(stat);
+      out[syllabusSubject].push({
         key,
-        subject: subj,
-        chapter: row.chapter,
-        accuracy: attempted > 0 ? row.accuracy : null,
-        attempted,
-        wrong: row.wrong,
+        subject: syllabusSubject === 'Other' ? stat.rawSubject : syllabusSubject,
+        syllabusSubject,
+        chapter: stat.chapter,
+        accuracy: merged.accuracy,
+        attempted: merged.attempted,
+        wrong: merged.wrong,
         isCustomFromMock: true,
       });
     }
 
     return out;
-  }, [analytics.chapterRows]);
+  }, [analytics.chapterRows, offlineAnalyses]);
+
+  const visibleSubjects: SyllabusSubject[] = useMemo(
+    () => (mergedBySubject.Other.length > 0 ? [...CORE_SUBJECTS, 'Other'] : CORE_SUBJECTS),
+    [mergedBySubject.Other.length]
+  );
+
+  const safeActiveSubject: SyllabusSubject = visibleSubjects.includes(activeSubject)
+    ? activeSubject
+    : 'Physics';
 
   const totals = useMemo(() => {
     let total = 0;
     let confident = 0;
     let revising = 0;
-    for (const subj of SUBJECTS) {
+    for (const subj of visibleSubjects) {
       for (const item of mergedBySubject[subj]) {
         total += 1;
         const st = chapterStatusMap[item.key] ?? 'not_started';
@@ -139,17 +240,17 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
       revising,
       pct: total > 0 ? Math.round((confident / total) * 100) : 0,
     };
-  }, [mergedBySubject, chapterStatusMap]);
+  }, [mergedBySubject, chapterStatusMap, visibleSubjects]);
 
   const visibleItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return mergedBySubject[activeSubject].filter((item) => {
+    return mergedBySubject[safeActiveSubject].filter((item) => {
       const st = chapterStatusMap[item.key] ?? 'not_started';
       if (statusFilter !== 'all' && st !== statusFilter) return false;
       if (q && !item.chapter.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [mergedBySubject, activeSubject, chapterStatusMap, statusFilter, query]);
+  }, [mergedBySubject, safeActiveSubject, chapterStatusMap, statusFilter, query]);
 
   return (
     <div className="space-y-5 ui-fade-in">
@@ -167,7 +268,7 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
             Syllabus &amp; Revision Tracker
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
-            Track every JEE Main chapter beside your live mock test accuracy
+            Track every JEE Main chapter beside your all-time mock &amp; offline accuracy
           </p>
         </div>
 
@@ -198,9 +299,9 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="inline-flex w-fit items-center rounded-full bg-[#EEF2F8] p-1" role="tablist">
-            {SUBJECTS.map((subj) => {
-              const active = activeSubject === subj;
+          <div className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1 sm:rounded-full" role="tablist">
+            {visibleSubjects.map((subj) => {
+              const active = safeActiveSubject === subj;
               const items = mergedBySubject[subj];
               const done = items.filter((i) => (chapterStatusMap[i.key] ?? 'not_started') === 'confident').length;
               return (
@@ -288,7 +389,8 @@ export const SyllabusTracker: React.FC<SyllabusTrackerProps> = ({
                   <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
                     {item.accuracy !== null ? (
                       <span className={`font-bold ${accColor}`}>
-                        {Math.round(item.accuracy)}% mock acc ({item.attempted} Qs)
+                        {Math.round(item.accuracy)}% mock acc
+                        {item.attempted > 0 ? ` (${item.attempted} Qs)` : ''}
                       </span>
                     ) : (
                       <span className="text-[#94A3B8]">Not seen in mocks yet</span>

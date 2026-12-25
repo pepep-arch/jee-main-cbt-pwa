@@ -134,30 +134,37 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                 </linearGradient>
               </defs>
 
-              {[0, 25, 50, 75, 100].map((tick) => (
-                <g key={tick}>
-                  <line
-                    x1={padL}
-                    x2={width - padR}
-                    y1={yFor(tick)}
-                    y2={yFor(tick)}
-                    className="trend-grid-line"
-                    strokeWidth="1"
-                    strokeDasharray={tick === 0 ? undefined : '4 4'}
-                  />
-                  {tick % 50 === 0 && (
-                    <text
-                      x={padL - 8}
-                      y={yFor(tick) + 4}
-                      textAnchor="end"
-                      fontSize="11"
-                      className="trend-axis-label font-sans"
-                    >
-                      {tick}%
-                    </text>
-                  )}
-                </g>
-              ))}
+              {(() => {
+                const ticks: number[] = [];
+                for (let t = yMin; t <= 100; t += 25) ticks.push(t);
+                return ticks.map((tick) => {
+                  const showTickLabel = tick % 50 === 0 || tick === yMin;
+                  return (
+                    <g key={tick}>
+                      <line
+                        x1={padL}
+                        x2={width - padR}
+                        y1={yFor(tick)}
+                        y2={yFor(tick)}
+                        className="trend-grid-line"
+                        strokeWidth="1"
+                        strokeDasharray={tick === 0 ? undefined : '4 4'}
+                      />
+                      {showTickLabel && (
+                        <text
+                          x={padL - 8}
+                          y={yFor(tick) + 4}
+                          textAnchor="end"
+                          fontSize="11"
+                          className="trend-axis-label font-sans"
+                        >
+                          {tick}%
+                        </text>
+                      )}
+                    </g>
+                  );
+                });
+              })()}
 
               {goalY !== null && goalScore !== null && (
                 <g pointerEvents="none">
@@ -192,7 +199,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                   x1={xFor(0)}
                   x2={xFor(0)}
                   y1={padT}
-                  y2={baselineY}
+                  y2={padT + innerH}
                   className="trend-grid-line"
                   strokeWidth="1.5"
                   strokeDasharray="3 4"
