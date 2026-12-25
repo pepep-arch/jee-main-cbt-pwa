@@ -72,6 +72,7 @@ interface MistakeNotebookProps {
   initialSearch?: string;
   studentName?: string;
   autoStartDailyRetryNonce?: number;
+  onConsumeDailyRetryNonce?: () => void;
   dailyRetryGoal?: number;
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
@@ -132,8 +133,13 @@ function formatClampedSrsButtonInterval(
   state: { intervalDays: number; dueAt: number },
   previewNow: number
 ): string {
-  const actualDays = Math.ceil((state.dueAt - previewNow) / 86_400_000);
-  if (actualDays <= 0) return 'Due';
+  const diffMs = state.dueAt - previewNow;
+  if (diffMs <= 0) return 'Due';
+  if (diffMs < 86_400_000) {
+    const hours = Math.max(1, Math.round(diffMs / 3_600_000));
+    return `${hours}h`;
+  }
+  const actualDays = Math.ceil(diffMs / 86_400_000);
   return formatSrsIntervalLabel(Math.min(state.intervalDays, actualDays));
 }
 
@@ -156,6 +162,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   initialSearch = '',
   studentName,
   autoStartDailyRetryNonce = 0,
+  onConsumeDailyRetryNonce,
   dailyRetryGoal = 10,
   onSaveMeta,
   onLaunchReattempt,
@@ -320,6 +327,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     }
     lastDailyRetryNonceRef.current = autoStartDailyRetryNonce;
     const { queue } = buildDailyRetryQueue(allItems, Date.now(), dailyRetryGoal);
+    onConsumeDailyRetryNonce?.();
     if (queue.length > 0) {
       setSrsMasteredToast(null);
       setSrsSession({
@@ -331,7 +339,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         reviewedCount: 0,
       });
     }
-  }, [autoStartDailyRetryNonce, allItems, dailyRetryGoal]);
+  }, [autoStartDailyRetryNonce, allItems, dailyRetryGoal, onConsumeDailyRetryNonce]);
 
   const dueQueueItems = useMemo(
     () => sortAndCapDueQueue(allItems, srsDailyLimit, nowMs),
@@ -1210,6 +1218,37 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </div>
                 <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-sm leading-relaxed text-[#0F172A]">
                   <MathContent html={markdownToSafeHtml(item.remark || item.note)} />
+                </div>
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const isMistake =
+                        item.timesMissed > 0 || item.latestStatus !== 'correct' || item.mastered;
+                      const nextMode: NotebookViewMode = isMistake ? 'mistakes' : 'marked';
+                      const subj = item.subject.trim() || 'General';
+                      const chap = item.chapter.trim() || 'Uncategorized';
+                      if (nextMode === 'mistakes' && item.mastered) {
+                        setHideMastered(false);
+                      }
+                      setSubjectFilter('All');
+                      setChapterFilter('All');
+                      setStatusFilter('all');
+                      setReasonFilter('All');
+                      setDueOnly(false);
+                      setViewMode(nextMode);
+                      setExpandedChapters((prev) => {
+                        const next = new Set(prev);
+                        next.add(`${subj}::${chap}`);
+                        return next;
+                      });
+                      setExpandedId(item.metaId);
+                    }}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF]"
+                  >
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                    View / Edit
+                  </button>
                 </div>
               </article>
             ))}

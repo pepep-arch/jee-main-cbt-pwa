@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExamAttempt, MistakeMeta, OfflineTestAnalysis, TestPaper } from '../types/exam';
 import {
+  buildDailyRetryQueue,
   buildMistakeMetaId,
   buildMistakeNotebook,
   buildReattemptPaper,
@@ -10,12 +11,16 @@ import {
   computeMistakeSummary,
   computeNextSrsState,
   computeReasonBreakdown,
+  computeReasonMarksCost,
+  computeWeeklyMistakeReasonTrend,
   createInitialSrsState,
   filterMistakeItems,
+  getExamCountdown,
   groupMistakesBySubjectChapter,
   isDueForSrs,
   mergeImportedMetaEntries,
   normalizeMistakeReasonTag,
+  resolveQuestionMetaTarget,
   shouldAutoMasterSrs,
   sortAndCapDueQueue,
 } from './mistakeNotebook';
@@ -364,11 +369,12 @@ test('createInitialSrsState and computeNextSrsState implement exam-optimized SM-
 
 test('clampDueAtToExamDate caps due dates to examDate - 3 days or schedules tomorrow when within 3 days', () => {
   const DAY = 86_400_000;
-  const now = Date.UTC(2026, 0, 1); // 2026-01-01
+  const now = new Date(2026, 0, 1).getTime(); // 2026-01-01 local midnight
 
-  // Exam is 10 days away -> cap at 2026-01-08 (7 days from now)
+  // Exam is 10 days away -> cap at 2026-01-08 local midnight (7 days from now)
+  const expectedCap = new Date(2026, 0, 8).getTime();
   const farCap = clampDueAtToExamDate(now + 20 * DAY, '2026-01-11', now);
-  assert.equal(farCap, Date.UTC(2026, 0, 8));
+  assert.equal(farCap, expectedCap);
 
   // Shorter interval before the cap stays untouched
   const uncapped = clampDueAtToExamDate(now + 3 * DAY, '2026-01-11', now);
@@ -385,7 +391,7 @@ test('clampDueAtToExamDate caps due dates to examDate - 3 days or schedules tomo
     now,
     '2026-01-11'
   );
-  assert.equal(srs.dueAt, Date.UTC(2026, 0, 8));
+  assert.equal(srs.dueAt, expectedCap);
 });
 
 test('sortAndCapDueQueue prioritizes overdue and Concept Gap / Wrong items and enforces daily limit', () => {
@@ -630,6 +636,172 @@ test('buildReattemptPaper links questions via originMetaId and buildMistakeNoteb
   assert.equal(items2[0].latestStatus, 'correct');
   assert.equal(items2[0].timesCorrectAfterMiss, 1);
   assert.equal(items2[0].paperTitle, att1.paperTitle);
+});
+
+test('buildDailyRetryQueue subtracts reviewedToday and skips mastered bookmarks', () => {
+  const now = new Date(2026, 2, 10, 12, 0, 0).getTime();
+  const att = makeAttempt('a1', now - 86_400_000, ['wrong', 'wrong', 'correct']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: false,
+      mastered: false,
+      note: '',
+      srs: {
+        enabled: true,
+        intervalDays: 3,
+        easeFactor: 2.2,
+        reps: 1,
+        dueAt: now + 3 * 86_400_000,
+        lastReviewedAt: now - 3_600_000,
+      },
+      updatedAt: now - 3_600_000,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q3'),
+      testId: 'T-01',
+      questionId: 'q3',
+      bookmarked: true,
+      mastered: true,
+      note: '',
+      updatedAt: now - 7_200_000,
+    },
+  ];
+  const items = buildMistakeNotebook([att], meta);
+  // limit=2, 1 already reviewed today -> remaining=1 (only q2, never mastered q3)
+  const res = buildDailyRetryQueue(items, now, 2);
+  assert.equal(res.queue.length, 1);
+  assert.equal(res.queue[0].questionId, 'q2');
+  // limit=1, 1 already reviewed today -> queue empty
+  assert.equal(buildDailyRetryQueue(items, now, 1).queue.length, 0);
+});
+
+test('buildMistakeMetaId hashes long IDs deterministically and resolveQuestionMetaTarget prefers origin links', () => {
+  const longPrefix = 'VERY_LONG_TEST_ID_'.repeat(8);
+  const idA = buildMistakeMetaId(`${longPrefix}A`, 'q1');
+  const idB = buildMistakeMetaId(`${longPrefix}B`, 'q1');
+  assert.ok(idA.length <= 120);
+  assert.ok(idB.length <= 120);
+  assert.notEqual(idA, idB);
+  assert.equal(idA, buildMistakeMetaId(`${longPrefix}A`, 'q1'));
+
+  const resolved = resolveQuestionMetaTarget('REATTEMPT-123', 'drill_q1', {
+    originMetaId: 'ORIG__Q5',
+    originTestId: 'ORIG',
+    originQuestionId: 'Q5',
+  });
+  assert.deepEqual(resolved, { metaId: 'ORIG__Q5', testId: 'ORIG', questionId: 'Q5' });
+});
+
+test('future-dated offline testDate does not undo manual mastery', () => {
+  const now = Date.now();
+  const offline: OfflineTestAnalysis = {
+    id: 'OFF-FUTURE',
+    source: 'offline',
+    title: 'Future Offline Mock',
+    testDate: now + 6 * 3_600_000, // e.g. end-of-day timestamp
+    importedAt: now - 60_000,
+    totalScore: 100,
+    maxMarks: 300,
+    accuracy: 50,
+    subjects: [],
+    chapters: [],
+    topics: [],
+    missedTopics: [],
+    questions: [
+      {
+        questionId: 'oq1',
+        qNo: 1,
+        subject: 'Physics',
+        chapter: 'Optics',
+        status: 'wrong',
+        correctAnswer: 'A',
+      },
+    ],
+  };
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('OFF-FUTURE', 'oq1'),
+      testId: 'OFF-FUTURE',
+      questionId: 'oq1',
+      bookmarked: false,
+      mastered: true,
+      note: '',
+      updatedAt: now - 10_000,
+    },
+  ];
+  const items = buildMistakeNotebook([], meta, [offline]);
+  assert.equal(items[0].mastered, true);
+});
+
+test('computeWeeklyMistakeReasonTrend buckets by lastMissedAt even after a later correct retry', () => {
+  const week1 = new Date(2026, 0, 5, 10, 0, 0).getTime(); // Mon Jan 5
+  const week4 = new Date(2026, 0, 26, 10, 0, 0).getTime(); // Mon Jan 26
+  const att1 = makeAttempt('a1', week1, ['wrong', 'correct', 'correct']);
+  const att2 = makeAttempt('a2', week4, ['correct', 'wrong', 'correct']);
+  const items = buildMistakeNotebook([att1, att2], []);
+  const trend = computeWeeklyMistakeReasonTrend(items, 6);
+  assert.equal(trend.length, 2);
+  assert.equal(trend[0].weekKey, '2026-01-05');
+  assert.equal(trend[0].total, 1);
+  assert.equal(trend[1].weekKey, '2026-01-26');
+  assert.equal(trend[1].total, 1);
+});
+
+test('getExamCountdown rejects impossible calendar dates and computeReasonMarksCost uses awarded partial marks', () => {
+  const now = new Date(2026, 0, 10).getTime();
+  assert.equal(getExamCountdown('2026-02-31', 'JEE Main', now), null);
+  assert.equal(getExamCountdown('2026-04-31', 'JEE Main', now), null);
+  assert.equal(getExamCountdown('2026-01-20', 'JEE Main', now)?.daysLeft, 10);
+
+  const paper = makePaper();
+  const baseRows = makeAttempt('a-msq', 1000, ['wrong', 'correct', 'correct']).questionTelemetry;
+  const attempt: ExamAttempt = {
+    ...makeAttempt('a-msq', 1000, ['wrong', 'correct', 'correct']),
+    paperSnapshot: paper,
+    questionTelemetry: [
+      {
+        ...baseRows[0],
+        status: 'partial',
+        marks: 3, // out of +4 -> lost only 1 mark, not hardcoded 2
+      },
+      {
+        ...baseRows[1],
+        status: 'correct',
+        marks: 4,
+      },
+    ],
+  };
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: false,
+      mastered: false,
+      note: '',
+      reasonTag: 'Concept Gap',
+      updatedAt: 2000,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q2'),
+      testId: 'T-01',
+      questionId: 'q2',
+      bookmarked: true,
+      mastered: false,
+      note: '',
+      reasonTag: 'Concept Gap',
+      updatedAt: 2000,
+    },
+  ];
+  const items = buildMistakeNotebook([attempt], meta);
+  const cost = computeReasonMarksCost(items);
+  assert.equal(cost.length, 1);
+  assert.equal(cost[0].tag, 'Concept Gap');
+  assert.equal(cost[0].count, 1);
+  assert.equal(cost[0].marksLost, 1);
 });
 
 

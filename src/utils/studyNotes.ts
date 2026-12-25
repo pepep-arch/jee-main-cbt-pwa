@@ -44,7 +44,8 @@ function formatInlineMarkdown(escapedLine: string): string {
     )
   );
 
-  // 2. Protect display/inline math spans and restore raw <, >, & for KaTeX (DOMPurify sanitizes final HTML)
+  // 2. Protect display/inline math spans ($$...$$, \[...\], \(...\), unescaped $...$)
+  //    and restore raw <, >, & for KaTeX (DOMPurify sanitizes final HTML)
   const unescapeForLatex = (raw: string) =>
     raw
       .replace(/&lt;/g, '<')
@@ -52,8 +53,48 @@ function formatInlineMarkdown(escapedLine: string): string {
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'")
       .replace(/&amp;/g, '&');
-  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m) => stash(unescapeForLatex(m)));
-  s = s.replace(/\$([^$\n]+?)\$/g, (m) => stash(unescapeForLatex(m)));
+  const isEscapedAt = (src: string, idx: number): boolean => {
+    let backslashes = 0;
+    for (let j = idx - 1; j >= 0 && src[j] === '\\'; j -= 1) {
+      backslashes += 1;
+    }
+    return backslashes % 2 === 1;
+  };
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (m, _inner: string, offset: number, src: string) =>
+    isEscapedAt(src, offset) ? m : stash(unescapeForLatex(m))
+  );
+  s = s.replace(/\\\[([\s\S]+?)\\\]/g, (m, _inner: string, offset: number, src: string) =>
+    isEscapedAt(src, offset) ? m : stash(unescapeForLatex(m))
+  );
+  s = s.replace(/\\\(([\s\S]+?)\\\)/g, (m, _inner: string, offset: number, src: string) =>
+    isEscapedAt(src, offset) ? m : stash(unescapeForLatex(m))
+  );
+  // Match unescaped single $...$ spans without treating escaped \$ as a math delimiter
+  {
+    let out = '';
+    let idx = 0;
+    while (idx < s.length) {
+      if (s[idx] === '$' && !isEscapedAt(s, idx) && s[idx + 1] !== '$') {
+        let close = idx + 1;
+        let found = -1;
+        while (close < s.length && s[close] !== '\n') {
+          if (s[close] === '$' && !isEscapedAt(s, close)) {
+            found = close;
+            break;
+          }
+          close += 1;
+        }
+        if (found > idx + 1) {
+          out += stash(unescapeForLatex(s.slice(idx, found + 1)));
+          idx = found + 1;
+          continue;
+        }
+      }
+      out += s[idx];
+      idx += 1;
+    }
+    s = out;
+  }
 
   // 3. Safe Markdown links: [label](https://example.com)
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawUrl: string) => {

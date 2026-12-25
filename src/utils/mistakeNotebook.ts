@@ -32,6 +32,8 @@ export interface MistakeNotebookItem {
   correctAnswer: string;
   lastAttemptId: string;
   lastAttemptAt: number;
+  lastMissedAt?: number;
+  latestAwardedMarks?: number;
   timesMissed: number;
   timesWrong: number;
   timesSkipped: number;
@@ -100,8 +102,40 @@ export interface MistakeSubjectGroup {
  * Generates a Firestore- and IndexedDB-safe deterministic ID for a question across attempts.
  */
 export function buildMistakeMetaId(testId: string, questionId: string): string {
-  const safe = `${testId}__${questionId}`.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return safe.slice(0, 120);
+  const raw = `${testId}__${questionId}`;
+  const safe = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (safe.length <= 120) return safe;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  const suffix = `_${h1.toString(36)}${h2.toString(36)}`.slice(0, 14);
+  return `${safe.slice(0, 120 - suffix.length)}${suffix}`;
+}
+
+/**
+ * Resolves the canonical MistakeMeta identity for a question row inside an attempt,
+ * preferring origin links from re-attempt/chapterwise drills over the drill's synthetic IDs.
+ */
+export function resolveQuestionMetaTarget(
+  attemptTestId: string,
+  questionId: string,
+  question?: Pick<Question, 'originMetaId' | 'originTestId' | 'originQuestionId'>
+): { metaId: string; testId: string; questionId: string } {
+  const originTestId = question?.originTestId?.trim();
+  const originQuestionId = question?.originQuestionId?.trim();
+  const testId = originTestId || attemptTestId;
+  const resolvedQuestionId = originQuestionId || questionId;
+  const originMetaId = question?.originMetaId?.trim();
+  const metaId =
+    originMetaId ||
+    (originTestId && originQuestionId
+      ? buildMistakeMetaId(originTestId, originQuestionId)
+      : buildMistakeMetaId(attemptTestId, questionId));
+  return { metaId, testId, questionId: resolvedQuestionId };
 }
 
 /**
@@ -177,7 +211,15 @@ function parseTargetExamDateMs(targetExamDate?: string): number | null {
   const month = Number(match[2]);
   const day = Number(match[3]);
   if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
-  const ms = Date.UTC(year, month - 1, day);
+  const local = new Date(year, month - 1, day);
+  if (
+    local.getFullYear() !== year ||
+    local.getMonth() !== month - 1 ||
+    local.getDate() !== day
+  ) {
+    return null;
+  }
+  const ms = local.getTime();
   return Number.isFinite(ms) ? ms : null;
 }
 
@@ -397,26 +439,37 @@ export function buildDailyRetryQueue(
   nowMs: number = Date.now(),
   limit: number = 10
 ): DailyRetryQueueResult {
-  const drillable = items.filter(isDrillableMistakeItem);
-  const dueQueue = sortAndCapDueQueue(drillable, 'all', nowMs).slice(0, Math.max(0, limit));
+  const remaining = Math.max(0, limit - countReviewedToday(items, nowMs));
+  if (remaining === 0) {
+    return {
+      queue: [],
+      dueCount: 0,
+      starredFillCount: 0,
+      activeFillCount: 0,
+    };
+  }
+  const isReviewedToday = (item: MistakeNotebookItem) =>
+    Boolean(item.srs?.lastReviewedAt && isSameLocalDay(item.srs.lastReviewedAt, nowMs));
+  const drillable = items.filter((item) => isDrillableMistakeItem(item) && !isReviewedToday(item));
+  const dueQueue = sortAndCapDueQueue(drillable, 'all', nowMs).slice(0, remaining);
   const queue: MistakeNotebookItem[] = [...dueQueue];
   const seen = new Set(queue.map((i) => i.metaId));
   let starredFillCount = 0;
   let activeFillCount = 0;
 
-  if (queue.length < limit) {
+  if (queue.length < remaining) {
     for (const s of drillable) {
-      if (queue.length >= limit) break;
-      if (s.bookmarked && !seen.has(s.metaId)) {
+      if (queue.length >= remaining) break;
+      if (s.bookmarked && !s.mastered && !seen.has(s.metaId)) {
         queue.push(s);
         seen.add(s.metaId);
         starredFillCount += 1;
       }
     }
   }
-  if (queue.length < limit) {
+  if (queue.length < remaining) {
     for (const m of drillable) {
-      if (queue.length >= limit) break;
+      if (queue.length >= remaining) break;
       if (!m.mastered && m.timesMissed > 0 && !seen.has(m.metaId)) {
         queue.push(m);
         seen.add(m.metaId);
@@ -462,6 +515,10 @@ export function getExamCountdown(
   if (!targetExamDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetExamDate.trim())) return null;
   const [y, m, d] = targetExamDate.trim().split('-').map(Number);
   if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  const check = new Date(y, m - 1, d);
+  if (check.getFullYear() !== y || check.getMonth() !== m - 1 || check.getDate() !== d) {
+    return null;
+  }
   const now = new Date(nowMs);
   const todayStart = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const targetStart = Date.UTC(y, m - 1, d);
@@ -502,8 +559,9 @@ export function computeWeeklyMistakeReasonTrend(
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   for (const item of items) {
-    if (item.timesMissed <= 0 || !item.lastAttemptAt) continue;
-    const dt = new Date(item.lastAttemptAt);
+    const missTs = item.lastMissedAt || item.lastAttemptAt;
+    if (item.timesMissed <= 0 || !missTs) continue;
+    const dt = new Date(missTs);
     // Start of week (Monday)
     const day = (dt.getDay() + 6) % 7;
     const weekStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - day);
@@ -653,6 +711,9 @@ export function buildMistakeNotebook(
     correctAnswer: string;
     lastAttemptId: string;
     lastAttemptAt: number;
+    lastMissedAt: number;
+    latestAwardedMarks?: number;
+    sourceImportedAt?: number;
     timesWrong: number;
     timesSkipped: number;
     timesPartial: number;
@@ -675,13 +736,11 @@ export function buildMistakeNotebook(
       const fullQ = qLookup.get(row.questionId);
       if (!fullQ) continue;
 
-      const originMetaId =
-        fullQ.originMetaId ||
-        (fullQ.originTestId && fullQ.originQuestionId
-          ? buildMistakeMetaId(fullQ.originTestId, fullQ.originQuestionId)
-          : undefined);
-      const isLinkedDrillRow = Boolean(originMetaId);
-      const metaId = originMetaId ?? buildMistakeMetaId(attempt.testId, row.questionId);
+      const isLinkedDrillRow = Boolean(
+        fullQ.originMetaId || (fullQ.originTestId && fullQ.originQuestionId)
+      );
+      const target = resolveQuestionMetaTarget(attempt.testId, row.questionId, fullQ);
+      const metaId = target.metaId;
       const savedMeta = metaMap.get(metaId);
       const isMiss =
         row.status === 'wrong' || row.status === 'unattempted' || row.status === 'partial';
@@ -699,10 +758,10 @@ export function buildMistakeNotebook(
         if (!isMiss && !hasUserMeta) continue;
         acc = {
           metaId,
-          testId: fullQ.originTestId ?? attempt.testId,
+          testId: target.testId,
           paperTitle: fullQ.sourceTag || attempt.paperTitle,
           source: 'cbt',
-          questionId: fullQ.originQuestionId ?? row.questionId,
+          questionId: target.questionId,
           qNo: row.qNo,
           subject: row.subject || fullQ.subject || 'General',
           section: row.section || fullQ.section || 'A',
@@ -714,6 +773,9 @@ export function buildMistakeNotebook(
           correctAnswer: row.correctAnswer,
           lastAttemptId: attempt.attemptId,
           lastAttemptAt: attempt.submittedAt,
+          lastMissedAt: isMiss ? attempt.submittedAt : 0,
+          latestAwardedMarks:
+            typeof row.marks === 'number' && Number.isFinite(row.marks) ? row.marks : undefined,
           timesWrong: 0,
           timesSkipped: 0,
           timesPartial: 0,
@@ -734,6 +796,8 @@ export function buildMistakeNotebook(
       acc.correctAnswer = row.correctAnswer;
       acc.lastAttemptId = attempt.attemptId;
       acc.lastAttemptAt = attempt.submittedAt;
+      acc.latestAwardedMarks =
+        typeof row.marks === 'number' && Number.isFinite(row.marks) ? row.marks : undefined;
       if (!isLinkedDrillRow) {
         acc.question = fullQ;
         acc.sourcePaper = attempt.paperSnapshot;
@@ -746,12 +810,15 @@ export function buildMistakeNotebook(
       if (row.status === 'wrong') {
         acc.timesWrong += 1;
         acc.everMissed = true;
+        acc.lastMissedAt = attempt.submittedAt;
       } else if (row.status === 'unattempted') {
         acc.timesSkipped += 1;
         acc.everMissed = true;
+        acc.lastMissedAt = attempt.submittedAt;
       } else if (row.status === 'partial') {
         acc.timesPartial += 1;
         acc.everMissed = true;
+        acc.lastMissedAt = attempt.submittedAt;
       } else if (row.status === 'correct' && acc.everMissed) {
         acc.timesCorrectAfterMiss += 1;
       }
@@ -802,6 +869,8 @@ export function buildMistakeNotebook(
           correctAnswer: oq.correctAnswer ?? '',
           lastAttemptId: off.id,
           lastAttemptAt: off.testDate,
+          lastMissedAt: isMiss ? off.testDate : 0,
+          sourceImportedAt: off.importedAt,
           timesWrong: oq.status === 'wrong' ? 1 : 0,
           timesSkipped: oq.status === 'unattempted' ? 1 : 0,
           timesPartial: oq.status === 'partial' ? 1 : 0,
@@ -859,6 +928,7 @@ export function buildMistakeNotebook(
           correctAnswer: q.correctAnswer,
           lastAttemptId: '',
           lastAttemptAt: savedMeta.updatedAt || paper.importedAt,
+          lastMissedAt: 0,
           timesWrong: 0,
           timesSkipped: 0,
           timesPartial: 0,
@@ -882,8 +952,18 @@ export function buildMistakeNotebook(
       acc.latestStatus === 'wrong' ||
       acc.latestStatus === 'unattempted' ||
       acc.latestStatus === 'partial';
+    const effectiveMissAt =
+      acc.source === 'offline' &&
+      acc.sourceImportedAt &&
+      acc.lastAttemptAt > acc.sourceImportedAt
+        ? acc.sourceImportedAt
+        : acc.lastAttemptAt;
+    const isNotFutureMiss = effectiveMissAt <= Date.now() + 60_000;
     const remissedAfterMastery = Boolean(
-      saved?.mastered && latestIsMiss && acc.lastAttemptAt > (saved.updatedAt || 0)
+      saved?.mastered &&
+        latestIsMiss &&
+        isNotFutureMiss &&
+        effectiveMissAt > (saved.updatedAt || 0)
     );
     const effectiveMastered = Boolean(saved?.mastered && !remissedAfterMastery);
     items.push({
@@ -903,6 +983,10 @@ export function buildMistakeNotebook(
       correctAnswer: acc.correctAnswer,
       lastAttemptId: acc.lastAttemptId,
       lastAttemptAt: acc.lastAttemptAt,
+      ...(acc.lastMissedAt > 0 ? { lastMissedAt: acc.lastMissedAt } : {}),
+      ...(acc.latestAwardedMarks !== undefined
+        ? { latestAwardedMarks: acc.latestAwardedMarks }
+        : {}),
       timesMissed,
       timesWrong: acc.timesWrong,
       timesSkipped: acc.timesSkipped,
@@ -1026,10 +1110,18 @@ export function computeReasonMarksCost(items: MistakeNotebookItem[]): MistakeRea
         : item.latestStatus === 'unattempted'
           ? pos
           : item.latestStatus === 'partial'
-            ? Math.max(1, Math.round(pos * 0.5))
+            ? typeof item.latestAwardedMarks === 'number' && Number.isFinite(item.latestAwardedMarks)
+              ? Math.max(0, Number((pos - item.latestAwardedMarks).toFixed(2)))
+              : pos > 0
+                ? Math.max(1, Math.round(pos * 0.5))
+                : 0
             : 0;
+    if (lost <= 0) continue;
     const cur = map.get(item.reasonTag) ?? { count: 0, marksLost: 0 };
-    map.set(item.reasonTag, { count: cur.count + 1, marksLost: cur.marksLost + lost });
+    map.set(item.reasonTag, {
+      count: cur.count + 1,
+      marksLost: Number((cur.marksLost + lost).toFixed(2)),
+    });
   }
   return Array.from(map.entries())
     .map(([tag, stats]) => ({ tag, ...stats }))

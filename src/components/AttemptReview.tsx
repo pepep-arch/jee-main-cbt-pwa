@@ -41,7 +41,7 @@ import {
   getPaperSubjects,
 } from '../utils/scoring';
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
-import { buildMistakeMetaId } from '../utils/mistakeNotebook';
+import { resolveQuestionMetaTarget } from '../utils/mistakeNotebook';
 import { exportAttemptPdfReport } from '../utils/pdfReport';
 import { lookupPercentileFromPaperData } from '../utils/percentile';
 import { ExportResultModal } from './ExportResultModal';
@@ -207,14 +207,41 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     });
   }, [attempt.questionTelemetry, timeSubjectFilter, timeStatusFilter, timeSortOrder]);
 
+  const getMetaTarget = (questionId: string) =>
+    resolveQuestionMetaTarget(attempt.testId, questionId, questionLookup.get(questionId));
+
+  const getEffectiveMastered = (
+    questionId: string,
+    existingMeta: MistakeMeta | undefined
+  ): boolean => {
+    if (!existingMeta?.mastered) return false;
+    const row = attempt.questionTelemetry.find((r) => r.questionId === questionId);
+    const latestIsMiss =
+      row?.status === 'wrong' ||
+      row?.status === 'unattempted' ||
+      row?.status === 'partial';
+    if (
+      latestIsMiss &&
+      attempt.submittedAt <= Date.now() + 60_000 &&
+      attempt.submittedAt > (existingMeta.updatedAt || 0)
+    ) {
+      return false;
+    }
+    return true;
+  };
+
   const starredQuestionCount = useMemo(() => {
     let count = 0;
     for (const row of attempt.questionTelemetry) {
-      const metaId = buildMistakeMetaId(attempt.testId, row.questionId);
+      const { metaId } = resolveQuestionMetaTarget(
+        attempt.testId,
+        row.questionId,
+        questionLookup.get(row.questionId)
+      );
       if (mistakeMetaMap.get(metaId)?.bookmarked) count += 1;
     }
     return count;
-  }, [attempt.questionTelemetry, attempt.testId, mistakeMetaMap]);
+  }, [attempt.questionTelemetry, attempt.testId, mistakeMetaMap, questionLookup]);
 
   const solutionFilterOptions = useMemo(() => {
     return [
@@ -227,24 +254,28 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     return attempt.questionTelemetry.filter((row) => {
       if (subjectFilter !== 'All' && row.subject !== subjectFilter) return false;
       if (statusFilter === 'starred') {
-        const metaId = buildMistakeMetaId(attempt.testId, row.questionId);
+        const { metaId } = resolveQuestionMetaTarget(
+          attempt.testId,
+          row.questionId,
+          questionLookup.get(row.questionId)
+        );
         return Boolean(mistakeMetaMap.get(metaId)?.bookmarked);
       }
       if (statusFilter !== 'All' && row.status !== statusFilter) return false;
       return true;
     });
-  }, [attempt.questionTelemetry, attempt.testId, subjectFilter, statusFilter, mistakeMetaMap]);
+  }, [attempt.questionTelemetry, attempt.testId, subjectFilter, statusFilter, mistakeMetaMap, questionLookup]);
 
   const toggleStarForQuestion = (questionId: string) => {
     if (!onSaveMistakeMeta) return;
-    const metaId = buildMistakeMetaId(attempt.testId, questionId);
-    const existingMeta = mistakeMetaMap.get(metaId);
+    const target = getMetaTarget(questionId);
+    const existingMeta = mistakeMetaMap.get(target.metaId);
     void onSaveMistakeMeta({
-      metaId,
-      testId: attempt.testId,
-      questionId,
+      metaId: target.metaId,
+      testId: target.testId,
+      questionId: target.questionId,
       bookmarked: !existingMeta?.bookmarked,
-      mastered: existingMeta?.mastered ?? false,
+      mastered: getEffectiveMastered(questionId, existingMeta),
       note: existingMeta?.note ?? '',
       ...(existingMeta?.reasonTag ? { reasonTag: existingMeta.reasonTag } : {}),
       ...(existingMeta?.remark !== undefined ? { remark: existingMeta.remark } : {}),
@@ -257,17 +288,17 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
   const handleSaveQuestionNote = async (questionId: string) => {
     if (!onSaveMistakeMeta) return;
-    const metaId = buildMistakeMetaId(attempt.testId, questionId);
-    const existingMeta = mistakeMetaMap.get(metaId);
+    const target = getMetaTarget(questionId);
+    const existingMeta = mistakeMetaMap.get(target.metaId);
     const cleanNote = noteDraft.trim();
     setNoteSaving(true);
     try {
       await onSaveMistakeMeta({
-        metaId,
-        testId: attempt.testId,
-        questionId,
+        metaId: target.metaId,
+        testId: target.testId,
+        questionId: target.questionId,
         bookmarked: existingMeta?.bookmarked ?? false,
-        mastered: existingMeta?.mastered ?? false,
+        mastered: getEffectiveMastered(questionId, existingMeta),
         note: cleanNote,
         remark: cleanNote,
         ...(existingMeta?.reasonTag ? { reasonTag: existingMeta.reasonTag } : {}),
@@ -396,7 +427,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               Step-by-Step Solution (Correct Key: {fullQ.correctAnswer})
             </p>
             {onSaveMistakeMeta && (() => {
-              const metaId = buildMistakeMetaId(attempt.testId, fullQ.id);
+              const metaId = getMetaTarget(fullQ.id).metaId;
               const existingMeta = mistakeMetaMap.get(metaId);
               const isBookmarked = Boolean(existingMeta?.bookmarked);
               return (
@@ -432,7 +463,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
         {/* Private Markdown / Rich-Text Study Notes */}
         {onSaveMistakeMeta && (() => {
-          const metaId = buildMistakeMetaId(attempt.testId, fullQ.id);
+          const metaId = getMetaTarget(fullQ.id).metaId;
           const existingMeta = mistakeMetaMap.get(metaId);
           const savedNote = existingMeta?.note ?? '';
           const isEditing = editingNoteQId === fullQ.id;
@@ -1539,7 +1570,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 ) : filteredTelemetry.map((row) => {
                   const isExpanded = expandedQuestionIds.has(row.questionId);
                   const fullQ = questionLookup.get(row.questionId);
-                  const rowMeta = mistakeMetaMap.get(buildMistakeMetaId(attempt.testId, row.questionId));
+                  const rowMeta = mistakeMetaMap.get(getMetaTarget(row.questionId).metaId);
                   const isStarred = Boolean(rowMeta?.bookmarked);
                   const hasNote = Boolean(rowMeta?.note?.trim());
 
@@ -1678,7 +1709,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     ) : filteredTelemetry.map((row) => {
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
-                      const rowMeta = mistakeMetaMap.get(buildMistakeMetaId(attempt.testId, row.questionId));
+                      const rowMeta = mistakeMetaMap.get(getMetaTarget(row.questionId).metaId);
                       const isStarred = Boolean(rowMeta?.bookmarked);
                       const hasNote = Boolean(rowMeta?.note?.trim());
                       const colSpan =

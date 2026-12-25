@@ -58,6 +58,7 @@ export function renderLatexOutsideTags(rawHtml: string): string {
 
   let out = '';
   let i = 0;
+  let codeDepth = 0;
   const len = rawHtml.length;
 
   while (i < len) {
@@ -82,11 +83,26 @@ export function renderLatexOutsideTags(rawHtml: string): string {
 
       const tagMatch = HTML_TAG_RE.exec(rest);
       if (tagMatch) {
-        out += tagMatch[0];
-        i += tagMatch[0].length;
+        const tagText = tagMatch[0];
+        const tagNameMatch = /^<(\/?)(code|pre)\b/i.exec(tagText);
+        if (tagNameMatch && !tagText.endsWith('/>')) {
+          if (tagNameMatch[1] === '/') {
+            codeDepth = Math.max(0, codeDepth - 1);
+          } else {
+            codeDepth += 1;
+          }
+        }
+        out += tagText;
+        i += tagText.length;
         continue;
       }
 
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (codeDepth > 0) {
       out += ch;
       i += 1;
       continue;
