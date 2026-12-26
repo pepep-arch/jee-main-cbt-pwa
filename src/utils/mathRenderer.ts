@@ -48,6 +48,54 @@ const HTML_COMMENT_RE = /^<!--[\s\S]*?-->/;
 const HTML_TAG_RE =
   /^<\/?[a-zA-Z][a-zA-Z0-9:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\s*\/?>/;
 
+const TRAILING_INLINE_PUNCT_RE = /^([,.;:?!)\]]+)/;
+const TRAILING_DISPLAY_PUNCT_RE = /^[ \t]*([,.;:?!])/;
+
+function hasUnescapedPercent(expr: string): boolean {
+  for (let idx = 0; idx < expr.length; idx += 1) {
+    if (expr[idx] === '%' && !isEscaped(expr, idx)) return true;
+  }
+  return false;
+}
+
+function renderDisplayWithTrailingPunct(
+  expr: string,
+  rawHtml: string,
+  afterIdx: number
+): { html: string; nextIdx: number } {
+  const punctMatch = TRAILING_DISPLAY_PUNCT_RE.exec(rawHtml.slice(afterIdx));
+  if (punctMatch) {
+    const trimmed = expr.trimEnd();
+    if (trimmed && !trimmed.endsWith('\\\\') && !hasUnescapedPercent(trimmed)) {
+      return {
+        html: renderLatexSegment(`${trimmed}\\text{${punctMatch[1]}}`, true),
+        nextIdx: afterIdx + punctMatch[0].length,
+      };
+    }
+  }
+  return {
+    html: renderLatexSegment(expr, true),
+    nextIdx: afterIdx,
+  };
+}
+
+function renderInlineWithTrailingPunct(
+  expr: string,
+  rawHtml: string,
+  afterIdx: number
+): { html: string; nextIdx: number } {
+  const katexHtml = renderLatexSegment(expr, false);
+  const punctMatch = TRAILING_INLINE_PUNCT_RE.exec(rawHtml.slice(afterIdx));
+  if (!punctMatch) {
+    return { html: katexHtml, nextIdx: afterIdx };
+  }
+  const punct = punctMatch[1];
+  return {
+    html: `<span class="math-punct-group" style="white-space:nowrap">${katexHtml}${punct}</span>`,
+    nextIdx: afterIdx + punct.length,
+  };
+}
+
 /**
  * Single-pass left-to-right scanner that preserves real HTML, SVG, and <img> tags
  * while rendering math delimiters ($$...$$, \[...\], $...$, \(...\)) before any
@@ -119,8 +167,13 @@ export function renderLatexOutsideTags(rawHtml: string): string {
       if (rawHtml[i + 1] === '[' && !isEscaped(rawHtml, i)) {
         const closeIdx = findUnescapedDelimiter(rawHtml, '\\]', i + 2, true);
         if (closeIdx > i + 2) {
-          out += renderLatexSegment(rawHtml.slice(i + 2, closeIdx), true);
-          i = closeIdx + 2;
+          const res = renderDisplayWithTrailingPunct(
+            rawHtml.slice(i + 2, closeIdx),
+            rawHtml,
+            closeIdx + 2
+          );
+          out += res.html;
+          i = res.nextIdx;
           continue;
         }
         out += '\\[';
@@ -131,8 +184,13 @@ export function renderLatexOutsideTags(rawHtml: string): string {
       if (rawHtml[i + 1] === '(' && !isEscaped(rawHtml, i)) {
         const closeIdx = findUnescapedDelimiter(rawHtml, '\\)', i + 2, true);
         if (closeIdx > i + 2) {
-          out += renderLatexSegment(rawHtml.slice(i + 2, closeIdx), false);
-          i = closeIdx + 2;
+          const res = renderInlineWithTrailingPunct(
+            rawHtml.slice(i + 2, closeIdx),
+            rawHtml,
+            closeIdx + 2
+          );
+          out += res.html;
+          i = res.nextIdx;
           continue;
         }
         out += '\\(';
@@ -150,8 +208,13 @@ export function renderLatexOutsideTags(rawHtml: string): string {
       if (rawHtml[i + 1] === '$') {
         const closeIdx = findUnescapedDelimiter(rawHtml, '$$', i + 2, true);
         if (closeIdx > i + 2) {
-          out += renderLatexSegment(rawHtml.slice(i + 2, closeIdx), true);
-          i = closeIdx + 2;
+          const res = renderDisplayWithTrailingPunct(
+            rawHtml.slice(i + 2, closeIdx),
+            rawHtml,
+            closeIdx + 2
+          );
+          out += res.html;
+          i = res.nextIdx;
           continue;
         }
         out += '$$';
@@ -161,8 +224,13 @@ export function renderLatexOutsideTags(rawHtml: string): string {
 
       const closeIdx = findUnescapedDelimiter(rawHtml, '$', i + 1, false);
       if (closeIdx > i + 1) {
-        out += renderLatexSegment(rawHtml.slice(i + 1, closeIdx), false);
-        i = closeIdx + 1;
+        const res = renderInlineWithTrailingPunct(
+          rawHtml.slice(i + 1, closeIdx),
+          rawHtml,
+          closeIdx + 1
+        );
+        out += res.html;
+        i = res.nextIdx;
         continue;
       }
 
