@@ -608,9 +608,10 @@ export function computeCrossAttemptAnalytics(
 
   const canonicalSubjectKey = (subj: string): string => {
     const lower = (subj.trim() || 'General').toLowerCase();
-    return lower === 'maths' || lower === 'math' || lower === 'mathematics'
-      ? 'mathematics'
-      : lower;
+    if (lower === 'maths' || lower === 'math' || lower === 'mathematics') return 'mathematics';
+    if (lower === 'phy' || lower === 'physics') return 'physics';
+    if (lower === 'chem' || lower === 'chemistry') return 'chemistry';
+    return lower;
   };
 
   const ensureSubjectBucket = (subj: string) => {
@@ -818,6 +819,7 @@ export function computeCrossAttemptAnalytics(
 
       if (topicRaw) {
         const normTopicKey = normalizeChapterKey(topicRaw);
+        if (!normTopicKey) continue;
         const tKey = `${canonicalSubjectKey(subject)}::${normChapKey}::${normTopicKey}`;
         let tEntry = topicMap.get(tKey);
         if (!tEntry) {
@@ -1009,9 +1011,10 @@ export function filterRowsBySubject<T extends { subject: string }>(
   if (subject === 'All') return rows;
   const norm = (s: string) => {
     const lower = (s.trim() || 'General').toLowerCase();
-    return lower === 'maths' || lower === 'math' || lower === 'mathematics'
-      ? 'mathematics'
-      : lower;
+    if (lower === 'maths' || lower === 'math' || lower === 'mathematics') return 'mathematics';
+    if (lower === 'phy' || lower === 'physics') return 'physics';
+    if (lower === 'chem' || lower === 'chemistry') return 'chemistry';
+    return lower;
   };
   const target = norm(subject);
   return rows.filter((r) => norm(r.subject) === target);

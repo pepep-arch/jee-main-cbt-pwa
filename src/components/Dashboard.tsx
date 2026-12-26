@@ -382,21 +382,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [analysisAttempts, mistakeMeta, offlineAnalyses, papers]
   );
 
-  const mistakeSummary = useMemo(
-    () => computeMistakeSummary(mistakeNotebookItems),
-    [mistakeNotebookItems]
-  );
-
-  const reasonMarksCost = useMemo(
-    () => computeReasonMarksCost(mistakeNotebookItems),
-    [mistakeNotebookItems]
-  );
-
-  const sillyMistakeCost = useMemo(
-    () => reasonMarksCost.find((r) => r.tag === 'Silly Mistake') ?? null,
-    [reasonMarksCost]
-  );
-
   const [dayTick, setDayTick] = useState(0);
 
   useEffect(() => {
@@ -431,6 +416,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const d = new Date(currentNowMs);
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   }, [currentNowMs]);
+
+  const mistakeSummary = useMemo(
+    () => computeMistakeSummary(mistakeNotebookItems, currentNowMs),
+    [mistakeNotebookItems, currentNowMs]
+  );
+
+  const reasonMarksCost = useMemo(
+    () => computeReasonMarksCost(mistakeNotebookItems),
+    [mistakeNotebookItems]
+  );
+
+  const sillyMistakeCost = useMemo(
+    () => reasonMarksCost.find((r) => r.tag === 'Silly Mistake') ?? null,
+    [reasonMarksCost]
+  );
 
   const allTimeCrossAnalytics = useMemo(
     () => computeCrossAttemptAnalytics(analysisAttempts),

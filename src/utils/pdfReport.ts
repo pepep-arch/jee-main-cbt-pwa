@@ -887,7 +887,11 @@ export function generateAnalyticsSummaryPdfDocument(input: AnalyticsSummaryPdfIn
       doc.setFontSize(7.4);
       doc.setTextColor(...COLOR_SLATE);
       doc.text(truncateText(doc, c.subject, 28), MARGIN + 74, y + 2.2);
-      doc.text(`${c.correct}C/${c.wrong}W/${c.unattempted}U`, MARGIN + 104, y + 2.2);
+      const splitLabel =
+        c.partial > 0
+          ? `${c.correct}C/${c.wrong}W/${c.partial}P/${c.unattempted}U`
+          : `${c.correct}C/${c.wrong}W/${c.unattempted}U`;
+      doc.text(splitLabel, MARGIN + 104, y + 2.2);
 
       drawProgressBar(doc, MARGIN + 130, y - 0.1, 34, 2.5, c.accuracy, bandRgb(c.accuracy));
       doc.setFont('helvetica', 'bold');
@@ -911,7 +915,7 @@ export function generateAnalyticsSummaryPdfDocument(input: AnalyticsSummaryPdfIn
     }
     y = drawSectionHeading(
       doc,
-      `Time-Sink Traps (${timeSinks.trapCount} Qs | ${timeSinks.totalMinutesLost}m lost | +${timeSinks.estimatedRecoverableMarks} recoverable)`,
+      `Time-Sink Traps (${timeSinks.trapCount} Qs | ${timeSinks.totalMinutesLost}m lost | +${timeSinks.estimatedRecoverableMarks} rec. | Chem>1m30s Phy>2m30s Math>3m30s)`,
       y
     );
     for (const trap of timeSinks.items.slice(0, 8)) {

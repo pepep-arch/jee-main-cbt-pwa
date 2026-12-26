@@ -272,7 +272,38 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     };
   }, [srsIntroOpen]);
 
-  const nowMs = useMemo(() => Date.now(), [mistakeMeta.length, attempts.length, offlineAnalyses.length]);
+  const [dayTick, setDayTick] = useState(0);
+
+  useEffect(() => {
+    const refreshIfNewDay = () => setDayTick((t) => t + 1);
+    const now = new Date();
+    const nextMidnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      0,
+      0,
+      5
+    );
+    const msUntilMidnight = Math.max(1000, nextMidnight.getTime() - now.getTime());
+    const timer = window.setTimeout(refreshIfNewDay, msUntilMidnight);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshIfNewDay();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [dayTick]);
+
+  const nowMs = useMemo(() => {
+    void dayTick;
+    void mistakeMeta;
+    void attempts.length;
+    void offlineAnalyses.length;
+    return Date.now();
+  }, [dayTick, mistakeMeta, attempts.length, offlineAnalyses.length]);
 
   const allItems = useMemo(
     () => buildMistakeNotebook(attempts, mistakeMeta, offlineAnalyses, papers),
@@ -1226,10 +1257,26 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       const isMistake =
                         item.timesMissed > 0 || item.latestStatus !== 'correct' || item.mastered;
                       const nextMode: NotebookViewMode = isMistake ? 'mistakes' : 'marked';
-                      const subj = item.subject.trim() || 'General';
-                      const chap = item.chapter.trim() || 'Uncategorized';
                       if (nextMode === 'mistakes' && item.mastered) {
                         setHideMastered(false);
+                      }
+                      const targetPool =
+                        nextMode === 'marked'
+                          ? allItems.filter((i) => i.bookmarked)
+                          : allItems.filter(
+                              (i) => i.timesMissed > 0 || i.latestStatus !== 'correct' || i.mastered
+                            );
+                      const targetGroups = groupMistakesBySubjectChapter(targetPool, nowMs);
+                      let resolvedKey = `${item.subject.trim() || 'General'}::${
+                        item.chapter.trim() || 'Uncategorized'
+                      }`;
+                      outer: for (const sg of targetGroups) {
+                        for (const cg of sg.chapters) {
+                          if (cg.items.some((ci) => ci.metaId === item.metaId)) {
+                            resolvedKey = `${sg.subject}::${cg.chapter}`;
+                            break outer;
+                          }
+                        }
                       }
                       setSubjectFilter('All');
                       setChapterFilter('All');
@@ -1239,7 +1286,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       setViewMode(nextMode);
                       setExpandedChapters((prev) => {
                         const next = new Set(prev);
-                        next.add(`${subj}::${chap}`);
+                        next.add(resolvedKey);
                         return next;
                       });
                       setExpandedId(item.metaId);
@@ -1341,21 +1388,31 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                         </button>
 
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          {srsEnabled && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                startSrsFlow(
-                                  chapGroup.items.filter((i) => !i.mastered),
-                                  `Retry Chapter: ${chapGroup.chapter}`
-                                )
-                              }
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#DBEAFE] whitespace-nowrap"
-                            >
-                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                              Retry Chapter
-                            </button>
-                          )}
+                          {srsEnabled && (() => {
+                            const retryableItems = chapGroup.items.filter((i) => !i.mastered);
+                            const hasRetryable = retryableItems.length > 0;
+                            return (
+                              <button
+                                type="button"
+                                disabled={!hasRetryable}
+                                title={
+                                  hasRetryable
+                                    ? `Retry ${retryableItems.length} unmastered question${retryableItems.length === 1 ? '' : 's'}`
+                                    : 'All questions in this chapter are already mastered'
+                                }
+                                onClick={() =>
+                                  startSrsFlow(
+                                    retryableItems,
+                                    `Retry Chapter: ${chapGroup.chapter}`
+                                  )
+                                }
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#DBEAFE] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                              >
+                                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                Retry Chapter
+                              </button>
+                            );
+                          })()}
                           {(() => {
                             const drillableChapterItems = chapGroup.items.filter(isDrillableMistakeItem);
                             if (drillableChapterItems.length === 0) return null;

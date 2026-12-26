@@ -718,7 +718,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                       <p className="py-6 text-center text-xs text-[#64748B]">
                         No chapters match your current filters.
                       </p>
-                    ) : (
+                    ) : (() => {
+                      const hasPartialCh = visibleChapters.some((c) => c.partial > 0);
+                      return (
                       <table className="w-full min-w-[660px] border-collapse text-left text-xs sm:text-sm">
                         <thead>
                           <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-[#475569]">
@@ -726,7 +728,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                             <th className="px-3 py-2.5">Subject</th>
                             <th className="px-3 py-2.5 text-right">Accuracy</th>
                             <th className="px-3 py-2.5 text-right">Score</th>
-                            <th className="px-3 py-2.5 text-right">C / W / U</th>
+                            <th className="px-3 py-2.5 text-right">
+                              {hasPartialCh ? 'C / W / P / U' : 'C / W / U'}
+                            </th>
                             <th className="px-3 py-2.5 text-right">Total Time</th>
                             <th className="px-3 py-2.5 text-right">Avg / Q</th>
                             <th className="px-3 py-2.5">Status</th>
@@ -755,6 +759,11 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                               <td className="px-3 py-2.5 text-right text-xs">
                                 <span className="text-[#059669]">{c.correct}</span>/
                                 <span className="text-[#DC2626]">{c.wrong}</span>/
+                                {hasPartialCh && (
+                                  <>
+                                    <span className="text-[#D97706]">{c.partial}</span>/
+                                  </>
+                                )}
                                 <span className="text-[#64748B]">{c.unattempted}</span>
                               </td>
                               <td className="px-3 py-2.5 text-right text-[#334155]">
@@ -767,7 +776,7 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                                 {masteryBandLabel(c.band)}
                               </td>
                               <td className="px-3 py-2.5 text-right font-sans">
-                                {c.wrong + c.unattempted > 0 ? (
+                                {c.wrong + c.unattempted + c.partial > 0 ? (
                                   <button
                                     type="button"
                                     onClick={() => onPracticeWeak(c.subject, c.chapter)}
@@ -784,12 +793,15 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                           ))}
                         </tbody>
                       </table>
-                    )
+                      );
+                    })()
                   ) : visibleTopics.length === 0 ? (
                     <p className="py-6 text-center text-xs text-[#64748B]">
                       No topics match your current filters.
                     </p>
-                  ) : (
+                  ) : (() => {
+                    const hasPartialTp = visibleTopics.some((t) => t.partial > 0);
+                    return (
                     <table className="w-full min-w-[660px] border-collapse text-left text-xs sm:text-sm">
                       <thead>
                         <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-[#475569]">
@@ -797,7 +809,9 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                           <th className="px-3 py-2.5">Chapter</th>
                           <th className="px-3 py-2.5">Subject</th>
                           <th className="px-3 py-2.5 text-right">Accuracy</th>
-                          <th className="px-3 py-2.5 text-right">C / W / U</th>
+                          <th className="px-3 py-2.5 text-right">
+                            {hasPartialTp ? 'C / W / P / U' : 'C / W / U'}
+                          </th>
                           <th className="px-3 py-2.5 text-right">Total Time</th>
                           <th className="px-3 py-2.5 text-right">Avg / Q</th>
                           <th className="px-3 py-2.5">Status</th>
@@ -822,6 +836,11 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                             <td className="px-3 py-2.5 text-right text-xs">
                               <span className="text-[#059669]">{t.correct}</span>/
                               <span className="text-[#DC2626]">{t.wrong}</span>/
+                              {hasPartialTp && (
+                                <>
+                                  <span className="text-[#D97706]">{t.partial}</span>/
+                                </>
+                              )}
                               <span className="text-[#64748B]">{t.unattempted}</span>
                             </td>
                             <td className="px-3 py-2.5 text-right text-[#334155]">
@@ -837,7 +856,8 @@ export const ChapterTopicAnalyticsView: React.FC<ChapterTopicAnalyticsViewProps>
                         ))}
                       </tbody>
                     </table>
-                  )}
+                    );
+                  })()}
                 </div>
               </section>
             )}

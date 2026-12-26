@@ -20,6 +20,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import type {
@@ -46,7 +47,7 @@ import {
   sanitizeDeletedTombstones,
   sanitizeUsername,
 } from './appPrefs';
-import { validateAndNormalizePaper } from './scoring';
+import { computePaperMaxMarks, validateAndNormalizePaper } from './scoring';
 
 const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
 const LIST_LIMIT = 500;
@@ -433,7 +434,20 @@ export async function saveUserProfileToCloud(params: {
       updatedAt: serverTimestamp(),
     };
     if (snap.exists()) {
-      await setDoc(ref, patch, { merge: true });
+      const updatePatch: Record<string, unknown> = {
+        ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
+        ...(username ? { username: toSafeUsername(username) } : {}),
+        ...(safeEmail ? { email: safeEmail } : {}),
+        ...(storageMode ? { storageMode } : {}),
+        updatedAt: serverTimestamp(),
+      };
+      if (preferences) {
+        const compacted = compactPreferencesForCloud(preferences);
+        for (const [k, v] of Object.entries(compacted)) {
+          updatePatch[`preferences.${k}`] = v;
+        }
+      }
+      await updateDoc(ref, updatePatch);
     } else {
       await setDoc(ref, {
         ownerId: uid,
@@ -763,19 +777,11 @@ export async function pushLocalBackupToCloud(params: {
     const profileSnap = await getDoc(profileRef);
     const resolvedDisplayName = (profile?.displayName ?? user.displayName ?? '').trim().slice(0, 120);
     const resolvedEmail = (user.email ?? '').trim().slice(0, 200);
-    const profileUpdate: Record<string, unknown> = {
+    const profileBase: Record<string, unknown> = {
       ...(resolvedDisplayName ? { displayName: resolvedDisplayName } : {}),
       ...(profile?.username ? { username: toSafeUsername(profile.username) } : {}),
       ...(resolvedEmail ? { email: resolvedEmail } : {}),
       ...(profile?.storageMode ? { storageMode: profile.storageMode } : {}),
-      ...(profile?.preferences
-        ? {
-            preferences: compactPreferencesForCloud(
-              profile.preferences,
-              profile.deletedRecords
-            ),
-          }
-        : {}),
       paperCount: Math.max(0, (profileCounts?.paperCount ?? papersSynced) - skippedNewCounts.papers),
       attemptCount: Math.max(
         0,
@@ -793,12 +799,33 @@ export async function pushLocalBackupToCloud(params: {
       ),
       updatedAt: serverTimestamp(),
     };
+    const compactedPrefs = profile?.preferences
+      ? compactPreferencesForCloud(profile.preferences, profile.deletedRecords)
+      : undefined;
     if (profileSnap.exists()) {
-      await setDoc(profileRef, profileUpdate, { merge: true });
+      const atomicPatch: Record<string, unknown> = { ...profileBase };
+      if (compactedPrefs) {
+        for (const [k, v] of Object.entries(compactedPrefs)) {
+          atomicPatch[`preferences.${k}`] = v;
+        }
+        if (profile?.deletedRecords !== undefined && !('deletedRecords' in compactedPrefs)) {
+          atomicPatch['preferences.deletedRecords'] = deleteField();
+        }
+      } else if (profile?.deletedRecords !== undefined) {
+        const cleanDel = sanitizeDeletedTombstones(profile.deletedRecords);
+        const hasAnyDel =
+          Object.keys(cleanDel.papers).length > 0 ||
+          Object.keys(cleanDel.attempts).length > 0 ||
+          Object.keys(cleanDel.analyses).length > 0 ||
+          Object.keys(cleanDel.offlineAnalyses).length > 0;
+        atomicPatch['preferences.deletedRecords'] = hasAnyDel ? cleanDel : deleteField();
+      }
+      await updateDoc(profileRef, atomicPatch);
     } else {
       await setDoc(profileRef, {
         ownerId: uid,
-        ...profileUpdate,
+        ...profileBase,
+        ...(compactedPrefs ? { preferences: compactedPrefs } : {}),
         createdAt: serverTimestamp(),
       });
     }
@@ -1546,6 +1573,11 @@ export async function publishPublicPaper(params: {
     }
   }
 
+  const computedMaxMarks =
+    (typeof cleanPaper.maxMarks === 'number' && cleanPaper.maxMarks > 0 ? cleanPaper.maxMarks : undefined) ??
+    (typeof cleanPaper.totalMarks === 'number' && cleanPaper.totalMarks > 0 ? cleanPaper.totalMarks : undefined) ??
+    computePaperMaxMarks(cleanPaper.questions, cleanPaper.sections, cleanPaper.markingScheme);
+
   onProgress?.('Saving paper...');
   const metaPath = `public_papers/${paperId}`;
   try {
@@ -1560,7 +1592,7 @@ export async function publishPublicPaper(params: {
         questionCount,
         durationMinutes,
         markingLabel,
-        maxMarks: cleanPaper.maxMarks ?? cleanPaper.totalMarks ?? 0,
+        maxMarks: computedMaxMarks,
         subjects,
         isHidden: false,
         isChunked: shouldChunk,
@@ -1588,7 +1620,7 @@ export async function publishPublicPaper(params: {
     questionCount,
     durationMinutes,
     markingLabel,
-    maxMarks: cleanPaper.maxMarks ?? cleanPaper.totalMarks ?? 0,
+    maxMarks: computedMaxMarks,
     subjects,
     isHidden: false,
     isChunked: shouldChunk,
