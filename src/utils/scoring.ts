@@ -58,13 +58,26 @@ export {
 
 export const STRICT_EXIT_LIMIT_SECONDS = 30;
 
+export function computeTotalPausedMs(
+  session: Pick<InProgressExam, 'pausedAt' | 'totalPausedMs'>,
+  nowMs: number = Date.now()
+): number {
+  const base = Math.max(0, session.totalPausedMs ?? 0);
+  const active = session.pausedAt ? Math.max(0, nowMs - session.pausedAt) : 0;
+  return base + active;
+}
+
 export function computeRemainingSeconds(
   startedAt: number,
   durationSeconds: number,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  totalPausedMs: number = 0,
+  pausedAt: number | null = null
 ): number {
   if (durationSeconds <= 0) return 0;
-  return Math.max(0, Math.ceil((startedAt + durationSeconds * 1000 - nowMs) / 1000));
+  const effectiveNow = pausedAt ?? nowMs;
+  const effectiveElapsedMs = Math.max(0, effectiveNow - startedAt - Math.max(0, totalPausedMs));
+  return Math.max(0, Math.ceil((durationSeconds * 1000 - effectiveElapsedMs) / 1000));
 }
 
 export function computeElapsedSeconds(startedAt: number, nowMs: number = Date.now()): number {
@@ -180,9 +193,7 @@ export function evaluateExamAttempt(params: {
   const focusExitCount = Math.max(session.focusExitCount, focusExitEvents.length);
 
   const isUntimed = session.timerMode === 'untimed' || session.durationSeconds <= 0;
-  const activePauseMs =
-    isUntimed && session.pausedAt ? Math.max(0, submittedAt - session.pausedAt) : 0;
-  const pausedTotalMs = isUntimed ? Math.max(0, session.totalPausedMs ?? 0) + activePauseMs : 0;
+  const pausedTotalMs = computeTotalPausedMs(session, submittedAt);
   const effectiveEndMs = Math.max(session.startedAt, submittedAt - pausedTotalMs);
   const elapsedSubmitSec = computeElapsedSecFromStart(session.startedAt, effectiveEndMs);
   const clampedSubmitSec = isUntimed
@@ -927,14 +938,20 @@ export function applyActiveTimeSnapshot(
     remainingSeconds:
       session.timerMode === 'untimed' || session.durationSeconds <= 0
         ? 0
-        : computeRemainingSeconds(session.startedAt, session.durationSeconds, nowMs),
+        : computeRemainingSeconds(
+            session.startedAt,
+            session.durationSeconds,
+            nowMs,
+            session.totalPausedMs ?? 0,
+            session.pausedAt ?? null
+          ),
     ...(sectionRemainingOverride
       ? { sectionRemainingSeconds: { ...sectionRemainingOverride } }
       : session.sectionRemainingSeconds
         ? { sectionRemainingSeconds: session.sectionRemainingSeconds }
         : {}),
     questionStates: nextStates,
-    lastSavedAt: nowMs,
+    lastSavedAt: session.pausedAt ?? nowMs,
   };
 }
 

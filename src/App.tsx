@@ -50,6 +50,7 @@ import {
   saveOfflineAnalysis,
   savePaper,
   savePapersBatch,
+  setStrictExitTimestamp,
 } from './utils/db';
 import {
   deleteCloudAnalysis,
@@ -468,6 +469,9 @@ export default function App() {
             pyqCatalogRef.current.find((entry) => entry.paper?.testId === initial.active?.testId)?.paper;
           setSplashDone(true);
           if (matchedPaper) {
+            if (initial.active.pausedAt) {
+              setStrictExitTimestamp('', null);
+            }
             pwaUpdateController.setExamState('exam');
             syncHistory('replace', 'dashboard');
             syncHistory('push', 'exam');
@@ -1475,6 +1479,8 @@ export default function App() {
       softPacingAlert,
       pausedAt: null,
       totalPausedMs: 0,
+      strictPauseUsed: false,
+      pauseCount: 0,
       ...(sectionRemainingSeconds ? { sectionRemainingSeconds, lockedSections: {} } : {}),
       currentQuestionIndex: 0,
       activeSubject,
@@ -1508,6 +1514,9 @@ export default function App() {
       });
       void clearInProgressExam().then(() => refreshAllFromDB());
       return;
+    }
+    if (inProgress.pausedAt) {
+      setStrictExitTimestamp('', null);
     }
     setSplashDone(true);
     pwaUpdateController.setExamState('exam');

@@ -143,7 +143,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       activeSubject: resolvedActiveSubject,
       remainingSeconds: isUntimed
         ? 0
-        : computeRemainingSeconds(initialSession.startedAt, initialSession.durationSeconds),
+        : computeRemainingSeconds(
+            initialSession.startedAt + (initialSession.totalPausedMs ?? 0),
+            initialSession.durationSeconds,
+            initialSession.pausedAt ?? Date.now()
+          ),
     };
   });
   const [draftAnswer, setDraftAnswer] = useState<string>(() => {
@@ -155,6 +159,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [strictWarningSeconds, setStrictWarningSeconds] = useState<number | null>(null);
+  const [isCurrentlyAway, setIsCurrentlyAway] = useState(false);
   const [showBackBlockedBanner, setShowBackBlockedBanner] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [mobilePassageOpen, setMobilePassageOpen] = useState(true);
@@ -171,7 +176,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-  const isPaused = isUntimed && Boolean(session.pausedAt);
+  const isPaused = Boolean(session.pausedAt);
+  const strictPauseUsed = Boolean(session.strictPauseUsed);
   const allowScratchpad = Boolean(session.allowScratchpad);
   const softPacingEnabled = Boolean(session.softPacingAlert && !session.strictMode);
   const effectiveScratchpadDocked =
@@ -227,6 +233,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const backBannerTimerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const strictWarningTimerRef = useRef<number | null>(null);
   const submittedRef = useRef<boolean>(false);
   const isAppFocusedRef = useRef<boolean>(
     typeof document === 'undefined' ? true : document.visibilityState === 'visible'
@@ -278,15 +285,31 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     }, 5000);
   }, []);
 
+  const dismissStrictWarning = useCallback(() => {
+    setStrictWarningSeconds(null);
+    if (strictWarningTimerRef.current !== null) {
+      window.clearTimeout(strictWarningTimerRef.current);
+      strictWarningTimerRef.current = null;
+    }
+  }, []);
+
+  const showStrictWarning = useCallback((seconds: number) => {
+    setStrictWarningSeconds(seconds);
+    if (strictWarningTimerRef.current !== null) {
+      window.clearTimeout(strictWarningTimerRef.current);
+    }
+    strictWarningTimerRef.current = window.setTimeout(() => {
+      setStrictWarningSeconds(null);
+      strictWarningTimerRef.current = null;
+    }, 7000);
+  }, []);
+
   const getElapsedSec = useCallback((nowMs: number = Date.now()) => {
     const snap = sessionRef.current;
     const totalPaused = snap.totalPausedMs ?? 0;
-    if (isUntimed) {
-      const effectiveNow = snap.pausedAt ?? nowMs;
-      return Math.max(0, Math.floor((effectiveNow - snap.startedAt - totalPaused) / 1000));
-    }
-    return computeElapsedSecFromStart(snap.startedAt, nowMs);
-  }, [isUntimed]);
+    const effectiveNow = snap.pausedAt ?? nowMs;
+    return Math.max(0, Math.floor((effectiveNow - snap.startedAt - totalPaused) / 1000));
+  }, []);
 
   const updateDraftAnswer = useCallback((nextDraft: string) => {
     draftAnswerRef.current = nextDraft;
@@ -303,13 +326,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           ? sectionRemainingRef.current
           : undefined
       );
+      if (!isUntimed) {
+        merged.remainingSeconds = computeRemainingSeconds(
+          base.startedAt + (base.totalPausedMs ?? 0),
+          base.durationSeconds,
+          base.pausedAt ?? nowMs
+        );
+      }
       if (Object.keys(lockedSectionsRef.current).length > 0) {
         merged.lockedSections = { ...lockedSectionsRef.current };
       }
       merged.telemetrySession = telemetryRef.current;
       return merged;
     },
-    []
+    [isUntimed]
   );
 
   const persistNow = useCallback((next: InProgressExam) => {
@@ -461,7 +491,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const syncWallClockDeadline = useCallback(() => {
     if (submittedRef.current || isUntimed) return;
     const snap = sessionRef.current;
-    const remaining = computeRemainingSeconds(snap.startedAt, snap.durationSeconds, Date.now());
+    if (snap.pausedAt) return;
+    const remaining = computeRemainingSeconds(
+      snap.startedAt + (snap.totalPausedMs ?? 0),
+      snap.durationSeconds,
+      Date.now()
+    );
     if (remaining <= 0) {
       finalizeSubmit(true, 'time_expired');
     }
@@ -528,6 +563,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       }
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
+      }
+      if (strictWarningTimerRef.current !== null) {
+        window.clearTimeout(strictWarningTimerRef.current);
       }
     };
   }, []);
@@ -660,7 +698,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       lastTickMsRef.current += deltaSec * 1000;
 
       const snap = sessionRef.current;
-      if (isUntimed && snap.pausedAt) {
+      if (snap.pausedAt) {
         return;
       }
 
@@ -689,27 +727,68 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       applySectionTimerSync(deltaSec, now);
     },
-    [applySectionTimerSync, isUntimed, paper.questions]
+    [applySectionTimerSync, paper.questions]
   );
 
-  const toggleUntimedPause = useCallback(() => {
-    if (!isUntimed || submittedRef.current) return;
+  const toggleExamPause = useCallback(() => {
+    if (submittedRef.current) return;
     const now = Date.now();
     lastTickMsRef.current = now;
+
+    if (strictTimerRef.current !== null) {
+      window.clearInterval(strictTimerRef.current);
+      strictTimerRef.current = null;
+    }
+    exitActiveSinceRef.current = null;
+    exitWasDocumentHiddenRef.current = false;
+    setIsCurrentlyAway(false);
+
     applySessionUpdate((prev) => {
-      const merged = buildMergedSessionSnapshot(prev, now);
       if (prev.pausedAt) {
         const addedPause = Math.max(0, now - prev.pausedAt);
+        const nextTotalPausedMs = (prev.totalPausedMs ?? 0) + addedPause;
+        isAppFocusedRef.current =
+          typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+        setStrictExitTimestamp(prev.sessionId, null);
+        const merged = buildMergedSessionSnapshot(
+          { ...prev, pausedAt: null, totalPausedMs: nextTotalPausedMs },
+          now
+        );
         return {
           ...merged,
           pausedAt: null,
-          totalPausedMs: (prev.totalPausedMs ?? 0) + addedPause,
+          totalPausedMs: nextTotalPausedMs,
+          strictExitStartedAt: null,
+          remainingSeconds: isUntimed
+            ? 0
+            : computeRemainingSeconds(
+                prev.startedAt + nextTotalPausedMs,
+                prev.durationSeconds,
+                now
+              ),
           lastSavedAt: now,
         };
       }
+
+      if (prev.strictMode && prev.strictPauseUsed) {
+        return prev;
+      }
+
+      setStrictExitTimestamp(prev.sessionId, null);
+      const merged = buildMergedSessionSnapshot(prev, now);
       return {
         ...merged,
         pausedAt: now,
+        pauseCount: (prev.pauseCount ?? 0) + 1,
+        strictPauseUsed: prev.strictMode ? true : prev.strictPauseUsed,
+        strictExitStartedAt: null,
+        remainingSeconds: isUntimed
+          ? 0
+          : computeRemainingSeconds(
+              prev.startedAt + (prev.totalPausedMs ?? 0),
+              prev.durationSeconds,
+              now
+            ),
         lastSavedAt: now,
       };
     }, true);
@@ -745,6 +824,15 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       isVisible: typeof document === 'undefined' ? true : document.visibilityState === 'visible',
     });
 
+    if (snap.pausedAt) {
+      // Clear any lingering exit timestamp without penalizing or draining timers while paused
+      setStrictExitTimestamp(snap.sessionId, null);
+      if (!submittedRef.current && telemetryChanged) {
+        applySessionUpdate((prev) => buildMergedSessionSnapshot(prev, mountNow), true);
+      }
+      return;
+    }
+
     const storedExit = getStrictExitTimestamp(snap.sessionId) ?? snap.strictExitStartedAt;
     if (storedExit) {
       const now = Date.now();
@@ -778,7 +866,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       );
 
       if (snap.strictMode && elapsedSeconds > 0) {
-        setStrictWarningSeconds(elapsedSeconds);
+        showStrictWarning(elapsedSeconds);
       }
     }
 
@@ -797,6 +885,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     finalizeSubmit,
     isUntimed,
     paper.questions,
+    showStrictWarning,
     syncWallClockDeadline,
   ]);
 
@@ -908,7 +997,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       tickCount += 1;
       syncTimersTick(true);
 
-      if (!submittedRef.current && tickCount % 10 === 0) {
+      if (!submittedRef.current && !sessionRef.current.pausedAt && tickCount % 10 === 0) {
         void saveInProgressExam(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
       }
     }, 1000);
@@ -923,13 +1012,22 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       if (triggeredByHidden) {
         exitWasDocumentHiddenRef.current = true;
       }
-      if (submittedRef.current || exitActiveSinceRef.current !== null) return;
+      if (
+        submittedRef.current ||
+        exitActiveSinceRef.current !== null ||
+        sessionRef.current.pausedAt
+      ) {
+        return;
+      }
       const now = Date.now();
       exitActiveSinceRef.current = now;
       exitWasDocumentHiddenRef.current =
         triggeredByHidden || document.visibilityState === 'hidden';
 
       const snap = sessionRef.current;
+      if (snap.strictMode) {
+        setIsCurrentlyAway(true);
+      }
       setStrictExitTimestamp(snap.sessionId, now);
 
       applySessionUpdate(
@@ -946,7 +1044,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           window.clearInterval(strictTimerRef.current);
         }
         strictTimerRef.current = window.setInterval(() => {
-          if (submittedRef.current || exitActiveSinceRef.current === null) return;
+          if (
+            submittedRef.current ||
+            exitActiveSinceRef.current === null ||
+            sessionRef.current.pausedAt
+          ) {
+            return;
+          }
           const check = evaluateStrictExitTimeout(
             true,
             exitActiveSinceRef.current,
@@ -961,6 +1065,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             };
             exitActiveSinceRef.current = null;
             exitWasDocumentHiddenRef.current = false;
+            setIsCurrentlyAway(false);
             finalizeSubmit(true, 'strict_mode_exit_timeout_30s', [ev]);
           }
         }, 1000);
@@ -969,6 +1074,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
     const endExit = () => {
       isAppFocusedRef.current = document.visibilityState === 'visible';
+      setIsCurrentlyAway(false);
       if (submittedRef.current || exitActiveSinceRef.current === null) return;
       const startedAt = exitActiveSinceRef.current;
       const wasHidden = exitWasDocumentHiddenRef.current;
@@ -1021,38 +1127,46 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       );
 
       if (snap.strictMode) {
-        setStrictWarningSeconds(durationSeconds);
+        showStrictWarning(durationSeconds);
       }
     };
 
     const handleVisibilityChange = () => {
       const atSec = getElapsedSec(Date.now());
       if (document.visibilityState === 'hidden') {
+        if (sessionRef.current.pausedAt) return;
         isAppFocusedRef.current = false;
         recordTabHiddenTelemetry(telemetryRef.current, atSec);
         startExit(true);
       } else if (document.visibilityState === 'visible') {
         isAppFocusedRef.current = true;
-        recordTabVisibleTelemetry(telemetryRef.current, atSec);
-        endExit();
-        syncWallClockDeadline();
-        syncTimersTick(false);
+        if (!sessionRef.current.pausedAt) {
+          recordTabVisibleTelemetry(telemetryRef.current, atSec);
+          endExit();
+          syncWallClockDeadline();
+          syncTimersTick(false);
+        }
       }
     };
     const handleBlur = () => {
+      if (sessionRef.current.pausedAt) return;
       isAppFocusedRef.current = false;
       startExit(false);
     };
     const handleFocus = () => {
       isAppFocusedRef.current = true;
-      endExit();
-      syncWallClockDeadline();
-      syncTimersTick(false);
+      if (!sessionRef.current.pausedAt) {
+        endExit();
+        syncWallClockDeadline();
+        syncTimersTick(false);
+      }
     };
     const handlePageHide = () => {
-      isAppFocusedRef.current = false;
-      recordTabHiddenTelemetry(telemetryRef.current, getElapsedSec(Date.now()));
-      startExit(true, true);
+      if (!sessionRef.current.pausedAt) {
+        isAppFocusedRef.current = false;
+        recordTabHiddenTelemetry(telemetryRef.current, getElapsedSec(Date.now()));
+        startExit(true, true);
+      }
       void saveInProgressExam(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
     };
 
@@ -1075,6 +1189,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     buildMergedSessionSnapshot,
     finalizeSubmit,
     getElapsedSec,
+    showStrictWarning,
     syncTimersTick,
     syncWallClockDeadline,
   ]);
@@ -1701,7 +1816,35 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
+      <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
+        <button
+          type="button"
+          disabled={session.strictMode && strictPauseUsed && !isPaused}
+          onClick={() => {
+            if (mobileDrawerOpen) {
+              dismissOverlaySilently('mobile-palette-drawer');
+              setMobileDrawerOpen(false);
+            }
+            toggleExamPause();
+          }}
+          className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors sm:py-2.5 sm:text-sm ${
+            session.strictMode && strictPauseUsed && !isPaused
+              ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+              : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+          }`}
+        >
+          {session.strictMode && strictPauseUsed && !isPaused ? (
+            <>
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Pause Used (Strict)
+            </>
+          ) : (
+            <>
+              <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {session.strictMode ? 'Pause Test (1 left)' : 'Pause Test'}
+            </>
+          )}
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -1982,7 +2125,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               alt="CBT Engine logo"
               className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
             />
-            <h1 className="truncate text-xs font-bold sm:text-base">{paper.title}</h1>
+            <h1 className="sr-only sm:not-sr-only sm:truncate sm:text-base sm:font-bold">
+              {paper.title}
+            </h1>
             {session.strictMode && (
               <span className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap shrink-0 sm:px-2 sm:text-[11px]">
                 <ShieldAlert className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
@@ -2009,24 +2154,44 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               </span>
             )}
 
-            <ExamTimer
-              startedAt={session.startedAt}
-              durationSeconds={session.durationSeconds}
-              untimed={isUntimed}
-              paused={isPaused}
-              pausedAt={session.pausedAt ?? null}
-              totalPausedMs={session.totalPausedMs ?? 0}
-              onExpire={handleTimerExpire}
-            />
+            {!isUntimed && isPaused ? (
+              <div
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400/90 px-2.5 py-1.5 font-mono text-sm font-bold text-slate-950 tabular-nums sm:text-base"
+                aria-label={`Paused at ${formatCountdown(session.remainingSeconds)}`}
+              >
+                <Clock className="h-4 w-4 shrink-0" />
+                <span className="hidden text-[11px] font-sans font-semibold uppercase tracking-wide text-slate-900 sm:inline">
+                  Paused
+                </span>
+                <span>{formatCountdown(session.remainingSeconds)}</span>
+              </div>
+            ) : (
+              <ExamTimer
+                startedAt={isUntimed ? session.startedAt : session.startedAt + (session.totalPausedMs ?? 0)}
+                durationSeconds={session.durationSeconds}
+                untimed={isUntimed}
+                paused={isPaused}
+                pausedAt={session.pausedAt ?? null}
+                totalPausedMs={session.totalPausedMs ?? 0}
+                onExpire={handleTimerExpire}
+              />
+            )}
 
             {isUntimed && (
               <button
                 type="button"
-                onClick={toggleUntimedPause}
+                disabled={session.strictMode && strictPauseUsed && !isPaused}
+                onClick={toggleExamPause}
                 aria-label={isPaused ? 'Resume practice' : 'Pause practice'}
                 aria-pressed={isPaused}
-                title={isPaused ? 'Resume practice' : 'Pause practice'}
-                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 ${
+                title={
+                  session.strictMode && strictPauseUsed && !isPaused
+                    ? 'Pause used (Strict Mode allows 1 pause)'
+                    : isPaused
+                      ? 'Resume practice'
+                      : 'Pause practice'
+                }
+                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 disabled:cursor-not-allowed disabled:opacity-45 ${
                   isPaused
                     ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
                     : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
@@ -2135,20 +2300,46 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       </header>
 
-      {/* Strict Mode Return Warning Banner */}
-      {session.strictMode && strictWarningSeconds !== null && (
+      {/* Strict Mode Live Away Banner (visible only while currently away/blurred) */}
+      {session.strictMode && isCurrentlyAway && !isPaused && (
         <div
           role="alert"
-          className="border-b border-red-300 bg-red-600 px-4 py-2.5 text-xs font-semibold text-white sm:text-sm"
+          className="border-b border-red-300 bg-red-600 px-4 py-2 text-xs font-semibold text-white sm:text-sm"
         >
           <div className="mx-auto flex max-w-6xl items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
-              Strict Mode Warning: You were away from the exam for{' '}
-              <strong className="font-mono tabular-nums">{strictWarningSeconds.toFixed(1)}s</strong>{' '}
-              (Total Focus Exits: <strong className="font-mono">{session.focusExitCount}</strong>).
-              Remaining away for more than {STRICT_EXIT_LIMIT_SECONDS} consecutive seconds automatically ends and submits your test.
+              Strict Mode Alert: Exam window lost focus. Return within{' '}
+              {STRICT_EXIT_LIMIT_SECONDS} consecutive seconds or your test will auto-submit.
             </span>
+          </div>
+        </div>
+      )}
+
+      {/* Strict Mode Post-Return Warning Banner (temporary: auto-dismisses in 7s + X button) */}
+      {session.strictMode && !isCurrentlyAway && strictWarningSeconds !== null && (
+        <div
+          role="alert"
+          className="border-b border-red-300 bg-red-600 px-4 py-2 text-xs font-semibold text-white sm:text-sm"
+        >
+          <div className="mx-auto flex max-w-6xl items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Strict Mode Warning: You were away from the exam for{' '}
+                <strong className="font-mono tabular-nums">{strictWarningSeconds.toFixed(1)}s</strong>{' '}
+                (Total Focus Exits: <strong className="font-mono">{session.focusExitCount}</strong>).
+                Remaining away for more than {STRICT_EXIT_LIMIT_SECONDS} consecutive seconds automatically ends and submits your test.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissStrictWarning}
+              aria-label="Dismiss warning"
+              className="shrink-0 rounded-md p-1 text-white/90 transition-colors hover:bg-white/20 hover:text-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         </div>
       )}
@@ -2523,29 +2714,44 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       {isPaused && (
         <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/95 p-4 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
-          aria-label="Practice Paused"
+          aria-label={isUntimed ? 'Practice Paused' : 'Test Paused'}
         >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl">
             <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700">
               <Pause className="h-5 w-5" aria-hidden="true" />
             </span>
-            <h2 className="mt-3 text-lg font-bold text-slate-900">Practice Paused</h2>
-            <p className="mt-1 text-xs text-slate-600">
-              Your stopwatch and active question timer are frozen. Progress is saved on this device.
+            <h2 className="mt-3 text-lg font-bold text-slate-900">
+              {isUntimed ? 'Practice Paused' : 'Test Paused'}
+            </h2>
+            {!isUntimed && (
+              <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1 font-mono text-sm font-bold text-slate-900 tabular-nums">
+                <Clock className="h-3.5 w-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                {formatCountdown(session.remainingSeconds)} left
+              </p>
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              {isUntimed
+                ? 'Your stopwatch and active question timer are frozen. Progress is saved on this device.'
+                : 'Your countdown, section timers, and active question timer are frozen. Progress is saved on this device.'}
             </p>
+            {session.strictMode && (
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                One-time Strict Mode pause active. Focus-exit tracking is paused until you resume.
+              </p>
+            )}
             <div className="mt-5 flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={toggleUntimedPause}
+                onClick={toggleExamPause}
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#172D6E]"
               >
                 <Play className="h-4 w-4" aria-hidden="true" />
-                Resume Practice
+                {isUntimed ? 'Resume Practice' : 'Resume Test'}
               </button>
-              {onSaveAndExit && !session.strictMode && (
+              {onSaveAndExit && isUntimed && !session.strictMode && (
                 <button
                   type="button"
                   onClick={() => {

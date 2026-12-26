@@ -692,7 +692,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             >
               <span className="text-sm font-bold text-slate-900">Yes (Strict Mode)</span>
               <span className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                Requires device to be <strong>completely offline</strong> (Wi-Fi &amp; mobile data off / Airplane Mode). Restoring internet mid-exam or leaving the app for more than{' '}
+                Requires device to be <strong>completely offline</strong> (Wi-Fi &amp; mobile data off / Airplane Mode). Includes a <strong>1-time optional pause inside the Question Palette</strong>. Restoring internet mid-exam or leaving the app for more than{' '}
                 <strong className="text-[#DC2626]">30 consecutive seconds</strong> automatically submits and terminates the exam.
               </span>
             </button>

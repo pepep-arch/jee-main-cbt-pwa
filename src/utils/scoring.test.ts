@@ -8,6 +8,7 @@ import {
   computeNextPaletteStatus,
   computeRemainingSeconds,
   computeTimewiseAnalysis,
+  computeTotalPausedMs,
   createInitialQuestionStates,
   evaluateExamAttempt,
   evaluateStrictExitTimeout,
@@ -796,3 +797,83 @@ test('advanceSectionTimersByElapsed deducts wall-clock elapsed time across secti
   assert.equal(sectionRemaining['Chemistry::B'], 0);
 });
 
+test('timed and strict exam pause freezes remainingSeconds, section timers, and strictPauseUsed across reload and submit', () => {
+  const paper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const states = createInitialQuestionStates(paper.questions);
+  const startedAt = 1_000_000;
+  const durationSeconds = 180 * 60; // 10800s
+
+  // Student works 600s, pauses at startedAt + 600s, then reloads 1200s later
+  const pausedAt = startedAt + 600_000;
+  const reloadNow = pausedAt + 1_200_000;
+
+  assert.equal(
+    computeRemainingSeconds(startedAt, durationSeconds, reloadNow, 0, pausedAt),
+    10200
+  );
+  assert.equal(
+    computeTotalPausedMs({ pausedAt, totalPausedMs: 0 }, reloadNow),
+    1_200_000
+  );
+
+  const pausedSession = {
+    id: 'active' as const,
+    sessionId: 'S-STRICT-PAUSE',
+    testId: paper.testId,
+    paperTitle: paper.title,
+    startedAt,
+    lastSavedAt: pausedAt,
+    remainingSeconds: 10200,
+    durationSeconds,
+    timerMode: 'default' as const,
+    pausedAt,
+    totalPausedMs: 0,
+    strictPauseUsed: true,
+    pauseCount: 1,
+    sectionRemainingSeconds: { 'Physics::A': 1200, 'Chemistry::A': 1800 },
+    currentQuestionIndex: 0,
+    activeSubject: 'Physics',
+    strictMode: true,
+    strictExitStartedAt: null,
+    focusExitCount: 0,
+    focusExitEvents: [],
+    questionStates: states,
+  };
+
+  // Snapshot taken while paused must NOT deduct wall-clock away time or overwrite strictPauseUsed/pauseCount
+  const snap = applyActiveTimeSnapshot(pausedSession, { [paper.questions[0].id]: 45 }, reloadNow);
+  assert.equal(snap.remainingSeconds, 10200);
+  assert.equal(snap.lastSavedAt, pausedAt);
+  assert.equal(snap.strictPauseUsed, true);
+  assert.equal(snap.pauseCount, 1);
+  assert.deepEqual(snap.sectionRemainingSeconds, { 'Physics::A': 1200, 'Chemistry::A': 1800 });
+
+  // Submitting directly while paused subtracts active pause interval from totalTimeSeconds
+  const attemptWhilePaused = evaluateExamAttempt({
+    paper,
+    session: snap,
+    submittedAt: reloadNow,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+  });
+  assert.equal(attemptWhilePaused.totalTimeSeconds, 600);
+
+  // Resuming at reloadNow (totalPausedMs = 1_200_000, pausedAt = null) and working 300s more
+  const resumedNow = reloadNow + 300_000;
+  assert.equal(
+    computeRemainingSeconds(startedAt, durationSeconds, resumedNow, 1_200_000, null),
+    9900
+  );
+  const attemptAfterResume = evaluateExamAttempt({
+    paper,
+    session: {
+      ...snap,
+      pausedAt: null,
+      totalPausedMs: 1_200_000,
+    },
+    submittedAt: resumedNow,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+  });
+  assert.equal(attemptAfterResume.totalTimeSeconds, 900);
+});

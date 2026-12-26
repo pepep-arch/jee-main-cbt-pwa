@@ -151,8 +151,8 @@ export async function savePapersBatch(papers: TestPaper[]): Promise<void> {
 
 export async function deletePaper(testId: string): Promise<void> {
   const db = await getDB();
-  const active = await db.get('inProgress', 'active');
   const tx = db.transaction(['papers', 'inProgress'], 'readwrite');
+  const active = await tx.objectStore('inProgress').get('active');
   await tx.objectStore('papers').delete(testId);
   const shouldClearActive = active && active.testId === testId && !active.paperSnapshot;
   if (shouldClearActive) {

@@ -412,6 +412,8 @@ export interface InProgressExam {
   softPacingAlert?: boolean;
   pausedAt?: number | null;
   totalPausedMs?: number;
+  strictPauseUsed?: boolean;
+  pauseCount?: number;
   sectionRemainingSeconds?: Record<string, number>;
   lockedSections?: Record<string, boolean>;
   currentQuestionIndex: number;
