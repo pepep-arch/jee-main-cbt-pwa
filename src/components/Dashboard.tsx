@@ -660,7 +660,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       />
 
       {/* Persistent Top Header Bar (Ref: Screen 2) */}
-      <header className="sticky top-0 z-30 border-b border-[#E6ECF5]/80 bg-[#F4F7FC]/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] pt-[var(--safe-top)]">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <button
             type="button"
@@ -805,6 +805,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {bottomTab === 'tests' && (
           <TestsView
             subView={testsSubView}
+            onChangeSubView={setTestsSubView}
             papers={papers}
             attempts={attempts}
             staticPyqCatalog={staticPyqCatalog}
@@ -926,59 +927,53 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </p>
             )}
 
-            {/* 2x2 KPI Stats Grid */}
-            <section aria-label="Performance summary metrics" className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-              <div
-                className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] sm:p-5"
-              >
-                <p className="text-xs font-medium text-[#64748B] sm:text-sm">Total Attempts</p>
-                <p className="mt-2 font-display text-2xl font-bold text-[#0F172A] tabular-nums sm:text-3xl">
-                  {metrics.totalAttempts}
-                </p>
-              </div>
-
-              <div
-                className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#BFDBFE] hover:shadow-[0_10px_24px_-10px_rgba(37,99,235,0.16)] sm:p-5"
-              >
-                <p className="text-xs font-medium text-[#64748B] sm:text-sm">Avg. Score</p>
-                <p className="mt-2 font-display text-2xl font-bold text-[#2563EB] tabular-nums sm:text-3xl">
-                  {metrics.avgScore !== null ? (
-                    <>
-                      {metrics.avgScore}
-                      <span className="text-lg font-semibold sm:text-xl">/{metrics.avgMaxMarks}</span>
-                    </>
-                  ) : (
-                    '—'
-                  )}
-                </p>
-              </div>
-
-              <div
-                className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#A7F3D0] hover:shadow-[0_10px_24px_-10px_rgba(16,185,129,0.16)] sm:p-5"
-              >
-                <p className="text-xs font-medium text-[#64748B] sm:text-sm">Avg. Accuracy</p>
-                <p className="mt-2 font-display text-2xl font-bold text-[#10B981] tabular-nums sm:text-3xl">
-                  {metrics.totalAttempts > 0 ? `${metrics.avgAccuracy.toFixed(1)}%` : '0.0%'}
-                </p>
-              </div>
-
-              <div
-                className="app-card relative rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] sm:p-5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-medium text-[#64748B] sm:text-sm">{fourthStatLabel}</p>
-                  <button
-                    type="button"
-                    onClick={() => setFourthStatPickerOpen(true)}
-                    aria-label="Customize 4th stat card"
-                    className="rounded-lg p-1 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-                  >
-                    <Settings className="h-4 w-4" aria-hidden="true" />
-                  </button>
+            {/* Obsidian 4-KPI Hero Card (matches UI-03) */}
+            <section
+              aria-label="Performance summary metrics"
+              className="card-hero-dark rounded-[20px] px-2 py-5 sm:px-4 sm:py-6"
+            >
+              <div className="grid grid-cols-4 divide-x divide-white/10">
+                <div className="flex flex-col items-center justify-center px-1.5 text-center sm:px-3">
+                  <p className="font-display text-xl font-bold text-white tabular-nums sm:text-3xl">
+                    {metrics.totalAttempts}
+                  </p>
+                  <p className="mt-1 text-[10px] font-semibold tracking-wide text-[#A0A6B3] sm:text-xs">
+                    Attempts
+                  </p>
                 </div>
-                <p className="mt-1.5 font-display text-2xl font-bold text-[#0F172A] tabular-nums sm:text-3xl">
-                  {fourthStatValue}
-                </p>
+
+                <div className="flex flex-col items-center justify-center px-1.5 text-center sm:px-3">
+                  <p className="font-display text-xl font-bold text-white tabular-nums sm:text-3xl">
+                    {metrics.avgScore !== null ? metrics.avgScore : '—'}
+                  </p>
+                  <p className="mt-1 text-[10px] font-semibold tracking-wide text-[#A0A6B3] sm:text-xs">
+                    Avg Score
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-center justify-center px-1.5 text-center sm:px-3">
+                  <p className="font-display text-xl font-bold text-[#34D399] tabular-nums sm:text-3xl">
+                    {metrics.totalAttempts > 0 ? `${metrics.avgAccuracy.toFixed(0)}%` : '0%'}
+                  </p>
+                  <p className="mt-1 text-[10px] font-semibold tracking-wide text-[#A0A6B3] sm:text-xs">
+                    Accuracy
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setFourthStatPickerOpen(true)}
+                  aria-label={`Customize 4th stat card: ${fourthStatLabel}`}
+                  className="flex flex-col items-center justify-center px-1.5 text-center transition-opacity hover:opacity-85 sm:px-3"
+                >
+                  <p className="font-display text-xl font-bold text-white tabular-nums sm:text-3xl">
+                    {fourthStatValue}
+                  </p>
+                  <p className="mt-1 flex items-center gap-1 text-[10px] font-semibold tracking-wide text-[#A0A6B3] sm:text-xs">
+                    <span className="truncate">{fourthStatLabel}</span>
+                    <Settings className="hidden h-3 w-3 shrink-0 sm:inline" aria-hidden="true" />
+                  </p>
+                </button>
               </div>
             </section>
 
@@ -2348,97 +2343,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
       </main>
 
-      {/* Strictly 4-Tab Docked White Bottom Navigation Bar + Floating Tests Popup Menu */}
+      {/* Strictly 4-Tab Docked Bottom Navigation Bar (solid opaque surface, single source of truth) */}
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#E6ECF5] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[var(--safe-bottom)]"
       >
-        <div className="relative mx-auto grid h-[68px] max-w-5xl grid-cols-4 items-center px-2 sm:px-6">
-          {/* Floating 3-option Pop-up Menu directly above Tests tab (Ref: Screen 3) */}
-          {testsMenuOpen && (
-            <div
-              ref={testsMenuRef}
-              role="menu"
-              aria-label="Select test source"
-              className="app-elevated-card absolute bottom-[76px] left-3 z-50 w-64 rounded-3xl bg-white p-2 opacity-100 sm:left-6"
-            >
-              {(
-                [
-                  {
-                    id: 'local' as const,
-                    label: 'Local',
-                    sub: 'Saved on this device',
-                    icon: Smartphone,
-                  },
-                  {
-                    id: 'cloud' as const,
-                    label: 'Cloud',
-                    sub: 'Synced papers',
-                    icon: Cloud,
-                  },
-                  {
-                    id: 'pyqs' as const,
-                    label: 'PYQs',
-                    sub: 'Year-wise official papers',
-                    icon: BookOpen,
-                  },
-                ] as const
-              ).map((opt) => {
-                const Icon = opt.icon;
-                const active = bottomTab === 'tests' && testsSubView === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setTestsSubView(opt.id);
-                      setBottomTab('tests');
-                      setTestsMenuOpen(false);
-                    }}
-                    className={`flex min-h-[52px] w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left ${
-                      active ? 'bg-[#EFF6FF] text-[#2563EB]' : 'text-[#0F172A] hover:bg-[#F8FAFC]'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-5 w-5 shrink-0 ${active ? 'text-[#2563EB]' : 'text-[#64748B]'}`}
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-bold leading-tight">{opt.label}</span>
-                      <span
-                        className={`block truncate text-[11px] ${
-                          active ? 'text-[#2563EB]/80' : 'text-[#64748B]'
-                        }`}
-                      >
-                        {opt.sub}
-                      </span>
-                    </span>
-                    {active && <Check className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
+        <div className="mx-auto grid h-[64px] max-w-5xl grid-cols-4 items-center px-2 sm:px-6">
           {/* Tab 1: Tests */}
           <button
             type="button"
             aria-current={bottomTab === 'tests' ? 'page' : undefined}
-            aria-expanded={testsMenuOpen}
-            aria-haspopup="menu"
-            onClick={() => setTestsMenuOpen((open) => !open)}
+            onClick={() => {
+              setTestsMenuOpen(false);
+              setBottomTab('tests');
+            }}
             className="flex h-full items-center justify-center"
           >
             <span
               className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 ${
                 bottomTab === 'tests'
-                  ? 'bg-[#EAF1FF] text-[#2563EB]'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'text-[var(--accent-indigo)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               <ClipboardCheck className="h-5 w-5" aria-hidden="true" />
-              <span className="mt-0.5 text-[11px] font-semibold">Tests</span>
+              <span className="mt-0.5 text-[11px] font-bold">Tests</span>
             </span>
           </button>
 
@@ -2456,12 +2385,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <span
               className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 ${
                 bottomTab === 'analysis'
-                  ? 'bg-[#EAF1FF] text-[#2563EB]'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'text-[var(--accent-indigo)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               <BarChart2 className="h-5 w-5" aria-hidden="true" />
-              <span className="mt-0.5 text-[11px] font-semibold">Analysis</span>
+              <span className="mt-0.5 text-[11px] font-bold">Analysis</span>
             </span>
           </button>
 
@@ -2476,10 +2405,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             className="flex h-full items-center justify-center"
           >
             <span
-              className={`relative flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-2 py-1 transition-colors ${
+              className={`relative flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-2 py-1 ${
                 bottomTab === 'mistakes'
-                  ? 'bg-[#EAF1FF] text-[#2563EB]'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'text-[var(--accent-indigo)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               <span className="relative">
@@ -2487,13 +2416,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {mistakeBadgeCount > 0 && (
                   <span
                     aria-label={`${mistakeBadgeCount} ${userPrefs.mistakeSrsEnabled ? 'due' : 'active'} items`}
-                    className="absolute -right-3 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#DC2626] px-1 py-0.5 text-[9px] font-bold leading-none text-white shadow-xs"
+                    className="absolute -right-3 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#EF4444] px-1 py-0.5 text-[9px] font-bold leading-none text-white"
                   >
                     {mistakeBadgeCount > 99 ? '99+' : mistakeBadgeCount}
                   </span>
                 )}
               </span>
-              <span className="mt-0.5 text-[11px] font-semibold">Mistakes</span>
+              <span className="mt-0.5 text-[11px] font-bold">Mistakes</span>
             </span>
           </button>
 
@@ -2508,14 +2437,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
             className="flex h-full items-center justify-center"
           >
             <span
-              className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 transition-colors ${
+              className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 ${
                 bottomTab === 'profile'
-                  ? 'bg-[#EAF1FF] text-[#2563EB]'
-                  : 'text-[#64748B] hover:text-[#0F172A]'
+                  ? 'text-[var(--accent-indigo)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               <User className="h-5 w-5" aria-hidden="true" />
-              <span className="mt-0.5 text-[11px] font-semibold">Profile</span>
+              <span className="mt-0.5 text-[11px] font-bold">Profile</span>
             </span>
           </button>
         </div>

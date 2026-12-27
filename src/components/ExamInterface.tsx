@@ -2203,7 +2203,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   return (
     <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
       {/* Top CBT Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-[#1E3A8A] text-white">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[var(--bg-obsidian)] pt-[var(--safe-top)] text-white">
         <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-2.5 py-2 sm:flex-nowrap sm:px-5 sm:py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <img

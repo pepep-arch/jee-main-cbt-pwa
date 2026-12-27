@@ -31,6 +31,7 @@ export type TestsSubView = 'local' | 'cloud' | 'pyqs';
 
 interface TestsViewProps {
   subView: TestsSubView;
+  onChangeSubView?: (sub: TestsSubView) => void;
   papers: TestPaper[];
   attempts?: ExamAttempt[];
   staticPyqCatalog?: PyqCatalogEntry[];
@@ -111,6 +112,7 @@ function formatMarkingLabel(paper: TestPaper): string {
 
 export const TestsView: React.FC<TestsViewProps> = ({
   subView,
+  onChangeSubView,
   papers,
   attempts = [],
   staticPyqCatalog = [],
@@ -679,6 +681,47 @@ export const TestsView: React.FC<TestsViewProps> = ({
     return groups;
   }, [yearPyqs, sessionFilter, searchQuery, notAttemptedOnly, fullAttemptLookup]);
 
+  const sourceSwitcher = onChangeSubView ? (
+    <div
+      role="tablist"
+      aria-label="Test source"
+      className="grid grid-cols-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1"
+    >
+      {(
+        [
+          { id: 'local' as const, label: 'Local', sub: 'saved on device' },
+          { id: 'cloud' as const, label: 'Cloud', sub: 'synced' },
+          { id: 'pyqs' as const, label: 'PYQs', sub: 'official' },
+        ] as const
+      ).map((opt) => {
+        const active = subView === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChangeSubView(opt.id)}
+            className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl px-2 py-1.5 text-center ${
+              active
+                ? 'bg-[var(--bg-obsidian)] text-white'
+                : 'text-[var(--text-primary)] hover:text-[var(--accent-indigo)]'
+            }`}
+          >
+            <span className="text-xs font-bold leading-tight sm:text-sm">{opt.label}</span>
+            <span
+              className={`mt-0.5 text-[10px] font-medium leading-tight ${
+                active ? 'text-[#A0A6B3]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              {active ? 'Active' : opt.sub}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   if (subView === 'pyqs') {
     const hasAnyPyqs =
       staticPyqCatalog.length > 0 || pyqCatalog.length > 0 || visiblePublicPyqs.length > 0;
@@ -691,7 +734,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
       : 0;
 
     return (
-      <div className="space-y-5 ui-fade-in">
+      <div className="space-y-5">
+        {sourceSwitcher}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
@@ -1185,7 +1229,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
   if (subView === 'cloud') {
     return (
-      <div className="space-y-5 ui-fade-in">
+      <div className="space-y-5">
+        {sourceSwitcher}
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
             Cloud Papers
@@ -1404,7 +1449,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
 
   // Local papers (Ref: NO permanent Schema Templates & Sample Files card!)
   return (
-    <div className="space-y-5 ui-fade-in">
+    <div className="space-y-5">
+      {sourceSwitcher}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">

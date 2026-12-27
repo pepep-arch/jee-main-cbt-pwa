@@ -449,20 +449,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     [filteredItems, nowMs]
   );
 
-  // Auto-open the first chapter group once on initial load so content is immediately visible
-  // without fighting manual collapse of the last open chapter.
-  const hasAutoExpandedRef = useRef(false);
-  useEffect(() => {
-    if (
-      !hasAutoExpandedRef.current &&
-      subjectGroups.length > 0 &&
-      subjectGroups[0].chapters.length > 0
-    ) {
-      hasAutoExpandedRef.current = true;
-      const firstKey = `${subjectGroups[0].subject}::${subjectGroups[0].chapters[0].chapter}`;
-      setExpandedChapters(new Set([firstKey]));
-    }
-  }, [subjectGroups]);
+  // Chapters stay collapsed by default for crisp 60fps scrolling (UI-05).
+  // Tapping any chapter header row toggles it cleanly via toggleChapter.
 
   const toggleChapter = (key: string) => {
     setExpandedChapters((prev) => {
@@ -1409,7 +1397,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   const key = `${subjGroup.subject}::${chapGroup.chapter}`;
                   const isOpen = expandedChapters.has(key);
                   return (
-                    <div key={key} className="app-card overflow-hidden rounded-3xl">
+                    <div key={key} className="app-card cv-auto-row overflow-hidden rounded-2xl">
                       <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                         <button
                           type="button"

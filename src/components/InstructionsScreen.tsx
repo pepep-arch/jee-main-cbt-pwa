@@ -376,7 +376,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   return (
     <div className="min-h-[100dvh] bg-[#F4F6F8] pb-[calc(3rem+env(safe-area-inset-bottom))]">
       {/* Top Institutional Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-[#1E3A8A] text-white">
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[var(--bg-obsidian)] pt-[var(--safe-top)] text-white">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <img
