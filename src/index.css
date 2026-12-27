@@ -1,9 +1,11 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "Public Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Samsung Sans", "SF Pro Text", "Google Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-sans: "Samsung Sans", "SF Pro Text", "Google Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-weight-semibold: 700;
+  --font-weight-extrabold: 700;
 }
 
 @layer base {
@@ -15,12 +17,14 @@
 
   body {
     font-family: var(--font-sans);
+    font-size-adjust: from-font;
     background-color: #F4F7FC;
     color: #0F172A;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+    font-weight: 700;
     text-wrap: balance;
   }
 
@@ -178,7 +182,7 @@ button[role="checkbox"] .math-content img {
 
 .math-content th {
   background-color: #F8FAFC;
-  font-weight: 600;
+  font-weight: 700;
   color: #1E293B;
 }
 
