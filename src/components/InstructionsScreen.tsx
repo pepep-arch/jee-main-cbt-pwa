@@ -953,7 +953,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               </p>
               <p className="mt-0.5 text-xs text-[#475569]">
                 {isPartialSubjectAttempt
-                  ? 'Partial-subject mode: automatically excluded from Overall 300-mark stats & percentile; included in Subject-wise, Topic-wise, Syllabus & Mistake Notebook analytics when ON.'
+                  ? 'Partial-subject mode: automatically excluded from Overall 300-mark stats; included in Subject-wise, Topic-wise, Syllabus & Mistake Notebook analytics when ON.'
                   : "Turn off for casual practice or demo runs so this attempt doesn't affect your stats or charts."}
               </p>
             </div>

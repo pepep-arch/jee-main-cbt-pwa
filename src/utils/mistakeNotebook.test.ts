@@ -17,13 +17,20 @@ import {
   filterItemsBySrsScope,
   filterMistakeItems,
   getExamCountdown,
+  getSrsProfileForStarRating,
   groupMistakesBySubjectChapter,
   isDueForSrs,
+  matchesStarRatingFilter,
   mergeImportedMetaEntries,
   normalizeMistakeReasonTag,
+  normalizeStarRating,
+  requeueItemOnAgain,
   resolveQuestionMetaTarget,
+  resolveStarRating,
+  resolveSyllabusPending,
   shouldAutoMasterSrs,
   sortAndCapDueQueue,
+  SYLLABUS_PENDING_PREFIX,
 } from './mistakeNotebook';
 
 function makePaper(): TestPaper {
@@ -931,4 +938,309 @@ test('filterItemsBySrsScope and filterMistakeItems strictly scope Smart Retry du
   assert.equal(filteredDueAll.length, 3);
 });
 
+test('legacy Guess / Unsure reason tag normalizes to Frightening Questions everywhere', () => {
+  assert.equal(normalizeMistakeReasonTag('Guess / Unsure'), 'Frightening Questions');
+  assert.equal(normalizeMistakeReasonTag('guess/unsure'), 'Frightening Questions');
+  assert.equal(normalizeMistakeReasonTag('Frightening Questions'), 'Frightening Questions');
+  assert.equal(normalizeMistakeReasonTag('fluke attempt'), 'Frightening Questions');
 
+  const paper = makePaper();
+  const attempt = makeAttempt('ATT-LEGACY', 1000, ['wrong']);
+  const legacyMeta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId(paper.testId, 'q1'),
+      testId: paper.testId,
+      questionId: 'q1',
+      bookmarked: false,
+      mastered: false,
+      note: '',
+      reasonTag: 'Guess / Unsure' as unknown as MistakeMeta['reasonTag'],
+      updatedAt: 1000,
+    },
+  ];
+  const notebook = buildMistakeNotebook([attempt], legacyMeta);
+  const q1 = notebook.find((i) => i.questionId === 'q1');
+  assert.ok(q1);
+  assert.equal(q1.reasonTag, 'Frightening Questions');
+});
+
+test('1-5 star rating helpers preserve backward compatibility with bookmarked boolean', () => {
+  assert.equal(normalizeStarRating(undefined), undefined);
+  assert.equal(normalizeStarRating(0), 0);
+  assert.equal(normalizeStarRating(5), 5);
+  assert.equal(normalizeStarRating(9), 5);
+  assert.equal(normalizeStarRating(-2), 0);
+  assert.equal(normalizeStarRating('4'), 4);
+
+  assert.equal(resolveStarRating(undefined), 0);
+  assert.equal(resolveStarRating({ bookmarked: false }), 0);
+  assert.equal(resolveStarRating({ bookmarked: true }), 3);
+  assert.equal(resolveStarRating({ bookmarked: true, starRating: 5 }), 5);
+  assert.equal(resolveStarRating({ bookmarked: true, starRating: 0 }), 0);
+
+  assert.equal(matchesStarRatingFilter(0, 'all'), false);
+  assert.equal(matchesStarRatingFilter(1, 'all'), true);
+  assert.equal(matchesStarRatingFilter(5, '5'), true);
+  assert.equal(matchesStarRatingFilter(4, '5'), false);
+  assert.equal(matchesStarRatingFilter(4, '4plus'), true);
+  assert.equal(matchesStarRatingFilter(3, '4plus'), false);
+  assert.equal(matchesStarRatingFilter(3, '3plus'), true);
+  assert.equal(matchesStarRatingFilter(2, '3plus'), false);
+});
+
+test('buildMistakeNotebook, filterMistakeItems, mergeImportedMetaEntries, and sortAndCapDueQueue respect 1-5 star priority', () => {
+  const attempt = makeAttempt('ATT-STAR', 1000, ['wrong', 'wrong', 'wrong']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: true, // legacy bookmarked -> 3★
+      mastered: false,
+      note: '',
+      updatedAt: 1000,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q2'),
+      testId: 'T-01',
+      questionId: 'q2',
+      bookmarked: true,
+      starRating: 5,
+      mastered: false,
+      note: '',
+      updatedAt: 1000,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q3'),
+      testId: 'T-01',
+      questionId: 'q3',
+      bookmarked: false,
+      starRating: 4, // starRating > 0 implies bookmarked: true in notebook items
+      mastered: false,
+      note: '',
+      updatedAt: 1000,
+    },
+  ];
+
+  const items = buildMistakeNotebook([attempt], meta);
+  // Higher star rating sorts first: q2 (5★), q3 (4★), q1 (legacy 3★)
+  assert.deepEqual(
+    items.map((i) => [i.questionId, i.starRating, i.bookmarked]),
+    [
+      ['q2', 5, true],
+      ['q3', 4, true],
+      ['q1', 3, true],
+    ]
+  );
+
+  // filterMistakeItems starFilter
+  assert.deepEqual(
+    filterMistakeItems(items, { status: 'bookmarked', starFilter: '5' }).map((i) => i.questionId),
+    ['q2']
+  );
+  assert.deepEqual(
+    filterMistakeItems(items, { status: 'bookmarked', starFilter: '4plus' }).map((i) => i.questionId),
+    ['q2', 'q3']
+  );
+  assert.deepEqual(
+    filterMistakeItems(items, { status: 'bookmarked', starFilter: '3plus' }).map((i) => i.questionId),
+    ['q2', 'q3', 'q1']
+  );
+
+  // sortAndCapDueQueue puts 5★ then 4★ then 3★ first
+  const queue = sortAndCapDueQueue(items, 20, 5000);
+  assert.deepEqual(
+    queue.map((i) => i.questionId),
+    ['q2', 'q3', 'q1']
+  );
+
+  // mergeImportedMetaEntries upgrades starRating and keeps bookmarked in sync
+  const merged = mergeImportedMetaEntries(
+    meta,
+    [{ testId: 'T-01', questionId: 'q1', starRating: 5 }],
+    9999
+  );
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].starRating, 5);
+  assert.equal(merged[0].bookmarked, true);
+});
+
+test('1-5 star Smart Retry SM-2 profiles enforce interval caps, ease factors, priority boosts, and exam-date clamp', () => {
+  const DAY = 86_400_000;
+  const now = new Date(2026, 0, 1).getTime();
+
+  assert.deepEqual(getSrsProfileForStarRating(5), {
+    maxIntervalDays: 7,
+    initialEaseFactor: 1.8,
+    priorityBoost: 60,
+  });
+  assert.deepEqual(getSrsProfileForStarRating(4), {
+    maxIntervalDays: 14,
+    initialEaseFactor: 2.0,
+    priorityBoost: 40,
+  });
+  assert.deepEqual(getSrsProfileForStarRating(3), {
+    maxIntervalDays: 21,
+    initialEaseFactor: 2.2,
+    priorityBoost: 20,
+  });
+  assert.deepEqual(getSrsProfileForStarRating(2), {
+    maxIntervalDays: 30,
+    initialEaseFactor: 2.4,
+    priorityBoost: 10,
+  });
+  assert.deepEqual(getSrsProfileForStarRating(1), {
+    maxIntervalDays: 30,
+    initialEaseFactor: 2.4,
+    priorityBoost: 5,
+  });
+  assert.deepEqual(getSrsProfileForStarRating(0), {
+    maxIntervalDays: 30,
+    initialEaseFactor: 2.4,
+    priorityBoost: 0,
+  });
+
+  // 5★ initial ease 1.8, capped at 7d even after 3 consecutive Good reviews
+  const s5g1 = computeNextSrsState(undefined, 'good', now, undefined, 5);
+  assert.equal(s5g1.easeFactor, 1.8);
+  assert.equal(s5g1.intervalDays, 3);
+  const s5g2 = computeNextSrsState(s5g1, 'good', now, undefined, 5);
+  assert.equal(s5g2.intervalDays, 7);
+  const s5g3 = computeNextSrsState(s5g2, 'good', now, undefined, 5);
+  assert.equal(s5g3.intervalDays, 7);
+  const s5e2 = computeNextSrsState(s5g1, 'easy', now, undefined, 5);
+  assert.equal(s5e2.intervalDays, 7);
+
+  // 4★ initial ease 2.0, capped at 14d
+  const s4 = computeNextSrsState(
+    { enabled: true, intervalDays: 12, easeFactor: 2.0, reps: 2, dueAt: now, lastReviewedAt: now },
+    'good',
+    now,
+    undefined,
+    4
+  );
+  assert.equal(s4.intervalDays, 14);
+  assert.equal(createInitialSrsState(now, undefined, 4).easeFactor, 2.0);
+
+  // 3★ initial ease 2.2, capped at 21d
+  const s3 = computeNextSrsState(
+    { enabled: true, intervalDays: 15, easeFactor: 2.2, reps: 2, dueAt: now, lastReviewedAt: now },
+    'good',
+    now,
+    undefined,
+    3
+  );
+  assert.equal(s3.intervalDays, 21);
+
+  // 2★ and 1★ initial ease 2.4, capped at 30d
+  const s2Init = createInitialSrsState(now, undefined, 2);
+  assert.equal(s2Init.easeFactor, 2.4);
+  const s2 = computeNextSrsState(
+    { enabled: true, intervalDays: 20, easeFactor: 2.4, reps: 2, dueAt: now, lastReviewedAt: now },
+    'good',
+    now,
+    undefined,
+    2
+  );
+  assert.equal(s2.intervalDays, 30);
+
+  // targetExamDate - 3d clamping still applies for 5★
+  const expectedClamp = new Date(2026, 0, 5).getTime(); // 2026-01-08 minus 3d
+  const clamped5 = computeNextSrsState(s5g1, 'good', now, '2026-01-08', 5);
+  assert.equal(clamped5.dueAt, expectedClamp);
+
+  // computeDailyDrillQueue adds +60/+40/+20/+10/+5 boosts
+  const att = makeAttempt('ATT-BOOST', now - DAY, ['wrong', 'wrong', 'wrong']);
+  const meta: MistakeMeta[] = [
+    { metaId: buildMistakeMetaId('T-01', 'q1'), testId: 'T-01', questionId: 'q1', bookmarked: true, starRating: 5, mastered: false, note: '', updatedAt: now },
+    { metaId: buildMistakeMetaId('T-01', 'q2'), testId: 'T-01', questionId: 'q2', bookmarked: true, starRating: 2, mastered: false, note: '', updatedAt: now },
+    { metaId: buildMistakeMetaId('T-01', 'q3'), testId: 'T-01', questionId: 'q3', bookmarked: true, starRating: 1, mastered: false, note: '', updatedAt: now },
+  ];
+  const items = buildMistakeNotebook([att], meta);
+  const dq = computeDailyDrillQueue(items, { maxItems: 5, nowMs: now });
+  assert.deepEqual(
+    dq.dueItems.map((d) => d.item.questionId),
+    ['q1', 'q2', 'q3']
+  );
+  assert.equal(dq.dueItems[0].priorityScore - dq.dueItems[1].priorityScore, 50); // +60 vs +10
+  assert.equal(dq.dueItems[1].priorityScore - dq.dueItems[2].priorityScore, 5); // +10 vs +5
+});
+
+test('syllabusPending auto-detects note prefix, excludes from Smart Retry, and supports explicit unlock', () => {
+  assert.equal(resolveSyllabusPending(undefined), false);
+  assert.equal(resolveSyllabusPending({ note: `${SYLLABUS_PENDING_PREFIX} finish rotational first` }), true);
+  assert.equal(resolveSyllabusPending({ note: `${SYLLABUS_PENDING_PREFIX} done`, syllabusPending: false }), false);
+  assert.equal(resolveSyllabusPending({ note: 'regular note', syllabusPending: true }), true);
+
+  const attempt = makeAttempt('ATT-PEND', 1000, ['wrong', 'wrong', 'wrong']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q1'),
+      testId: 'T-01',
+      questionId: 'q1',
+      bookmarked: true,
+      starRating: 5,
+      mastered: false,
+      note: `${SYLLABUS_PENDING_PREFIX} Rotational pending`,
+      remark: `${SYLLABUS_PENDING_PREFIX} Rotational pending`,
+      updatedAt: 2000,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q2'),
+      testId: 'T-01',
+      questionId: 'q2',
+      bookmarked: false,
+      syllabusPending: true,
+      mastered: false,
+      note: '',
+      updatedAt: 2000,
+    },
+    {
+      metaId: buildMistakeMetaId('T-01', 'q3'),
+      testId: 'T-01',
+      questionId: 'q3',
+      bookmarked: false,
+      syllabusPending: false,
+      mastered: false,
+      note: `${SYLLABUS_PENDING_PREFIX} unlocked manually`,
+      updatedAt: 2000,
+    },
+  ];
+
+  const items = buildMistakeNotebook([attempt], meta);
+  const summary = computeMistakeSummary(items, 5000);
+  assert.equal(summary.syllabusPendingCount, 2);
+  assert.equal(summary.dueCount, 1);
+
+  assert.deepEqual(
+    sortAndCapDueQueue(items, 20, 5000).map((i) => i.questionId),
+    ['q3']
+  );
+  assert.deepEqual(
+    filterMistakeItems(items, { status: 'syllabus_pending' }).map((i) => i.questionId).sort(),
+    ['q1', 'q2']
+  );
+  assert.deepEqual(
+    computeDailyDrillQueue(items, { maxItems: 10, nowMs: 5000 }).dueItems.map((d) => d.item.questionId),
+    ['q3']
+  );
+});
+
+test('requeueItemOnAgain appends an Again card once to the end of the session queue', () => {
+  const start = [{ metaId: 'm1' }, { metaId: 'm2' }];
+  const first = requeueItemOnAgain(start, 0, []);
+  assert.equal(first.requeued, true);
+  assert.deepEqual(
+    first.items.map((x) => x.metaId),
+    ['m1', 'm2', 'm1']
+  );
+  assert.deepEqual(first.requeuedMetaIds, ['m1']);
+
+  // Second Again on the same item in the same session does NOT re-append again
+  const second = requeueItemOnAgain(first.items, 2, first.requeuedMetaIds);
+  assert.equal(second.requeued, false);
+  assert.deepEqual(
+    second.items.map((x) => x.metaId),
+    ['m1', 'm2', 'm1']
+  );
+});

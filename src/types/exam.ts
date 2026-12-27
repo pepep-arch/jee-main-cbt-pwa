@@ -745,6 +745,7 @@ export interface OfflineAnalysisQuestion {
   reasonTag?: MistakeReasonTag;
   remark?: string;
   bookmarked?: boolean;
+  starRating?: StarRating;
   toRevise?: boolean;
 }
 
@@ -850,7 +851,7 @@ export type MistakeReasonTag =
   | 'Time Shortage'
   | 'Forgot Formula'
   | 'Misread Question'
-  | 'Guess / Unsure'
+  | 'Frightening Questions'
   | 'Left Intentionally'
   | 'Other';
 
@@ -861,7 +862,7 @@ export const MISTAKE_REASON_TAGS: readonly MistakeReasonTag[] = [
   'Time Shortage',
   'Forgot Formula',
   'Misread Question',
-  'Guess / Unsure',
+  'Frightening Questions',
   'Left Intentionally',
   'Other',
 ] as const;
@@ -877,11 +878,15 @@ export interface MistakeSrsState {
 
 export type MistakeSrsRating = 'again' | 'hard' | 'good' | 'easy';
 
+export type StarRating = 0 | 1 | 2 | 3 | 4 | 5;
+
 export interface MistakeMeta {
   metaId: string;
   testId: string;
   questionId: string;
   bookmarked: boolean;
+  starRating?: StarRating;
+  syllabusPending?: boolean;
   mastered: boolean;
   note: string;
   reasonTag?: MistakeReasonTag;

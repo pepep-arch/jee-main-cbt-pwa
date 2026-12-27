@@ -47,6 +47,7 @@ import {
   sanitizeDeletedTombstones,
   sanitizeUsername,
 } from './appPrefs';
+import { normalizeMistakeReasonTag, resolveStarRating } from './mistakeNotebook';
 import { computePaperMaxMarks, validateAndNormalizePaper } from './scoring';
 
 const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
@@ -641,8 +642,9 @@ export async function pushLocalBackupToCloud(params: {
     const docId = toSafeDocId(meta.metaId);
     const path = `users/${uid}/mistakeMeta/${docId}`;
     const optionalFields: Record<string, unknown> = {};
-    if (meta.reasonTag && MISTAKE_REASON_TAGS.includes(meta.reasonTag)) {
-      optionalFields.reasonTag = meta.reasonTag;
+    const normalizedReasonTag = normalizeMistakeReasonTag(meta.reasonTag);
+    if (normalizedReasonTag && MISTAKE_REASON_TAGS.includes(normalizedReasonTag)) {
+      optionalFields.reasonTag = normalizedReasonTag;
     }
     if (typeof meta.remark === 'string') {
       optionalFields.remark = meta.remark.slice(0, 4000);
@@ -666,6 +668,11 @@ export async function pushLocalBackupToCloud(params: {
         lastReviewedAt: Math.max(0, meta.srs.lastReviewedAt),
       };
     }
+    const normalizedStarRating = resolveStarRating(meta);
+    const normalizedBookmarked = normalizedStarRating > 0;
+    if (typeof meta.syllabusPending === 'boolean') {
+      optionalFields.syllabusPending = meta.syllabusPending;
+    }
     try {
       const ref = doc(db, 'users', uid, 'mistakeMeta', docId);
       if (existingMetaIds.has(docId)) {
@@ -674,10 +681,12 @@ export async function pushLocalBackupToCloud(params: {
           {
             testId: meta.testId.slice(0, 128),
             questionId: meta.questionId.slice(0, 128),
-            bookmarked: Boolean(meta.bookmarked),
+            bookmarked: normalizedBookmarked,
+            starRating: normalizedStarRating,
             mastered: Boolean(meta.mastered),
             note: (meta.note ?? '').slice(0, 4000),
             ...optionalFields,
+            ...(!('syllabusPending' in optionalFields) ? { syllabusPending: deleteField() } : {}),
             ...(!('reasonTag' in optionalFields) ? { reasonTag: deleteField() } : {}),
             ...(!('remark' in optionalFields) ? { remark: deleteField() } : {}),
             ...(!('srs' in optionalFields) ? { srs: deleteField() } : {}),
@@ -692,7 +701,8 @@ export async function pushLocalBackupToCloud(params: {
           metaId: docId,
           testId: meta.testId.slice(0, 128),
           questionId: meta.questionId.slice(0, 128),
-          bookmarked: Boolean(meta.bookmarked),
+          bookmarked: normalizedBookmarked,
+          starRating: normalizedStarRating,
           mastered: Boolean(meta.mastered),
           note: (meta.note ?? '').slice(0, 4000),
           ...optionalFields,
@@ -904,16 +914,28 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
               lastReviewedAt: srsRaw.lastReviewedAt,
             }
           : undefined;
+      const resolvedStar = resolveStarRating({
+        starRating: data.starRating,
+        bookmarked: Boolean(data.bookmarked),
+      });
       return {
         metaId: String(data.metaId ?? d.id),
         testId: String(data.testId ?? ''),
         questionId: String(data.questionId ?? ''),
-        bookmarked: Boolean(data.bookmarked),
+        bookmarked: resolvedStar > 0,
+        starRating: resolvedStar,
+        ...(typeof data.syllabusPending === 'boolean'
+          ? { syllabusPending: data.syllabusPending }
+          : {}),
         mastered: Boolean(data.mastered),
         note: typeof data.note === 'string' ? data.note : '',
-        ...(typeof data.reasonTag === 'string' &&
-        (MISTAKE_REASON_TAGS as readonly string[]).includes(data.reasonTag)
-          ? { reasonTag: data.reasonTag as MistakeMeta['reasonTag'] }
+        ...(typeof data.reasonTag === 'string'
+          ? (() => {
+              const normalized = normalizeMistakeReasonTag(data.reasonTag);
+              return normalized && (MISTAKE_REASON_TAGS as readonly string[]).includes(normalized)
+                ? { reasonTag: normalized }
+                : {};
+            })()
           : {}),
         ...(typeof data.remark === 'string' ? { remark: data.remark } : {}),
         ...(validSrs ? { srs: validSrs } : {}),

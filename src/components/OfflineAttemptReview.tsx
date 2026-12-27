@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronUp,
   MessageSquare,
-  Star,
   Tag,
   Trophy,
   XCircle,
@@ -16,9 +15,18 @@ import type {
   OfflineAnalysisQuestion,
   OfflineTestAnalysis,
   QuestionResultStatus,
+  StarRating,
 } from '../types/exam';
-import { buildMistakeMetaId } from '../utils/mistakeNotebook';
+import {
+  buildMistakeMetaId,
+  matchesStarRatingFilter,
+  normalizeMistakeReasonTag,
+  resolveStarRating,
+  type StarRatingFilter,
+} from '../utils/mistakeNotebook';
+import { markdownToSafeHtml } from '../utils/studyNotes';
 import { MathContent } from './MathContent';
+import { StarRatingPicker } from './StarRatingPicker';
 
 interface OfflineAttemptReviewProps {
   offline: OfflineTestAnalysis;
@@ -56,6 +64,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
 }) => {
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'starred' | QuestionResultStatus>('All');
+  const [starFilter, setStarFilter] = useState<StarRatingFilter>('all');
   const [expandedSolutionIds, setExpandedSolutionIds] = useState<Set<string>>(new Set());
 
   const questions = useMemo(() => offline.questions ?? [], [offline.questions]);
@@ -73,18 +82,20 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
     return buildMistakeMetaId(testId, oq.questionId);
   };
 
-  const isQuestionStarred = (oq: OfflineAnalysisQuestion): boolean => {
+  const getQuestionStarRating = (oq: OfflineAnalysisQuestion): StarRating => {
     const saved = mistakeMetaMap.get(getQuestionMetaId(oq));
-    if (saved) return Boolean(saved.bookmarked);
-    return Boolean(oq.bookmarked);
+    if (saved) return resolveStarRating(saved);
+    return resolveStarRating(oq);
   };
 
-  const toggleStarForQuestion = (oq: OfflineAnalysisQuestion) => {
+  const isQuestionStarred = (oq: OfflineAnalysisQuestion): boolean =>
+    getQuestionStarRating(oq) > 0;
+
+  const setStarRatingForQuestion = (oq: OfflineAnalysisQuestion, nextRating: StarRating) => {
     if (!onSaveMistakeMeta) return;
     const testId = oq.testId?.trim() || offline.id;
     const metaId = buildMistakeMetaId(testId, oq.questionId);
     const existing = mistakeMetaMap.get(metaId);
-    const currentlyStarred = existing ? Boolean(existing.bookmarked) : Boolean(oq.bookmarked);
     const nextReasonTag = existing ? existing.reasonTag : oq.reasonTag;
     const nextRemark = existing?.remark !== undefined ? existing.remark : oq.remark;
     const nextNote = existing?.note !== undefined ? existing.note : (oq.remark ?? '');
@@ -93,7 +104,8 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
       metaId,
       testId,
       questionId: oq.questionId,
-      bookmarked: !currentlyStarred,
+      bookmarked: nextRating > 0,
+      starRating: nextRating,
       mastered: existing?.mastered ?? false,
       note: nextNote,
       ...(nextReasonTag ? { reasonTag: nextReasonTag } : {}),
@@ -152,18 +164,24 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
   }, [questions, mistakeMetaMap, offline.id]);
 
   const filteredQuestions = useMemo(() => {
-    return questions.filter((q) => {
+    const list = questions.filter((q) => {
       if (subjectFilter !== 'All') {
         if ((q.subject || '').trim().toLowerCase() !== subjectFilter.toLowerCase()) return false;
       }
       if (statusFilter === 'starred') {
-        return isQuestionStarred(q);
+        return matchesStarRatingFilter(getQuestionStarRating(q), starFilter);
       }
       if (statusFilter !== 'All' && q.status !== statusFilter) return false;
       return true;
     });
+    if (statusFilter === 'starred') {
+      return [...list].sort(
+        (a, b) => getQuestionStarRating(b) - getQuestionStarRating(a) || (a.qNo ?? 0) - (b.qNo ?? 0)
+      );
+    }
+    return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [questions, subjectFilter, statusFilter, mistakeMetaMap, offline.id]);
+  }, [questions, subjectFilter, statusFilter, starFilter, mistakeMetaMap, offline.id]);
 
   const scorePercent =
     offline.maxMarks > 0 ? ((offline.totalScore / offline.maxMarks) * 100).toFixed(1) : '0.0';
@@ -174,7 +192,6 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
 
   const classRank = readBenchmarkValue(offline.rank ?? offline.rawData?.classRank);
   const classTopperScore = readBenchmarkValue(offline.rawData?.classTopperScore);
-  const percentileVal = readBenchmarkValue(offline.percentile ?? offline.rawData?.percentile);
 
   const summaryText = offline.overallSummary?.trim() || '';
   const notesText = offline.notes?.trim() || '';
@@ -291,7 +308,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
           </div>
 
           {/* Optional Class Benchmark */}
-          {(classRank || classTopperScore || percentileVal) && (
+          {(classRank || classTopperScore) && (
             <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-4">
               {classRank && (
                 <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
@@ -310,12 +327,6 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                       ? ` / ${offline.maxMarks}`
                       : ''}
                   </span>
-                </div>
-              )}
-              {percentileVal && (
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
-                  <span>Percentile:</span>
-                  <span className="font-mono font-bold tabular-nums">{percentileVal}</span>
                 </div>
               )}
             </div>
@@ -483,6 +494,41 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                 );
               })}
             </div>
+
+            {/* Secondary Starred Priority Filter Pills */}
+            {statusFilter === 'starred' && (
+              <div
+                className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5"
+                role="group"
+                aria-label="Filter starred questions by priority"
+              >
+                {(
+                  [
+                    { id: 'all', label: 'All Starred (1–5★)' },
+                    { id: '5', label: '5★' },
+                    { id: '4plus', label: '4★+' },
+                    { id: '3plus', label: '3★+' },
+                  ] as const
+                ).map((opt) => {
+                  const active = starFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStarFilter(opt.id)}
+                      className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'border-amber-400 bg-amber-100 text-amber-900'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50/50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {filteredQuestions.length === 0 ? (
@@ -496,8 +542,10 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                 const cardKey = `${oq.questionId}-${oq.qNo ?? idx}`;
                 const metaId = getQuestionMetaId(oq);
                 const savedMeta = mistakeMetaMap.get(metaId);
-                const isStarred = savedMeta ? Boolean(savedMeta.bookmarked) : Boolean(oq.bookmarked);
-                const effectiveReason = savedMeta ? savedMeta.reasonTag : oq.reasonTag;
+                const starRating = savedMeta ? resolveStarRating(savedMeta) : resolveStarRating(oq);
+                const effectiveReason = normalizeMistakeReasonTag(
+                  savedMeta ? savedMeta.reasonTag : oq.reasonTag
+                );
                 const effectiveRemark =
                   savedMeta?.remark?.trim() || savedMeta?.note?.trim() || oq.remark?.trim() || '';
                 const isSolutionOpen = expandedSolutionIds.has(cardKey);
@@ -586,25 +634,11 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                         </div>
 
                         {onSaveMistakeMeta && (
-                          <button
-                            type="button"
-                            onClick={() => toggleStarForQuestion(oq)}
-                            aria-pressed={isStarred}
-                            aria-label={isStarred ? `Unstar Question ${qNo}` : `Star Question ${qNo}`}
-                            className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                              isStarred
-                                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                            }`}
-                          >
-                            <Star
-                              className={`h-3.5 w-3.5 ${
-                                isStarred ? 'fill-amber-400 text-amber-500' : ''
-                              }`}
-                              aria-hidden="true"
-                            />
-                            {isStarred ? 'Starred' : 'Star'}
-                          </button>
+                          <StarRatingPicker
+                            value={starRating}
+                            onChange={(next) => setStarRatingForQuestion(oq, next)}
+                            ariaLabel={`Revision priority for Question ${qNo}`}
+                          />
                         )}
                       </div>
                     </div>
@@ -670,12 +704,15 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                           </span>
                         )}
                         {effectiveRemark && (
-                          <div className="inline-flex min-w-0 items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1 text-xs text-amber-900">
+                          <div className="inline-flex min-w-0 max-w-full items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1 text-xs text-amber-900">
                             <MessageSquare
                               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600"
                               aria-hidden="true"
                             />
-                            <span className="break-words">{effectiveRemark}</span>
+                            <MathContent
+                              html={markdownToSafeHtml(effectiveRemark)}
+                              className="min-w-0 break-words text-xs leading-relaxed text-amber-900"
+                            />
                           </div>
                         )}
                       </div>

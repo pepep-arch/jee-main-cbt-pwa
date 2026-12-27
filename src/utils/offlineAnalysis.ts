@@ -1,4 +1,5 @@
 import type {
+  AttemptCategory,
   ExamAttempt,
   OfflineAnalysisChapter,
   OfflineAnalysisQuestion,
@@ -19,7 +20,7 @@ import {
   pickPreferredChapterLabel,
 } from './analytics';
 import { computeStudyStreak } from './appPrefs';
-import { type ImportedMetaPatch, normalizeMistakeReasonTag } from './mistakeNotebook';
+import { type ImportedMetaPatch, normalizeMistakeReasonTag, normalizeStarRating } from './mistakeNotebook';
 
 const DAY_MS = 86_400_000;
 const OFFLINE_CACHE_MAX_ENTRIES = 24;
@@ -27,6 +28,7 @@ const OFFLINE_CACHE_MAX_ENTRIES = 24;
 export interface CombinedTrendPoint {
   id: string;
   source: 'cbt' | 'offline';
+  category?: AttemptCategory;
   title: string;
   dateMs: number;
   score: number;
@@ -340,7 +342,13 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
     const remark = rawNote ? rawNote.trim().slice(0, 4000) : undefined;
     const reasonTag = normalizeMistakeReasonTag(q.reasonTag ?? q.errorReason ?? q.reason);
     const rawBookmark = q.bookmarked ?? q.starred ?? q.isStarred;
-    const bookmarked = typeof rawBookmark === 'boolean' ? rawBookmark : undefined;
+    const starRating = normalizeStarRating(q.starRating ?? q.priorityRating ?? q.stars);
+    const bookmarked =
+      starRating !== undefined
+        ? starRating > 0
+        : typeof rawBookmark === 'boolean'
+          ? rawBookmark
+          : undefined;
     const rawToRevise = q.toRevise ?? q.revise ?? q.needsRevision ?? q.srsDue;
     const toRevise = typeof rawToRevise === 'boolean' ? rawToRevise : undefined;
     const options: QuestionOption[] | undefined = Array.isArray(q.options)
@@ -379,6 +387,7 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
       ...(reasonTag ? { reasonTag } : {}),
       ...(remark ? { remark } : {}),
       ...(bookmarked !== undefined ? { bookmarked } : {}),
+      ...(starRating !== undefined ? { starRating } : {}),
       ...(toRevise !== undefined ? { toRevise } : {}),
     });
   }
@@ -451,13 +460,19 @@ export function extractMetaPatchesFromOfflineAnalysis(
   const patches: ImportedMetaPatch[] = [];
   if (!Array.isArray(analysis.questions)) return patches;
   for (const q of analysis.questions) {
-    if (!q.remark?.trim() && !q.reasonTag && !q.bookmarked && !q.toRevise) continue;
+    const normalizedReason = normalizeMistakeReasonTag(q.reasonTag);
+    const starRating = normalizeStarRating(q.starRating);
+    const hasPositiveStar = starRating !== undefined && starRating > 0;
+    if (!q.remark?.trim() && !normalizedReason && !q.bookmarked && !hasPositiveStar && !q.toRevise) {
+      continue;
+    }
     patches.push({
       testId: q.testId?.trim() || analysis.id,
       questionId: q.questionId,
-      ...(q.reasonTag ? { reasonTag: q.reasonTag } : {}),
+      ...(normalizedReason ? { reasonTag: normalizedReason } : {}),
       ...(q.remark?.trim() ? { remark: q.remark.trim() } : {}),
-      ...(q.bookmarked ? { bookmarked: true } : {}),
+      ...(q.bookmarked || hasPositiveStar ? { bookmarked: true } : {}),
+      ...(starRating !== undefined ? { starRating } : {}),
       ...(q.toRevise ? { toRevise: true } : {}),
     });
   }
@@ -496,7 +511,10 @@ export function extractMetaPatchesFromAttemptAnalysis(
     const remark = rawNote ? rawNote.trim().slice(0, 4000) : undefined;
     const reasonTag = normalizeMistakeReasonTag(q.reasonTag ?? q.errorReason ?? q.reason);
     const rawBookmark = q.bookmarked ?? q.starred ?? q.isStarred;
-    const bookmarked = typeof rawBookmark === 'boolean' && rawBookmark ? true : undefined;
+    const starRating = normalizeStarRating(q.starRating ?? q.priorityRating ?? q.stars);
+    const hasPositiveStar = starRating !== undefined && starRating > 0;
+    const bookmarked =
+      hasPositiveStar || (typeof rawBookmark === 'boolean' && rawBookmark) ? true : undefined;
     const rawToRevise = q.toRevise ?? q.revise ?? q.needsRevision ?? q.srsDue;
     const toRevise = typeof rawToRevise === 'boolean' && rawToRevise ? true : undefined;
     if (!remark && !reasonTag && !bookmarked && !toRevise) continue;
@@ -506,6 +524,7 @@ export function extractMetaPatchesFromAttemptAnalysis(
       ...(reasonTag ? { reasonTag } : {}),
       ...(remark ? { remark } : {}),
       ...(bookmarked ? { bookmarked: true } : {}),
+      ...(starRating !== undefined ? { starRating } : {}),
       ...(toRevise ? { toRevise: true } : {}),
     });
   }

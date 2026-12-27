@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   ArrowLeft,
-  Bookmark,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -11,12 +10,16 @@ import {
   Eye,
   FileDown,
   HelpCircle,
+  Lightbulb,
   Loader2,
+  Lock,
   NotebookPen,
+  Pencil,
   Play,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Unlock,
   X,
 } from 'lucide-react';
 import type {
@@ -27,6 +30,7 @@ import type {
   OfflineTestAnalysis,
   SrsDailyLimit,
   SrsScope,
+  StarRating,
   TestPaper,
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
@@ -46,17 +50,22 @@ import {
   groupMistakesBySubjectChapter,
   isDrillableMistakeItem,
   isDueForSrs,
+  matchesStarRatingFilter,
+  requeueItemOnAgain,
   shouldAutoMasterSrs,
   sortAndCapDueQueue,
   type MistakeNotebookItem,
+  type StarRatingFilter,
 } from '../utils/mistakeNotebook';
 import { SRS_DAILY_LIMIT_OPTIONS } from '../utils/appPrefs';
 import { formatDurationShort } from '../utils/scoring';
 import { exportMistakesPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { markdownToSafeHtml } from '../utils/studyNotes';
 import { MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
+import { StarRatingPicker } from './StarRatingPicker';
 
 interface MistakeNotebookProps {
   attempts: ExamAttempt[];
@@ -85,7 +94,7 @@ interface MistakeNotebookProps {
   onLaunchReattempt: (paper: TestPaper) => void;
 }
 
-type NotebookViewMode = 'mistakes' | 'marked' | 'notes';
+type NotebookViewMode = 'mistakes' | 'marked' | 'notes' | 'pending';
 type MiniTestSource = 'all' | 'starred' | 'wrong' | 'unattempted';
 type MiniTestCount = 10 | 15 | 20 | 30;
 type MiniTestTimer = 'untimed' | '2min';
@@ -95,13 +104,27 @@ interface SrsSessionState {
   items: MistakeNotebookItem[];
   index: number;
   selectedOption: string;
+  hintRevealed: boolean;
   revealed: boolean;
   reviewedCount: number;
+  requeuedMetaIds: string[];
 }
 
 function buildMetaPayload(
   item: MistakeNotebookItem,
-  patch: Partial<Pick<MistakeMeta, 'bookmarked' | 'mastered' | 'note' | 'reasonTag' | 'remark' | 'srs'>>
+  patch: Partial<
+    Pick<
+      MistakeMeta,
+      | 'bookmarked'
+      | 'starRating'
+      | 'syllabusPending'
+      | 'mastered'
+      | 'note'
+      | 'reasonTag'
+      | 'remark'
+      | 'srs'
+    >
+  >
 ): MistakeMeta {
   const nextRemark = patch.remark !== undefined ? patch.remark : item.remark;
   const nextNote =
@@ -112,12 +135,26 @@ function buildMetaPayload(
         : nextRemark || item.note;
   const nextReason = 'reasonTag' in patch ? patch.reasonTag : item.reasonTag;
   const nextSrs = 'srs' in patch ? patch.srs : item.srs;
+  const nextSyllabusPending =
+    'syllabusPending' in patch ? patch.syllabusPending : item.syllabusPending;
+  const nextStarRating: StarRating =
+    patch.starRating !== undefined
+      ? patch.starRating
+      : patch.bookmarked !== undefined
+        ? patch.bookmarked
+          ? (Math.max(1, item.starRating || 3) as StarRating)
+          : 0
+        : item.starRating;
 
   return {
     metaId: item.metaId,
     testId: item.testId,
     questionId: item.questionId,
-    bookmarked: patch.bookmarked ?? item.bookmarked,
+    bookmarked: nextStarRating > 0,
+    starRating: nextStarRating,
+    ...(typeof nextSyllabusPending === 'boolean'
+      ? { syllabusPending: nextSyllabusPending }
+      : {}),
     mastered: patch.mastered ?? item.mastered,
     note: nextNote,
     ...(nextReason ? { reasonTag: nextReason } : {}),
@@ -187,11 +224,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [subjectFilter, setSubjectFilter] = useState<string>(initialSubject);
   const [chapterFilter, setChapterFilter] = useState<string>(initialChapter);
   const [reasonFilter, setReasonFilter] = useState<MistakeReasonTag | 'All'>(initialReasonFilter);
+  const [reasonsExpanded, setReasonsExpanded] = useState(false);
+  const [starFilter, setStarFilter] = useState<StarRatingFilter>('all');
   const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState<string>(initialSearch);
   const [hideMastered, setHideMastered] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
+  const [expandedUnits, setExpandedUnits] = useState<Set<string>>(() => new Set());
   const [activeChapter, setActiveChapter] = useState<{ subject: string; chapter: string } | null>(
     null
   );
@@ -200,6 +240,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   >('all');
   useBodyScrollLock(Boolean(activeChapter));
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({});
+  const [editingRemarkIds, setEditingRemarkIds] = useState<Record<string, boolean>>({});
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
   const [savedToastId, setSavedToastId] = useState<string | null>(null);
   const [masteredUndoItem, setMasteredUndoItem] = useState<MistakeNotebookItem | null>(null);
@@ -214,6 +255,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [srsIntroPendingEnable, setSrsIntroPendingEnable] = useState(false);
   const [srsDontShowAgain, setSrsDontShowAgain] = useState(false);
   const [srsMasteredToast, setSrsMasteredToast] = useState<string | null>(null);
+  const [srsRequeuedToast, setSrsRequeuedToast] = useState<string | null>(null);
   useBodyScrollLock(srsIntroOpen || srsScopeModalOpen);
 
   // Interactive SRS Retry modal
@@ -361,9 +403,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     [allItems]
   );
 
+  const pendingItems = useMemo(
+    () => allItems.filter((i) => !i.mastered && Boolean(i.syllabusPending)),
+    [allItems]
+  );
+
   const weeklyTrend = useMemo(() => computeWeeklyMistakeReasonTrend(allItems, 6), [allItems]);
 
-  // Base items scoped by view mode ('marked' | 'notes' | 'mistakes')
+  // Base items scoped by view mode ('marked' | 'notes' | 'pending' | 'mistakes')
   const modeScopedItems = useMemo(() => {
     if (viewMode === 'marked') {
       return allItems.filter((i) => i.bookmarked);
@@ -371,10 +418,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     if (viewMode === 'notes') {
       return notesItems;
     }
+    if (viewMode === 'pending') {
+      return pendingItems;
+    }
     return allItems.filter(
       (i) => i.timesMissed > 0 || i.latestStatus !== 'correct' || i.mastered
     );
-  }, [allItems, notesItems, viewMode]);
+  }, [allItems, notesItems, pendingItems, viewMode]);
 
   const srsPoolItems = useMemo(
     () => filterItemsBySrsScope(allItems, srsScope),
@@ -400,13 +450,16 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     onConsumeDailyRetryNonce?.();
     if (queue.length > 0) {
       setSrsMasteredToast(null);
+      setSrsRequeuedToast(null);
       setSrsSession({
         title: `Daily Retry (${queue.length} Q${queue.length === 1 ? '' : 's'})`,
         items: queue,
         index: 0,
         selectedOption: '',
+        hintRevealed: false,
         revealed: false,
         reviewedCount: 0,
+        requeuedMetaIds: [],
       });
     }
   }, [autoStartDailyRetryNonce, allItems, dailyRetryGoal, onConsumeDailyRetryNonce]);
@@ -426,7 +479,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const subjectTabs = useMemo(() => {
     const map = new Map<string, number>();
     const filteredForCounts = filterMistakeItems(modeScopedItems, {
-      status: viewMode === 'marked' ? 'bookmarked' : viewMode === 'notes' ? 'all' : statusFilter,
+      status:
+        viewMode === 'marked'
+          ? 'bookmarked'
+          : viewMode === 'notes' || viewMode === 'pending'
+            ? 'all'
+            : statusFilter,
+      starFilter: viewMode === 'marked' ? starFilter : undefined,
       chapter: chapterFilter,
       reasonTag: reasonFilter,
       dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
@@ -450,6 +509,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     modeScopedItems,
     viewMode,
     statusFilter,
+    starFilter,
     chapterFilter,
     reasonFilter,
     srsEnabled,
@@ -469,34 +529,46 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     return Array.from(set).sort();
   }, [allItems]);
 
-  const filteredItems = useMemo(
-    () =>
-      filterMistakeItems(modeScopedItems, {
-        status: viewMode === 'marked' ? 'bookmarked' : viewMode === 'notes' ? 'all' : statusFilter,
-        subject: subjectFilter,
-        chapter: chapterFilter,
-        reasonTag: reasonFilter,
-        dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
-        srsScope: srsEnabled && viewMode === 'mistakes' && dueOnly ? srsScope : undefined,
-        nowMs,
-        search,
-        hideMastered: viewMode === 'mistakes' ? hideMastered : false,
-      }),
-    [
-      modeScopedItems,
-      viewMode,
-      statusFilter,
-      subjectFilter,
-      chapterFilter,
-      reasonFilter,
-      srsEnabled,
-      dueOnly,
-      srsScope,
+  const filteredItems = useMemo(() => {
+    const res = filterMistakeItems(modeScopedItems, {
+      status:
+        viewMode === 'marked'
+          ? 'bookmarked'
+          : viewMode === 'notes' || viewMode === 'pending'
+            ? 'all'
+            : statusFilter,
+      starFilter: viewMode === 'marked' ? starFilter : undefined,
+      subject: subjectFilter,
+      chapter: chapterFilter,
+      reasonTag: reasonFilter,
+      dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
+      srsScope: srsEnabled && viewMode === 'mistakes' && dueOnly ? srsScope : undefined,
       nowMs,
       search,
-      hideMastered,
-    ]
-  );
+      hideMastered: viewMode === 'mistakes' ? hideMastered : false,
+    });
+    if (viewMode === 'marked') {
+      return [...res].sort(
+        (a, b) =>
+          b.starRating - a.starRating || b.lastAttemptAt - a.lastAttemptAt || a.qNo - b.qNo
+      );
+    }
+    return res;
+  }, [
+    modeScopedItems,
+    viewMode,
+    statusFilter,
+    starFilter,
+    subjectFilter,
+    chapterFilter,
+    reasonFilter,
+    srsEnabled,
+    dueOnly,
+    srsScope,
+    nowMs,
+    search,
+    hideMastered,
+  ]);
 
   const subjectGroups = useMemo(
     () => groupMistakesBySubjectChapter(filteredItems, nowMs, srsScope),
@@ -554,10 +626,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       (item) => item.latestStatus === 'wrong' || item.latestStatus === 'partial'
     );
     const left = items.filter((item) => item.latestStatus === 'unattempted');
-    const starred = items.filter((item) => item.bookmarked);
+    const starred = items
+      .filter((item) => item.starRating > 0 && matchesStarRatingFilter(item.starRating, viewMode === 'marked' ? starFilter : 'all'))
+      .sort((a, b) => b.starRating - a.starRating || b.lastAttemptAt - a.lastAttemptAt || a.qNo - b.qNo);
     const notes = items.filter((item) => Boolean(item.remark && item.remark.trim().length > 0));
     return { items, wrong, left, starred, notes };
-  }, [activeChapter, allItems]);
+  }, [activeChapter, allItems, viewMode, starFilter]);
 
   // Mini-test pool calculation
   const miniAvailableChapters = useMemo(() => {
@@ -615,11 +689,24 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     }
   };
 
-  const handleToggleBookmark = (item: MistakeNotebookItem) => {
+  const handleSetStarRating = (item: MistakeNotebookItem, nextRating: StarRating) => {
     const draftPatch = getDraftRemarkPatch(item);
     void saveMetaWithFeedback(
       item,
-      buildMetaPayload(item, { bookmarked: !item.bookmarked, ...draftPatch })
+      buildMetaPayload(item, { starRating: nextRating, bookmarked: nextRating > 0, ...draftPatch })
+    )
+      .then(() => {
+        if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+      })
+      .catch(() => {});
+  };
+
+  const handleToggleSyllabusPending = (item: MistakeNotebookItem) => {
+    const draftPatch = getDraftRemarkPatch(item);
+    const nextPending = !Boolean(item.syllabusPending);
+    void saveMetaWithFeedback(
+      item,
+      buildMetaPayload(item, { syllabusPending: nextPending, ...draftPatch })
     )
       .then(() => {
         if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
@@ -671,14 +758,19 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   const handleSaveRemark = async (item: MistakeNotebookItem) => {
     const draft = remarkDrafts[item.metaId];
-    if (draft === undefined) return;
+    if (draft === undefined) {
+      setEditingRemarkIds((prev) => ({ ...prev, [item.metaId]: false }));
+      return;
+    }
     const cleaned = draft.trim();
     if (cleaned === item.remark.trim()) {
       clearRemarkDraft(item.metaId);
+      setEditingRemarkIds((prev) => ({ ...prev, [item.metaId]: false }));
       return;
     }
     await saveMetaWithFeedback(item, buildMetaPayload(item, { remark: cleaned, note: cleaned }));
     clearRemarkDraft(item.metaId);
+    setEditingRemarkIds((prev) => ({ ...prev, [item.metaId]: false }));
   };
 
   const handleSrsToggleClick = () => {
@@ -724,7 +816,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
     setSrsRatingBusy(true);
     try {
-      const nextSrs = computeNextSrsState(current.srs, rating, Date.now(), targetExamDate);
+      const nextSrs = computeNextSrsState(
+        current.srs,
+        rating,
+        Date.now(),
+        targetExamDate,
+        current.starRating
+      );
       const autoMastered = shouldAutoMasterSrs(rating, nextSrs);
       await onSaveMeta(
         buildMetaPayload(current, {
@@ -738,13 +836,32 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         window.setTimeout(() => setSrsMasteredToast(null), 2600);
       }
 
+      let nextItems = srsSession.items;
+      let nextRequeuedIds = srsSession.requeuedMetaIds;
+      if (rating === 'again') {
+        const res = requeueItemOnAgain(
+          srsSession.items,
+          srsSession.index,
+          srsSession.requeuedMetaIds
+        );
+        nextItems = res.items;
+        nextRequeuedIds = res.requeuedMetaIds;
+        if (res.requeued) {
+          setSrsRequeuedToast('Re-queued at the end of this session for one more try.');
+          window.setTimeout(() => setSrsRequeuedToast(null), 2400);
+        }
+      }
+
       const nextIndex = srsSession.index + 1;
       setSrsSession({
         ...srsSession,
+        items: nextItems,
         index: nextIndex,
+        hintRevealed: false,
         revealed: false,
         selectedOption: '',
         reviewedCount: srsSession.reviewedCount + 1,
+        requeuedMetaIds: nextRequeuedIds,
       });
       if (srsBodyRef.current) {
         srsBodyRef.current.scrollTop = 0;
@@ -756,13 +873,17 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
 
   const startSrsFlow = (items: MistakeNotebookItem[], title: string) => {
     if (items.length === 0) return;
+    setSrsMasteredToast(null);
+    setSrsRequeuedToast(null);
     setSrsSession({
       title,
       items,
       index: 0,
       selectedOption: '',
+      hintRevealed: false,
       revealed: false,
       reviewedCount: 0,
+      requeuedMetaIds: [],
     });
   };
 
@@ -1005,6 +1126,28 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </button>
         </div>
 
+        {/* Dedicated Syllabus Pending Bucket Pill */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-pressed={viewMode === 'pending'}
+            onClick={() => setViewMode(viewMode === 'pending' ? 'mistakes' : 'pending')}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'pending'
+                ? 'border-[#D97706] bg-[#FEF3C7] text-[#92400E]'
+                : 'border-[#DCE5F2] bg-[#F8FAFC] text-[#475569] hover:border-amber-300 hover:bg-amber-50/60'
+            }`}
+          >
+            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Syllabus Pending ({summary.syllabusPendingCount})</span>
+          </button>
+          {viewMode === 'pending' && (
+            <span className="text-[11px] font-medium text-[#64748B]">
+              Excluded from Smart Retry until unlocked
+            </span>
+          )}
+        </div>
+
         {/* Compact Weekly Mistake Trend (shown when mistakes span 2+ weeks) */}
         {viewMode === 'mistakes' && weeklyTrend.length >= 2 && (
           <div className="space-y-2 rounded-2xl border border-[#EEF2F8] bg-[#F8FAFC] p-3.5">
@@ -1188,127 +1331,209 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </div>
         )}
 
-        {/* Clickable Mistake Reason Breakdown Strip (with Marks Cost) */}
-        {(reasonBreakdown.length > 0 || reasonFilter !== 'All') && (
-          <div className="space-y-1.5 border-t border-[#EEF2F8] pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
-                Top Mistake Reasons · Marks Cost
-              </p>
-              {reasonFilter !== 'All' && (
-                <button
-                  type="button"
-                  onClick={() => setReasonFilter('All')}
-                  className="text-[11px] font-semibold text-[#2563EB] hover:underline"
-                >
-                  Clear reason filter
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[...reasonBreakdown]
-                .sort(
-                  (a, b) =>
-                    (reasonMarksCostMap.get(b.tag)?.marksLost ?? 0) -
-                      (reasonMarksCostMap.get(a.tag)?.marksLost ?? 0) ||
-                    b.count - a.count
-                )
-                .map(({ tag, count }) => {
-                  const active = reasonFilter === tag;
-                  const lost = reasonMarksCostMap.get(tag)?.marksLost ?? 0;
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setReasonFilter(active ? 'All' : tag)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        active
-                          ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                          : 'border-[#DCE5F2] bg-[#F8FAFC] text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
-                      }`}
-                    >
-                      <span>{tag}</span>
-                      <span className="font-mono tabular-nums opacity-80">({count})</span>
-                      {lost > 0 && (
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                            active
-                              ? 'bg-white/20 text-white'
-                              : 'bg-[#FEF2F2] text-[#DC2626]'
-                          }`}
-                        >
-                          −{lost}m
+        {/* Collapsible Mistake Reason Breakdown Strip (with Marks Cost) */}
+        {(reasonBreakdown.length > 0 || reasonFilter !== 'All') && (() => {
+          const sortedReasons = [...reasonBreakdown].sort(
+            (a, b) =>
+              (reasonMarksCostMap.get(b.tag)?.marksLost ?? 0) -
+                (reasonMarksCostMap.get(a.tag)?.marksLost ?? 0) ||
+              b.count - a.count
+          );
+          const topReason = sortedReasons[0];
+          const topLost = topReason ? (reasonMarksCostMap.get(topReason.tag)?.marksLost ?? 0) : 0;
+          return (
+            <div className="border-t border-[#EEF2F8] pt-2.5">
+              <button
+                type="button"
+                aria-expanded={reasonsExpanded}
+                onClick={() => setReasonsExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-1 py-1.5 text-left transition-colors hover:bg-[#F8FAFC]"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#64748B] whitespace-nowrap">
+                    Top Mistake Reasons · Marks Cost
+                  </span>
+                  {!reasonsExpanded && reasonFilter !== 'All' && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white whitespace-nowrap">
+                      {reasonFilter}
+                    </span>
+                  )}
+                  {!reasonsExpanded && reasonFilter === 'All' && topReason && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5F2] bg-[#F8FAFC] px-2.5 py-0.5 text-[10px] font-semibold text-[#334155] whitespace-nowrap">
+                      Top: {topReason.tag}
+                      {topLost > 0 && (
+                        <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                          (−{topLost}m)
                         </span>
                       )}
+                    </span>
+                  )}
+                </div>
+                {reasonsExpanded ? (
+                  <ChevronUp className="h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true" />
+                )}
+              </button>
+
+              <AnimatePresence initial={false}>
+                {reasonsExpanded && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="space-y-2 pt-2">
+                      {reasonFilter !== 'All' && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setReasonFilter('All')}
+                            className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                          >
+                            Clear reason filter
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {sortedReasons.map(({ tag, count }) => {
+                          const active = reasonFilter === tag;
+                          const lost = reasonMarksCostMap.get(tag)?.marksLost ?? 0;
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setReasonFilter(active ? 'All' : tag)}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                                  : 'border-[#DCE5F2] bg-[#F8FAFC] text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]'
+                              }`}
+                            >
+                              <span>{tag}</span>
+                              <span className="font-mono tabular-nums opacity-80">({count})</span>
+                              {lost > 0 && (
+                                <span
+                                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                                    active
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-[#FEF2F2] text-[#DC2626]'
+                                  }`}
+                                >
+                                  −{lost}m
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          );
+        })()}
+
+        {/* 3-Column Equal-Width Subject Bar (Phy / Chem / Math) */}
+        {(() => {
+          const coreSubjects = [
+            { label: 'Phy', match: (s: string) => s.toLowerCase().startsWith('phys') },
+            { label: 'Chem', match: (s: string) => s.toLowerCase().startsWith('chem') },
+            { label: 'Math', match: (s: string) => s.toLowerCase().startsWith('math') },
+          ].map((def) => {
+            const matched = subjectTabs.entries.find(([name]) => def.match(name));
+            return {
+              shortLabel: def.label,
+              value: matched ? matched[0] : def.label === 'Phy' ? 'Physics' : def.label === 'Chem' ? 'Chemistry' : 'Mathematics',
+              count: matched ? matched[1] : 0,
+            };
+          });
+          const extraSubjects = subjectTabs.entries.filter(
+            ([name]) => !/^(phys|chem|math)/i.test(name)
+          );
+          return (
+            <div className="space-y-2">
+              <div
+                className="grid grid-cols-3 gap-2"
+                role="tablist"
+                aria-label="Filter mistakes by subject"
+              >
+                {coreSubjects.map(({ shortLabel, value, count }) => {
+                  const active = subjectFilter.toLowerCase() === value.toLowerCase();
+                  return (
+                    <button
+                      key={shortLabel}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setSubjectFilter(active ? 'All' : value);
+                        setChapterFilter('All');
+                        setExpandedChapters(new Set());
+                      }}
+                      className={`inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                          : 'border-[#DCE5F2] bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                      }`}
+                    >
+                      <span>{shortLabel}</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          active ? 'text-white/85' : 'text-[#64748B]'
+                        }`}
+                      >
+                        ({count})
+                      </span>
                     </button>
                   );
                 })}
+              </div>
+              {(subjectFilter !== 'All' || extraSubjects.length > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {extraSubjects.map(([subj, count]) => {
+                      const active = subjectFilter === subj;
+                      return (
+                        <button
+                          key={subj}
+                          type="button"
+                          onClick={() => {
+                            setSubjectFilter(active ? 'All' : subj);
+                            setChapterFilter('All');
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#0F172A] text-white'
+                              : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
+                          }`}
+                        >
+                          {subj} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {subjectFilter !== 'All' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubjectFilter('All');
+                        setChapterFilter('All');
+                      }}
+                      className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                    >
+                      All Subjects ({subjectTabs.total})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        )}
-
-        {/* Subject Filter Tabs (Physics / Chemistry / Mathematics) */}
-        <div
-          className="flex items-center gap-2 overflow-x-auto pb-0.5"
-          role="tablist"
-          aria-label="Filter mistakes by subject"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subjectFilter === 'All'}
-            onClick={() => {
-              setSubjectFilter('All');
-              setChapterFilter('All');
-              setExpandedChapters(new Set());
-            }}
-            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              subjectFilter === 'All'
-                ? 'bg-[#0F172A] text-white'
-                : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
-            }`}
-          >
-            All Subjects
-            <span
-              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                subjectFilter === 'All' ? 'bg-white/20 text-white' : 'bg-white text-[#475569]'
-              }`}
-            >
-              {subjectTabs.total}
-            </span>
-          </button>
-          {subjectTabs.entries.map(([subj, count]) => {
-            const active = subjectFilter === subj;
-            return (
-              <button
-                key={subj}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setSubjectFilter(subj);
-                  setChapterFilter('All');
-                  setExpandedChapters(new Set());
-                }}
-                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#0F172A] text-white'
-                    : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
-                }`}
-              >
-                {subj}
-                <span
-                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                    active ? 'bg-white/20 text-white' : 'bg-white text-[#475569]'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+          );
+        })()}
 
         {chapterFilter !== 'All' && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1374,10 +1599,38 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             <p className="text-xs font-medium text-[#64748B]">
               All your saved formulas, shortcuts &amp; revision notes in one quick-read sheet.
             </p>
-          ) : (
+          ) : viewMode === 'pending' ? (
             <p className="text-xs font-medium text-[#64748B]">
-              All questions you bookmarked during exams, review, or here (right, wrong, or left).
+              Parked until you finish each chapter. Tap Unlock to send a question to Smart Retry.
             </p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter starred questions by rating">
+              {(
+                [
+                  { id: 'all', label: 'All Starred (1–5★)' },
+                  { id: '5', label: '5★' },
+                  { id: '4plus', label: '4★+' },
+                  { id: '3plus', label: '3★+' },
+                ] as const
+              ).map((opt) => {
+                const active = starFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStarFilter(opt.id)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-amber-400 bg-amber-100 text-amber-900'
+                        : 'border-[#DCE5F2] bg-white text-[#475569] hover:border-amber-300 hover:bg-amber-50/50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1411,8 +1664,91 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         </div>
       </section>
 
-      {/* Formula & Notes Only Revision Sheet */}
-      {viewMode === 'notes' ? (
+      {/* Syllabus Pending Bucket List */}
+      {viewMode === 'pending' ? (
+        filteredItems.length === 0 ? (
+          <section className="app-card rounded-3xl p-8 text-center">
+            <p className="text-sm font-semibold text-[#0F172A]">No syllabus-pending questions</p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              Mark any question from an uncovered chapter as Pending (or start its note with{' '}
+              <span className="font-mono text-[11px]">[To Be Reviewed After Finishing Syllabus]</span>
+              ) to park it outside Smart Retry until you are ready.
+            </p>
+          </section>
+        ) : (
+          <section className="grid grid-cols-1 min-w-0 gap-3 md:grid-cols-2">
+            {filteredItems.map((item) => (
+              <article
+                key={item.metaId}
+                className="app-card flex flex-col gap-2.5 rounded-2xl border border-amber-200 bg-white p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-bold text-[#1E3A8A]">
+                        {item.subject}
+                      </span>
+                      {item.chapter && (
+                        <span className="truncate text-[11px] font-semibold text-[#475569]">
+                          {item.chapter}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
+                        <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                        Pending
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[10px] font-medium text-[#64748B]">
+                      {item.paperTitle} · Q.{item.qNo}
+                    </p>
+                  </div>
+                  <StarRatingPicker
+                    value={item.starRating}
+                    onChange={(next) => handleSetStarRating(item, next)}
+                    showLabel={false}
+                    ariaLabel={`Revision priority for Question ${item.qNo}`}
+                    className="shrink-0"
+                  />
+                </div>
+                {(item.remark.trim() || item.note.trim()) && (
+                  <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2">
+                    <MathContent
+                      html={markdownToSafeHtml(item.remark || item.note)}
+                      className="min-w-0 break-words text-xs leading-relaxed text-[#78350F]"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSyllabusPending(item)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1 text-[11px] font-bold text-[#059669] transition-colors hover:bg-[#D1FAE5]"
+                  >
+                    <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                    Unlock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openChapterWindow(
+                        item.subject.trim() || 'General',
+                        item.chapter.trim() || 'Uncategorized',
+                        'all'
+                      );
+                      setExpandedId(item.metaId);
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF]"
+                  >
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                    View
+                  </button>
+                </div>
+              </article>
+            ))}
+          </section>
+        )
+      ) : /* Formula & Notes Only Revision Sheet */
+      viewMode === 'notes' ? (
         filteredItems.length === 0 ? (
           <section className="app-card rounded-3xl p-8 text-center">
             <p className="text-sm font-semibold text-[#0F172A]">No notes or formulas saved yet</p>
@@ -1448,17 +1784,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       {item.paperTitle} · Q.{item.qNo}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={item.bookmarked ? 'Remove bookmark' : 'Bookmark note'}
-                    onClick={() => handleToggleBookmark(item)}
-                    className="shrink-0 rounded-lg p-1.5 text-[#94A3B8] hover:bg-[#F8FAFC] hover:text-amber-500"
-                  >
-                    <Bookmark
-                      className={`h-4 w-4 ${item.bookmarked ? 'fill-amber-400 text-amber-500' : ''}`}
-                      aria-hidden="true"
-                    />
-                  </button>
+                  <StarRatingPicker
+                    value={item.starRating}
+                    onChange={(next) => handleSetStarRating(item, next)}
+                    showLabel={false}
+                    ariaLabel={`Revision priority for Question ${item.qNo}`}
+                    className="shrink-0"
+                  />
                 </div>
                 <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2.5">
                   <MarkdownNoteView note={item.remark || item.note} />
@@ -1520,8 +1852,50 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               : 'Adjust your subject, reason, or status filters to see more saved items.'}
           </p>
         </section>
-      ) : (
+      ) : (() => {
+        const searchActive = search.trim().length > 0;
+        const allVisibleUnitKeys: string[] = [];
+        for (const sg of subjectGroups) {
+          const seenUnits = new Set<string>();
+          for (const cg of sg.chapters) {
+            const unit = classifyChapterUnit(sg.subject, cg.chapter);
+            if (!seenUnits.has(unit)) {
+              seenUnits.add(unit);
+              allVisibleUnitKeys.push(`${sg.subject}::${unit}`);
+            }
+          }
+        }
+        const allUnitsExpanded =
+          allVisibleUnitKeys.length > 0 &&
+          (searchActive || allVisibleUnitKeys.every((k) => expandedUnits.has(k)));
+        return (
         <div className="space-y-6">
+          {allVisibleUnitKeys.length > 0 && !searchActive && (
+            <div className="flex items-center justify-end px-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedUnits(
+                    allUnitsExpanded ? new Set() : new Set(allVisibleUnitKeys)
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-full border border-[#DCE5F2] bg-white px-3 py-1 text-[11px] font-semibold text-[#475569] transition-colors hover:border-[#93C5FD] hover:text-[#1E3A8A]"
+              >
+                {allUnitsExpanded ? (
+                  <>
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    Collapse All
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    Expand All
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
           {subjectGroups.map((subjGroup) => (
             <section key={subjGroup.subject} className="space-y-3">
               {/* Subject Section Header (UI-05 uppercase kicker) */}
@@ -1535,7 +1909,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </p>
               </div>
 
-              {/* Chapters grouped by broad JEE unit (Algebra, Trigonometry, Mechanics, etc.) */}
+              {/* Chapters grouped by collapsible broad JEE unit accordions */}
               {(() => {
                 const unitMap = new Map<string, typeof subjGroup.chapters>();
                 for (const cg of subjGroup.chapters) {
@@ -1546,19 +1920,48 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 }
                 const unitEntries = Array.from(unitMap.entries());
                 return (
-                  <div className="space-y-3">
-                    {unitEntries.map(([unitName, unitChapters]) => (
-                      <div key={unitName} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 px-1">
-                          <h3 className="text-[11px] font-bold uppercase tracking-wide text-[var(--accent-indigo)]">
-                            {unitName}
-                          </h3>
-                          <span className="font-mono text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
-                            {unitChapters.length} ch ·{' '}
-                            {unitChapters.reduce((acc, c) => acc + c.items.length, 0)} Qs
-                          </span>
-                        </div>
-                        <div className="app-card cv-auto-row divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl">
+                  <div className="space-y-2.5">
+                    {unitEntries.map(([unitName, unitChapters]) => {
+                      const unitKey = `${subjGroup.subject}::${unitName}`;
+                      const isUnitExpanded = searchActive || expandedUnits.has(unitKey);
+                      const unitTotalQs = unitChapters.reduce((acc, c) => acc + c.items.length, 0);
+                      const unitDueCount = unitChapters.reduce((acc, c) => acc + c.dueCount, 0);
+                      return (
+                      <div key={unitName} className="app-card overflow-hidden rounded-2xl">
+                        <button
+                          type="button"
+                          aria-expanded={isUnitExpanded}
+                          onClick={() =>
+                            setExpandedUnits((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(unitKey)) next.delete(unitKey);
+                              else next.add(unitKey);
+                              return next;
+                            })
+                          }
+                          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[#F8FAFC]"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <h3 className="truncate text-[11px] font-bold uppercase tracking-wide text-[var(--accent-indigo)]">
+                              {unitName}
+                            </h3>
+                            <span className="font-mono text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
+                              {unitChapters.length} ch · {unitTotalQs} Qs
+                            </span>
+                            {srsEnabled && unitDueCount > 0 && (
+                              <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#2563EB] tabular-nums">
+                                {unitDueCount} due
+                              </span>
+                            )}
+                          </div>
+                          {isUnitExpanded ? (
+                            <ChevronUp className="h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true" />
+                          )}
+                        </button>
+                        {isUnitExpanded && (
+                        <div className="cv-auto-row divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
                           {unitChapters.map((chapGroup) => {
                             const key = `${subjGroup.subject}::${chapGroup.chapter}`;
                             const drillableChapterItems = chapGroup.items.filter(
@@ -1642,15 +2045,18 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                             );
                           })}
                         </div>
+                        )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })()}
             </section>
           ))}
         </div>
-      )}
+        );
+      })()}
 
       {/* Dedicated Full-Screen Chapter Window (replaces inline dropdown) */}
       {activeChapter &&
@@ -1864,23 +2270,33 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   </div>
 
                                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                    <StarRatingPicker
+                                      value={item.starRating}
+                                      onChange={(next) => handleSetStarRating(item, next)}
+                                      ariaLabel={`Revision priority for Question ${item.qNo}`}
+                                    />
+
                                     <button
                                       type="button"
-                                      onClick={() => handleToggleBookmark(item)}
-                                      aria-pressed={item.bookmarked}
+                                      onClick={() => handleToggleSyllabusPending(item)}
+                                      aria-pressed={Boolean(item.syllabusPending)}
+                                      title={
+                                        item.syllabusPending
+                                          ? 'Unlock for Smart Retry'
+                                          : 'Park in Syllabus Pending (exclude from Smart Retry)'
+                                      }
                                       className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                                        item.bookmarked
-                                          ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                        item.syllabusPending
+                                          ? 'border-amber-300 bg-amber-50 text-[#92400E]'
                                           : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
                                       }`}
                                     >
-                                      <Bookmark
-                                        className={`h-3.5 w-3.5 ${
-                                          item.bookmarked ? 'fill-amber-400 text-amber-600' : ''
-                                        }`}
-                                        aria-hidden="true"
-                                      />
-                                      {item.bookmarked ? 'Starred' : 'Star'}
+                                      {item.syllabusPending ? (
+                                        <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                                      ) : (
+                                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                                      )}
+                                      {item.syllabusPending ? 'Pending' : 'Park'}
                                     </button>
 
                                     <button
@@ -1937,42 +2353,90 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                 </div>
 
                                 {/* Inline Remark / Study Note Box (multi-line preserves Markdown newlines) */}
-                                <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-                                  <textarea
-                                    rows={draftVal.includes('\n') ? Math.min(5, draftVal.split('\n').length) : 2}
-                                    value={draftVal}
-                                    onChange={(e) =>
-                                      setRemarkDrafts((prev) => ({
-                                        ...prev,
-                                        [item.metaId]: e.target.value,
-                                      }))
-                                    }
-                                    onBlur={() => {
-                                      if (isDirty) void handleSaveRemark(item);
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && isDirty) {
-                                        e.preventDefault();
-                                        void handleSaveRemark(item);
+                                {item.remark.trim().length > 0 && !editingRemarkIds[item.metaId] ? (
+                                  <div className="flex items-start justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2">
+                                    <div className="min-w-0 flex-1">
+                                      <MathContent
+                                        html={markdownToSafeHtml(item.remark)}
+                                        className="min-w-0 break-words text-xs leading-relaxed text-[#78350F]"
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRemarkDrafts((prev) => ({
+                                          ...prev,
+                                          [item.metaId]: item.remark,
+                                        }));
+                                        setEditingRemarkIds((prev) => ({
+                                          ...prev,
+                                          [item.metaId]: true,
+                                        }));
+                                      }}
+                                      aria-label={`Edit remark for Question ${item.qNo}`}
+                                      className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg border border-amber-300/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#92400E] transition-colors hover:bg-amber-100/70 whitespace-nowrap"
+                                    >
+                                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                                      Edit
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                                    <textarea
+                                      rows={draftVal.includes('\n') ? Math.min(5, draftVal.split('\n').length) : 2}
+                                      value={draftVal}
+                                      onChange={(e) =>
+                                        setRemarkDrafts((prev) => ({
+                                          ...prev,
+                                          [item.metaId]: e.target.value,
+                                        }))
                                       }
-                                    }}
-                                    placeholder="Add your own remark or formula note (supports multi-line Markdown & LaTeX)..."
-                                    aria-label={`Remark for Question ${item.qNo}`}
-                                    className="flex-1 resize-y rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={!isDirty || savingMetaId === item.metaId}
-                                    onClick={() => void handleSaveRemark(item)}
-                                    className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#EFF6FF] disabled:opacity-50 whitespace-nowrap"
-                                  >
-                                    {savingMetaId === item.metaId
-                                      ? 'Saving...'
-                                      : savedToastId === item.metaId
-                                        ? 'Saved'
-                                        : 'Save'}
-                                  </button>
-                                </div>
+                                      onBlur={() => {
+                                        if (item.remark.trim().length === 0 && isDirty) {
+                                          void handleSaveRemark(item);
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && isDirty) {
+                                          e.preventDefault();
+                                          void handleSaveRemark(item);
+                                        }
+                                      }}
+                                      placeholder="Add your own remark or formula note (supports multi-line Markdown & LaTeX)..."
+                                      aria-label={`Remark for Question ${item.qNo}`}
+                                      className="flex-1 resize-y rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                                    />
+                                    <div className="flex shrink-0 items-center gap-1.5 sm:flex-col sm:items-stretch">
+                                      <button
+                                        type="button"
+                                        disabled={!isDirty || savingMetaId === item.metaId}
+                                        onClick={() => void handleSaveRemark(item)}
+                                        className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#EFF6FF] disabled:opacity-50 whitespace-nowrap"
+                                      >
+                                        {savingMetaId === item.metaId
+                                          ? 'Saving...'
+                                          : savedToastId === item.metaId
+                                            ? 'Saved'
+                                            : 'Save'}
+                                      </button>
+                                      {item.remark.trim().length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            clearRemarkDraft(item.metaId);
+                                            setEditingRemarkIds((prev) => ({
+                                              ...prev,
+                                              [item.metaId]: false,
+                                            }));
+                                          }}
+                                          className="inline-flex min-h-[30px] shrink-0 items-center justify-center rounded-xl border border-transparent px-2.5 py-1 text-[11px] font-semibold text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] whitespace-nowrap"
+                                        >
+                                          Cancel
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
 
                                 {/* Expanded Question & Solution */}
                                 {isExpanded && (() => {
@@ -2193,6 +2657,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       {srsMasteredToast}
                     </p>
                   )}
+                  {srsRequeuedToast && (
+                    <p className="border-t border-amber-200 bg-[#FFFBEB] px-5 py-2 text-center text-xs font-semibold text-[#92400E]">
+                      {srsRequeuedToast}
+                    </p>
+                  )}
                 </div>
 
                 <AnimatePresence mode="wait" initial={false}>
@@ -2226,6 +2695,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   ) : (
                     (() => {
                       const current = srsSession.items[srsSession.index];
+                      const ruleText = (current.remark || current.note || '').trim();
+                      const hasRuleHint = ruleText.length > 0;
                       return (
                         <motion.div
                           key="srs-active"
@@ -2253,6 +2724,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                     {current.subject}
                                   </span>
                                   <span className="font-semibold text-[#475569]">{current.chapter}</span>
+                                  {current.starRating > 0 && (
+                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+                                      {current.starRating}★
+                                    </span>
+                                  )}
                                   {current.reasonTag && (
                                     <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#DC2626]">
                                       {current.reasonTag}
@@ -2351,10 +2827,22 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   </div>
                                 )}
 
-                                {current.remark && (
-                                  <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-[#92400E]">
-                                    <strong>Your remark:</strong> {current.remark}
-                                  </p>
+                                {hasRuleHint && (srsSession.hintRevealed || srsSession.revealed) && (
+                                  <motion.div
+                                    initial={{ opacity: 0, y: 6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                                    className="space-y-1 rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2.5 text-xs text-[#92400E]"
+                                  >
+                                    <p className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-[#B45309]">
+                                      <Lightbulb className="h-3 w-3" aria-hidden="true" />
+                                      My 1-Line Rule
+                                    </p>
+                                    <MathContent
+                                      html={markdownToSafeHtml(ruleText)}
+                                      className="min-w-0 break-words text-xs leading-relaxed text-[#78350F]"
+                                    />
+                                  </motion.div>
                                 )}
 
                                 {srsSession.revealed && (
@@ -2391,12 +2879,31 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                             <AnimatePresence mode="wait" initial={false}>
                               {!srsSession.revealed ? (
                                 <motion.div
-                                  key={`srs-reveal-${srsSession.index}`}
+                                  key={`srs-reveal-${srsSession.index}-${srsSession.hintRevealed ? 'h' : 'n'}`}
                                   initial={{ opacity: 0, y: 6 }}
                                   animate={{ opacity: 1, y: 0 }}
                                   exit={{ opacity: 0, y: -6 }}
                                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                                  className={
+                                    hasRuleHint && !srsSession.hintRevealed
+                                      ? 'grid grid-cols-2 gap-2'
+                                      : ''
+                                  }
                                 >
+                                  {hasRuleHint && !srsSession.hintRevealed && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSrsSession((prev) =>
+                                          prev ? { ...prev, hintRevealed: true } : prev
+                                        )
+                                      }
+                                      className="inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-2xl border border-amber-300 bg-[#FFFBEB] px-3 py-2.5 text-xs font-bold text-[#92400E] transition-colors hover:bg-[#FEF3C7] sm:text-sm"
+                                    >
+                                      <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                      <span>Peek My 1-Line Rule</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2404,9 +2911,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                         prev ? { ...prev, revealed: true } : prev
                                       )
                                     }
-                                    className="min-h-[46px] w-full rounded-2xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A]"
+                                    className="min-h-[46px] w-full rounded-2xl bg-[#2563EB] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] sm:text-sm"
                                   >
-                                    Reveal Answer &amp; Solution
+                                    Show Full Solution
                                   </button>
                                 </motion.div>
                               ) : (
@@ -2423,10 +2930,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   </p>
                                   {(() => {
                                     const previewNow = Date.now();
-                                    const againState = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate);
-                                    const hardState = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate);
-                                    const goodState = computeNextSrsState(current.srs, 'good', previewNow, targetExamDate);
-                                    const easyState = computeNextSrsState(current.srs, 'easy', previewNow, targetExamDate);
+                                    const againState = computeNextSrsState(current.srs, 'again', previewNow, targetExamDate, current.starRating);
+                                    const hardState = computeNextSrsState(current.srs, 'hard', previewNow, targetExamDate, current.starRating);
+                                    const goodState = computeNextSrsState(current.srs, 'good', previewNow, targetExamDate, current.starRating);
+                                    const easyState = computeNextSrsState(current.srs, 'easy', previewNow, targetExamDate, current.starRating);
                                     const goodAutoMaster = shouldAutoMasterSrs('good', goodState);
                                     const easyAutoMaster = shouldAutoMasterSrs('easy', easyState);
 

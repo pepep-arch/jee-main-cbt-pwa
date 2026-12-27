@@ -592,11 +592,6 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                       <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[10px] font-bold text-[#2563EB]">
                         {paperCheck.preview.examType}
                       </span>
-                      {paperCheck.preview.hasPercentileData && (
-                        <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[10px] font-bold text-[#047857]">
-                          Percentile Data Detected
-                        </span>
-                      )}
                       {paperCheck.preview.hasPassages && (
                         <span className="rounded-full bg-[#EEF2F8] px-2.5 py-0.5 text-[10px] font-bold text-[#334155]">
                           Passages
@@ -706,8 +701,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                   </div>
                   {(offlineCheck.preview.className ||
                     offlineCheck.preview.batch ||
-                    offlineCheck.preview.rank !== undefined ||
-                    offlineCheck.preview.percentile !== undefined) && (
+                    offlineCheck.preview.rank !== undefined) && (
                     <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-semibold text-[#475569]">
                       {offlineCheck.preview.className && (
                         <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
@@ -722,11 +716,6 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                       {offlineCheck.preview.rank !== undefined && (
                         <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
                           Rank: {offlineCheck.preview.rank}
-                        </span>
-                      )}
-                      {offlineCheck.preview.percentile !== undefined && (
-                        <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
-                          {offlineCheck.preview.percentile}
                         </span>
                       )}
                     </div>

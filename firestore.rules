@@ -107,6 +107,7 @@ service cloud.firestore {
         'Time Shortage',
         'Forgot Formula',
         'Misread Question',
+        'Frightening Questions',
         'Guess / Unsure',
         'Left Intentionally',
         'Other'
@@ -130,13 +131,15 @@ service cloud.firestore {
           'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'reasonTag', 'remark', 'srs', 'updatedAtMs', 'createdAt', 'updatedAt'
+          'ownerId', 'metaId', 'testId', 'questionId', 'bookmarked', 'starRating', 'syllabusPending', 'mastered', 'note', 'reasonTag', 'remark', 'srs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.metaId is string && isValidId(data.metaId) && data.metaId == docId
         && data.testId is string && data.testId.size() >= 1 && data.testId.size() <= 128
         && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
         && data.bookmarked is bool
+        && (!('starRating' in data) || (data.starRating is int && data.starRating >= 0 && data.starRating <= 5))
+        && (!('syllabusPending' in data) || data.syllabusPending is bool)
         && data.mastered is bool
         && data.note is string && data.note.size() <= 4000
         && (!('reasonTag' in data) || isValidMistakeReasonTag(data.reasonTag))
@@ -434,7 +437,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'testId', 'questionId', 'bookmarked', 'mastered', 'note', 'reasonTag', 'remark', 'srs', 'updatedAtMs', 'updatedAt'
+            'testId', 'questionId', 'bookmarked', 'starRating', 'syllabusPending', 'mastered', 'note', 'reasonTag', 'remark', 'srs', 'updatedAtMs', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
       }

@@ -1,11 +1,44 @@
 import React, { useId, useState } from 'react';
+import type { AttemptCategory } from '../types/exam';
+import type { TrendCategoryFilter } from '../utils/categoryAnalytics';
 import type { CombinedTrendPoint } from '../utils/offlineAnalysis';
 
 interface OverallTrendChartProps {
   points: CombinedTrendPoint[];
-  sourceFilter: 'all' | 'cbt' | 'offline';
-  onSourceFilterChange: (next: 'all' | 'cbt' | 'offline') => void;
+  categoryFilter?: TrendCategoryFilter;
+  onCategoryFilterChange?: (next: TrendCategoryFilter) => void;
+  showFilters?: boolean;
   targetScore?: number;
+}
+
+const CATEGORY_SHORT_LABELS: Record<AttemptCategory, string> = {
+  gtm_official: 'GTM',
+  gtm_igtm: 'IGTM',
+  pyq: 'PYQ',
+  misc: 'Misc',
+};
+
+const CATEGORY_BADGE_CLASSES: Record<AttemptCategory, string> = {
+  gtm_official: 'bg-[#DBEAFE] text-[#1E3A8A]',
+  gtm_igtm: 'bg-[#EDE9FE] text-[#5B21B6]',
+  pyq: 'bg-[#FEF3C7] text-[#92400E]',
+  misc: 'bg-[#F1F5F9] text-[#475569]',
+};
+
+const TREND_CATEGORY_OPTIONS: Array<{ key: TrendCategoryFilter; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'gtm_official', label: 'GTMs (Official)' },
+  { key: 'gtm_igtm', label: 'IGTMs' },
+  { key: 'pyq', label: 'PYQs' },
+];
+
+function formatShortDate(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return new Date(ms).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: '2-digit',
+  });
 }
 
 function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
@@ -23,10 +56,12 @@ function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
 
 export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   points,
-  sourceFilter,
-  onSourceFilterChange,
+  categoryFilter = 'all',
+  onCategoryFilterChange,
+  showFilters,
   targetScore,
 }) => {
+  const filtersVisible = showFilters ?? Boolean(onCategoryFilterChange);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const gradIdPrefix = useId().replace(/:/g, '');
   const scoreGradId = `${gradIdPrefix}-score`;
@@ -88,14 +123,28 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   return (
     <div className="space-y-3">
       {hovered && (
-        <div className="rounded-xl bg-[#F4F7FC] px-3 py-2 text-xs text-[#0F172A] tabular-nums">
-          <span className="font-semibold">{hovered.title}</span>{' '}
-          <span className="text-[#64748B]">({hovered.source === 'cbt' ? 'CBT' : 'Offline'})</span>{' '}
-          · Score <span className="font-bold text-[#2563EB]">{hovered.score}/{hovered.maxMarks}</span>{' '}
-          · Accuracy <span className="font-bold text-[#10B981]">{hovered.accuracy.toFixed(1)}%</span>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl bg-[#F4F7FC] px-3 py-2 text-xs text-[#0F172A] tabular-nums">
+          <span className="font-semibold">{hovered.title}</span>
+          {hovered.category && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${CATEGORY_BADGE_CLASSES[hovered.category]}`}
+            >
+              {CATEGORY_SHORT_LABELS[hovered.category]}
+            </span>
+          )}
+          <span className="text-[#64748B]">
+            ({hovered.source === 'cbt' ? 'CBT' : 'Offline'}
+            {formatShortDate(hovered.dateMs) ? ` · ${formatShortDate(hovered.dateMs)}` : ''})
+          </span>
+          <span>
+            · Score <span className="font-bold text-[#2563EB]">{hovered.score}/{hovered.maxMarks}</span>
+          </span>
+          <span>
+            · Accuracy <span className="font-bold text-[#10B981]">{hovered.accuracy.toFixed(1)}%</span>
+          </span>
           {goalScore !== null && goalScore <= hovered.maxMarks && (
-            <>
-              {' '}· Goal{' '}
+            <span>
+              · Goal{' '}
               <span
                 className={`font-bold ${
                   hovered.score >= goalScore ? 'text-[#059669]' : 'text-[#D97706]'
@@ -105,7 +154,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                   ? `+${hovered.score - goalScore}`
                   : `${hovered.score - goalScore}`}
               </span>
-            </>
+            </span>
           )}
         </div>
       )}
@@ -324,45 +373,42 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
         </div>
       )}
 
-      {/* Source filter buttons + Legend */}
+      {/* Category filter pills + Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <div className="flex items-center gap-1.5" role="group" aria-label="Filter trend by test source">
-          <button
-            type="button"
-            onClick={() => onSourceFilterChange(sourceFilter === 'cbt' ? 'all' : 'cbt')}
-            aria-pressed={sourceFilter === 'cbt'}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-              sourceFilter === 'cbt'
-                ? 'bg-[#2563EB] text-white'
-                : 'bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
-            }`}
+        {filtersVisible && onCategoryFilterChange ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter trend by test category"
           >
-            <span className={`h-2 w-2 rounded-full ${sourceFilter === 'cbt' ? 'bg-white' : 'bg-[#2563EB]'}`} />
-            CBT
-          </button>
-          <button
-            type="button"
-            onClick={() => onSourceFilterChange(sourceFilter === 'offline' ? 'all' : 'offline')}
-            aria-pressed={sourceFilter === 'offline'}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-              sourceFilter === 'offline'
-                ? 'bg-[#10B981] text-white'
-                : 'bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]'
-            }`}
-          >
-            <span className={`h-2 w-2 rounded-full ${sourceFilter === 'offline' ? 'bg-white' : 'bg-[#10B981]'}`} />
-            Offline
-          </button>
-          {sourceFilter !== 'all' && (
-            <button
-              type="button"
-              onClick={() => onSourceFilterChange('all')}
-              className="text-xs font-medium text-[#64748B] underline underline-offset-2 hover:text-[#0F172A]"
-            >
-              Show all
-            </button>
-          )}
-        </div>
+            {TREND_CATEGORY_OPTIONS.map((opt) => {
+              const active = categoryFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() =>
+                    onCategoryFilterChange(
+                      opt.key === 'all' ? 'all' : active ? 'all' : opt.key
+                    )
+                  }
+                  aria-pressed={active}
+                  className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'bg-[#EEF2F8] text-[#475569] hover:bg-[#DBEAFE] hover:text-[#1E3A8A]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-[11px] font-medium text-[#64748B]">
+            {points.length} test{points.length === 1 ? '' : 's'} plotted
+          </span>
+        )}
 
         <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-[#64748B]">
           <span className="inline-flex items-center gap-1.5">

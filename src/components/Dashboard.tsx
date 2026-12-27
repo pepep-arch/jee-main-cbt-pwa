@@ -69,9 +69,12 @@ import {
 } from '../utils/appPrefs';
 import {
   buildCombinedSubjectBreakdown,
-  buildCombinedTrendPoints,
   computeCombinedDashboardMetrics,
 } from '../utils/offlineAnalysis';
+import {
+  type TrendCategoryFilter,
+  buildCategoryTrendPoints,
+} from '../utils/categoryAnalytics';
 import {
   type AnalysisTimeWindow,
   computeCrossAttemptAnalytics,
@@ -99,6 +102,7 @@ import {
   getExamCountdown,
   isDueForSrs,
 } from '../utils/mistakeNotebook';
+import { CategoryAnalyticsView } from './CategoryAnalyticsView';
 import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
@@ -212,7 +216,7 @@ interface DashboardProps {
 }
 
 type BottomTab = 'tests' | 'analysis' | 'mistakes' | 'profile';
-type AnalysisSubView = 'overall' | 'chapters' | 'subject' | 'syllabus';
+type AnalysisSubView = 'overall' | 'categories' | 'chapters' | 'subject' | 'syllabus';
 
 export const Dashboard: React.FC<DashboardProps> = ({
   papers,
@@ -294,7 +298,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [testsSubView, setTestsSubView] = useState<TestsSubView>('pyqs');
   const [analysisView, setAnalysisView] = useState<AnalysisSubView>('overall');
   const [timeWindow, setTimeWindow] = useState<AnalysisTimeWindow>('all');
-  const [trendFilter, setTrendFilter] = useState<'all' | 'cbt' | 'offline'>('all');
+  const [trendFilter, setTrendFilter] = useState<TrendCategoryFilter>('all');
   const [mistakePrefilter, setMistakePrefilter] = useState<string>('All');
   const [mistakeChapterPrefilter, setMistakeChapterPrefilter] = useState<string>('All');
   const [mistakeReasonPrefilter, setMistakeReasonPrefilter] = useState<MistakeReasonTag | 'All'>('All');
@@ -302,6 +306,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered'
   >('all');
   const [expandedOfflineId, setExpandedOfflineId] = useState<string | null>(null);
+  const [expandedOfflineTopicsIds, setExpandedOfflineTopicsIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importInitialMode, setImportInitialMode] = useState<'paper' | 'offline'>('paper');
@@ -314,7 +321,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [subjectViewInitial, setSubjectViewInitial] = useState<string | null>(null);
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'cbt' | 'offline'>('all');
   const [historyCategoryFilter, setHistoryCategoryFilter] = useState<
     'all' | 'gtm' | 'pyq' | 'misc'
   >('all');
@@ -391,7 +397,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const trendPoints = useMemo(
-    () => buildCombinedTrendPoints(overallAttempts, overallOffline, trendFilter),
+    () => buildCategoryTrendPoints(overallAttempts, overallOffline, trendFilter),
     [overallAttempts, overallOffline, trendFilter]
   );
 
@@ -570,26 +576,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
       | { kind: 'cbt'; sortTs: number; attempt: ExamAttempt }
       | { kind: 'offline'; sortTs: number; offline: OfflineTestAnalysis }
     > = [];
-    if (historyFilter === 'all' || historyFilter === 'cbt') {
-      for (const a of attempts) {
-        const cat = resolveAttemptCategory(a);
-        if (matchesCategory(cat)) {
-          items.push({ kind: 'cbt', sortTs: a.submittedAt, attempt: a });
-        }
+    for (const a of attempts) {
+      const cat = resolveAttemptCategory(a);
+      if (matchesCategory(cat)) {
+        items.push({ kind: 'cbt', sortTs: a.submittedAt, attempt: a });
       }
     }
-    if (historyFilter === 'all' || historyFilter === 'offline') {
-      for (const o of offlineAnalyses) {
-        const cat = !isStandard300MarkExam(o)
-          ? 'misc'
-          : resolveAttemptCategory({ paperTitle: o.title, maxMarks: o.maxMarks });
-        if (matchesCategory(cat)) {
-          items.push({ kind: 'offline', sortTs: o.testDate, offline: o });
-        }
+    for (const o of offlineAnalyses) {
+      const cat = !isStandard300MarkExam(o)
+        ? 'misc'
+        : resolveAttemptCategory({ paperTitle: o.title, maxMarks: o.maxMarks });
+      if (matchesCategory(cat)) {
+        items.push({ kind: 'offline', sortTs: o.testDate, offline: o });
       }
     }
     return items.sort((a, b) => b.sortTs - a.sortTs);
-  }, [attempts, offlineAnalyses, historyFilter, historyCategoryFilter, historyGtmSubFilter]);
+  }, [attempts, offlineAnalyses, historyCategoryFilter, historyGtmSubFilter]);
 
   const readSet = useMemo(() => new Set(userPrefs.readNotificationIds), [userPrefs.readNotificationIds]);
   const unreadCount = notifications.filter((n) => !readSet.has(n.id)).length;
@@ -1284,7 +1286,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <p className="mt-0.5 text-xs text-[#64748B]">Score &amp; Accuracy Trend</p>
                 </div>
 
-                {/* Segmented Toggle: Overall | Chapters | Subject-wise | Syllabus */}
+                {/* Segmented Toggle: Overall | GTMs / PYQs | Chapters | Subject-wise | Syllabus */}
                 <div
                   className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1 sm:rounded-full"
                   role="tablist"
@@ -1297,6 +1299,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     className="min-h-[36px] rounded-full bg-[#2563EB] px-3 text-xs font-semibold text-white shadow-xs whitespace-nowrap sm:px-3.5"
                   >
                     Overall
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    onClick={() => setAnalysisView('categories')}
+                    className="min-h-[36px] rounded-full px-3 text-xs font-semibold text-[#475569] transition-colors hover:text-[#0F172A] whitespace-nowrap sm:px-3.5"
+                  >
+                    GTMs / PYQs
                   </button>
                   <button
                     type="button"
@@ -1331,8 +1342,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <div className="mt-4">
                 <OverallTrendChart
                   points={trendPoints}
-                  sourceFilter={trendFilter}
-                  onSourceFilterChange={setTrendFilter}
+                  categoryFilter={trendFilter}
+                  onCategoryFilterChange={setTrendFilter}
                   targetScore={userPrefs.targetScore}
                 />
               </div>
@@ -1867,42 +1878,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {/* Combined Exam History (CBT + Offline) */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
-                    Exam History ({combinedHistory.length})
-                  </h2>
-                  <div
-                    role="tablist"
-                    aria-label="Filter exam history source"
-                    className="inline-flex items-center rounded-full border border-[#DCE5F2] bg-white p-0.5 text-[11px] font-semibold"
-                  >
-                    {(
-                      [
-                        { key: 'all', label: 'All' },
-                        { key: 'cbt', label: 'CBT' },
-                        { key: 'offline', label: 'Offline' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = historyFilter === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setHistoryFilter(opt.key)}
-                          className={`min-h-[30px] rounded-full px-2.5 transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-[#2563EB] text-white'
-                              : 'text-[#475569] hover:text-[#0F172A]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                  Exam History ({combinedHistory.length})
+                </h2>
                 <div className="flex items-center gap-3">
                   {attempts.length >= 2 && (
                     <button
@@ -1924,19 +1902,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
-              {/* Exam History Category Filter (Dashboard only) */}
-              <div className="mb-3 flex flex-wrap items-center gap-2">
+              {/* Primary Category Navigation: All | GTMs | PYQs | Misc */}
+              <div className="flex flex-col gap-2">
                 <div
                   role="tablist"
                   aria-label="Filter exam history by category"
-                  className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-0.5 text-[11px] font-semibold"
+                  className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-0.5 text-xs font-semibold"
                 >
                   {(
                     [
-                      { key: 'all', label: 'All Categories' },
+                      { key: 'all', label: 'All' },
                       { key: 'gtm', label: 'GTMs' },
                       { key: 'pyq', label: 'PYQs' },
-                      { key: 'misc', label: 'Misc / Subject-wise' },
+                      { key: 'misc', label: 'Misc' },
                     ] as const
                   ).map((opt) => {
                     const active = historyCategoryFilter === opt.key;
@@ -1950,9 +1928,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           setHistoryCategoryFilter(opt.key);
                           if (opt.key !== 'gtm') setHistoryGtmSubFilter('all');
                         }}
-                        className={`min-h-[30px] rounded-full px-2.5 transition-colors whitespace-nowrap ${
+                        className={`min-h-[32px] rounded-full px-3.5 transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#1E3A8A] text-white'
+                            ? 'bg-[#2563EB] text-white'
                             : 'text-[#475569] hover:text-[#0F172A]'
                         }`}
                       >
@@ -1965,12 +1943,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <div
                     role="tablist"
                     aria-label="Filter GTMs by sub-category"
-                    className="inline-flex items-center gap-1 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] p-0.5 text-[11px] font-semibold"
+                    className="inline-flex w-fit items-center gap-1 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] p-0.5 text-[11px] font-semibold"
                   >
                     {(
                       [
                         { key: 'all', label: 'All GTMs' },
-                        { key: 'gtm_official', label: 'Official' },
+                        { key: 'gtm_official', label: 'GTMs (Official)' },
                         { key: 'gtm_igtm', label: 'IGTMs' },
                       ] as const
                     ).map((sub) => {
@@ -1984,7 +1962,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           onClick={() => setHistoryGtmSubFilter(sub.key)}
                           className={`min-h-[28px] rounded-full px-2.5 transition-colors whitespace-nowrap ${
                             active
-                              ? 'bg-[#2563EB] text-white'
+                              ? 'bg-[#1E3A8A] text-white'
                               : 'text-[#1E3A8A] hover:bg-white/70'
                           }`}
                         >
@@ -2228,12 +2206,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 ))}
                               </div>
                             )}
-                            {off.missedTopics.length > 0 && (
-                              <p>
-                                <strong className="text-[#0F172A]">Missed topics:</strong>{' '}
-                                {off.missedTopics.map((m) => m.topic).join(', ')}
-                              </p>
-                            )}
+                            {off.missedTopics.length > 0 && (() => {
+                              const topicsExpanded = expandedOfflineTopicsIds.has(off.id);
+                              const maxVisible = 5;
+                              const visibleTopics = topicsExpanded
+                                ? off.missedTopics
+                                : off.missedTopics.slice(0, maxVisible);
+                              const hiddenCount = off.missedTopics.length - maxVisible;
+                              return (
+                                <div className="space-y-1.5">
+                                  <p className="text-[11px] font-semibold text-[#0F172A]">
+                                    Missed topics
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {visibleTopics.map((m, idx) => (
+                                      <span
+                                        key={`${m.topic}-${idx}`}
+                                        className="inline-flex max-w-full items-center truncate rounded-full border border-[#DCE5F2] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#334155]"
+                                      >
+                                        {m.topic}
+                                      </span>
+                                    ))}
+                                    {hiddenCount > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedOfflineTopicsIds((prev) => {
+                                            const next = new Set(prev);
+                                            if (next.has(off.id)) next.delete(off.id);
+                                            else next.add(off.id);
+                                            return next;
+                                          })
+                                        }
+                                        className="inline-flex items-center rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E3A8A] transition-colors hover:bg-[#DBEAFE]"
+                                      >
+                                        {topicsExpanded ? 'Show less' : `+${hiddenCount} more`}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         )}
                       </article>
@@ -2244,6 +2257,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </section>
           </div>
           </MotionConfig>
+        )}
+
+        {/* TAB: ANALYSIS — GTMs / IGTMs / PYQs DEEP DIVE */}
+        {bottomTab === 'analysis' && analysisView === 'categories' && (
+          <CategoryAnalyticsView
+            attempts={windowedAttempts}
+            offlineAnalyses={windowedOffline}
+            mistakeMeta={mistakeMeta}
+            targetScore={userPrefs.targetScore}
+            timeWindow={timeWindow}
+            onTimeWindowChange={setTimeWindow}
+            onSwitchToOverall={() => setAnalysisView('overall')}
+            onSwitchToChapters={() => setAnalysisView('chapters')}
+            onSwitchToSubject={() => setAnalysisView('subject')}
+            onSwitchToSyllabus={() => setAnalysisView('syllabus')}
+            onReviewAttempt={onReviewAttempt}
+            onReviewOffline={onReviewOffline}
+          />
         )}
 
         {/* TAB: ANALYSIS — CHAPTERS & FOCUS TOPICS */}

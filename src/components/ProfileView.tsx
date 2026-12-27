@@ -58,7 +58,6 @@ import { scrollFieldIntoViewOnFocus, useBodyScrollLock } from '../hooks/useBodyS
 import {
   ATTEMPT_ANALYSIS_FORMAT_TEMPLATE,
   OFFLINE_ANALYSIS_FORMAT_TEMPLATE,
-  PERCENTILE_MAP_FORMAT_EXAMPLE,
   TEST_IMPORT_FORMAT_TEMPLATE,
 } from '../utils/jsonTemplates';
 import { DeveloperAdminPanel } from './DeveloperAdminPanel';
@@ -1107,7 +1106,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-[#0F172A]">Download Sample Files</p>
               <p className="text-xs text-[#64748B]">
-                Templates for Test Papers, Analyses &amp; Percentile Charts
+                Templates for Test Papers &amp; Analyses
               </p>
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
@@ -1643,25 +1642,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {sheet === 'formats_sheet' && (
                   <div className="space-y-3">
                     <p className="text-xs leading-relaxed text-[#64748B]">
-                      Download ready-to-use sample files you can edit and import. Include{' '}
-                      <span className="font-mono font-semibold text-[#0F172A]">percentileData</span>{' '}
-                      or{' '}
-                      <span className="font-mono font-semibold text-[#0F172A]">marksVsPercentile</span>{' '}
-                      in any paper file to show percentiles in Review and Compare.
+                      Download ready-to-use sample JSON files you can edit and import into your
+                      library or analysis dashboard.
                     </p>
                     <div className="space-y-2.5">
                       {[
                         {
                           title: 'Sample Test Paper',
-                          subtitle: 'MCQ, MSQ, Numerical + optional marks-vs-percentile',
+                          subtitle: 'MCQ, MSQ, Numerical question template',
                           filename: 'Test_Import_Format.json',
                           payload: TEST_IMPORT_FORMAT_TEMPLATE,
-                        },
-                        {
-                          title: 'Sample Percentile Chart',
-                          subtitle: 'Alternative { "marks": percentile } example',
-                          filename: 'Percentile_Map_Example.json',
-                          payload: PERCENTILE_MAP_FORMAT_EXAMPLE,
                         },
                         {
                           title: 'Sample Offline Analysis',

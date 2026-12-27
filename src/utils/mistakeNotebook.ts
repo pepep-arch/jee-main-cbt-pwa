@@ -9,10 +9,114 @@ import type {
   Question,
   QuestionResultStatus,
   SrsScope,
+  StarRating,
   TestPaper,
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { computePaperMaxMarks, resolveQuestionMarkingScheme } from './testParser';
+
+export type StarRatingFilter = 'all' | '5' | '4plus' | '3plus';
+
+/**
+ * Sanitizes an unknown value into a valid integer StarRating (0..5), or undefined if absent/invalid.
+ */
+export function normalizeStarRating(value: unknown): StarRating | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.max(0, Math.min(5, Math.round(value))) as StarRating;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, Math.min(5, Math.round(parsed))) as StarRating;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Derives the effective 0..5 star revision priority rating with full backward compatibility
+ * for legacy boolean `bookmarked` records (`bookmarked: true` -> 3★).
+ */
+export function resolveStarRating(meta?: { starRating?: unknown; bookmarked?: boolean }): StarRating {
+  if (!meta) return 0;
+  const normalized = normalizeStarRating(meta.starRating);
+  if (normalized !== undefined) return normalized;
+  return meta.bookmarked ? 3 : 0;
+}
+
+/**
+ * Tests whether a question's star rating matches the selected Starred filter chip.
+ */
+export function matchesStarRatingFilter(
+  rating: StarRating,
+  filter: StarRatingFilter = 'all'
+): boolean {
+  if (rating <= 0) return false;
+  if (filter === '5') return rating === 5;
+  if (filter === '4plus') return rating >= 4;
+  if (filter === '3plus') return rating >= 3;
+  return rating >= 1;
+}
+
+export const SYLLABUS_PENDING_PREFIX = '[To Be Reviewed After Finishing Syllabus]';
+
+/**
+ * Resolves whether a question belongs in the "Syllabus Pending" bucket.
+ * Explicit boolean `syllabusPending` wins; otherwise auto-detects notes starting with SYLLABUS_PENDING_PREFIX.
+ */
+export function resolveSyllabusPending(meta?: {
+  syllabusPending?: boolean;
+  note?: string;
+  remark?: string;
+}): boolean {
+  if (!meta) return false;
+  if (typeof meta.syllabusPending === 'boolean') return meta.syllabusPending;
+  const text = (meta.remark || meta.note || '').trim().toLowerCase();
+  return text.startsWith(SYLLABUS_PENDING_PREFIX.toLowerCase());
+}
+
+export interface SrsStarProfile {
+  maxIntervalDays: number;
+  initialEaseFactor: number;
+  priorityBoost: number;
+}
+
+/**
+ * Returns the SM-2 scheduling cap, initial ease factor, and queue priority boost for a 0-5 star rating.
+ * When `starRating` is omitted (`undefined`), falls back to the legacy default ease factor (2.2) and 30d cap.
+ */
+export function getSrsProfileForStarRating(starRating?: StarRating): SrsStarProfile {
+  if (starRating === 5) return { maxIntervalDays: 7, initialEaseFactor: 1.8, priorityBoost: 60 };
+  if (starRating === 4) return { maxIntervalDays: 14, initialEaseFactor: 2.0, priorityBoost: 40 };
+  if (starRating === 3) return { maxIntervalDays: 21, initialEaseFactor: 2.2, priorityBoost: 20 };
+  if (starRating === 2) return { maxIntervalDays: 30, initialEaseFactor: 2.4, priorityBoost: 10 };
+  if (starRating === 1) return { maxIntervalDays: 30, initialEaseFactor: 2.4, priorityBoost: 5 };
+  if (starRating === 0) return { maxIntervalDays: 30, initialEaseFactor: 2.4, priorityBoost: 0 };
+  return {
+    maxIntervalDays: SRS_MAX_INTERVAL_DAYS,
+    initialEaseFactor: SRS_INITIAL_EASE_FACTOR,
+    priorityBoost: 0,
+  };
+}
+
+/**
+ * Re-appends the current item once to the end of an active Smart Retry queue when rated "Again".
+ */
+export function requeueItemOnAgain<T extends { metaId: string }>(
+  items: T[],
+  currentIndex: number,
+  requeuedMetaIds: string[]
+): { items: T[]; requeuedMetaIds: string[]; requeued: boolean } {
+  const current = items[currentIndex];
+  if (!current || requeuedMetaIds.includes(current.metaId)) {
+    return { items, requeuedMetaIds, requeued: false };
+  }
+  return {
+    items: [...items, current],
+    requeuedMetaIds: [...requeuedMetaIds, current.metaId],
+    requeued: true,
+  };
+}
 
 const DAY_MS = 86_400_000;
 
@@ -42,6 +146,8 @@ export interface MistakeNotebookItem {
   timesCorrectAfterMiss: number;
   avgTimeSeconds: number;
   bookmarked: boolean;
+  starRating: StarRating;
+  syllabusPending?: boolean;
   mastered: boolean;
   note: string;
   reasonTag?: MistakeReasonTag;
@@ -52,7 +158,8 @@ export interface MistakeNotebookItem {
 }
 
 export interface MistakeFilterOptions {
-  status?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered';
+  status?: 'all' | 'wrong' | 'unattempted' | 'partial' | 'bookmarked' | 'mastered' | 'syllabus_pending';
+  starFilter?: StarRatingFilter;
   subject?: string;
   chapter?: string;
   topic?: string;
@@ -71,6 +178,7 @@ export interface MistakeSummary {
   partialCount: number;
   bookmarkedCount: number;
   masteredCount: number;
+  syllabusPendingCount: number;
   totalNotes: number;
   dueCount: number;
 }
@@ -170,8 +278,13 @@ export function normalizeMistakeReasonTag(raw: unknown): MistakeReasonTag | unde
   if (cleaned.includes('misread') || cleaned.includes('read') || cleaned.includes('not seen')) {
     return 'Misread Question';
   }
-  if (cleaned.includes('guess') || cleaned.includes('unsure') || cleaned.includes('fluke')) {
-    return 'Guess / Unsure';
+  if (
+    cleaned.includes('fright') ||
+    cleaned.includes('guess') ||
+    cleaned.includes('unsure') ||
+    cleaned.includes('fluke')
+  ) {
+    return 'Frightening Questions';
   }
   if (cleaned.includes('skip') || cleaned.includes('left') || cleaned.includes('intent')) {
     return 'Left Intentionally';
@@ -183,10 +296,13 @@ export function normalizeMistakeReasonTag(raw: unknown): MistakeReasonTag | unde
  * Returns whether an item is currently due for spaced-repetition review.
  */
 export function isDueForSrs(
-  item: Pick<MistakeNotebookItem, 'mastered' | 'latestStatus' | 'srs' | 'lastAttemptAt'>,
+  item: Pick<
+    MistakeNotebookItem,
+    'mastered' | 'syllabusPending' | 'latestStatus' | 'srs' | 'lastAttemptAt'
+  >,
   nowMs: number = Date.now()
 ): boolean {
-  if (item.mastered) return false;
+  if (item.mastered || item.syllabusPending) return false;
   if (item.srs) {
     if (!item.srs.enabled) return false;
     return item.srs.dueAt <= nowMs;
@@ -268,13 +384,15 @@ export function clampDueAtToExamDate(
  */
 export function createInitialSrsState(
   nowMs: number = Date.now(),
-  targetExamDate?: string
+  targetExamDate?: string,
+  starRating?: StarRating
 ): MistakeSrsState {
+  const profile = getSrsProfileForStarRating(starRating);
   const rawDueAt = nowMs + DAY_MS;
   return {
     enabled: true,
     intervalDays: 1,
-    easeFactor: SRS_INITIAL_EASE_FACTOR,
+    easeFactor: profile.initialEaseFactor,
     reps: 0,
     dueAt: clampDueAtToExamDate(rawDueAt, targetExamDate, nowMs),
     lastReviewedAt: nowMs,
@@ -301,19 +419,22 @@ export function shouldAutoMasterSrs(
 
 /**
  * Computes the next exam-optimized SM-2 spaced-repetition state after a self-rating.
- * Defaults for new items: intervalDays = 1, easeFactor = 2.2, reps = 0.
- * Intervals are capped at 30 days and optionally clamped to `targetExamDate - 3 days`.
+ * Defaults for new items follow the 1-5 star priority profile (5★: 7d/1.8, 4★: 14d/2.0, 3★: 21d/2.2, 0-2★: 30d/2.4),
+ * or legacy 2.2 / 30d when `starRating` is omitted. Optionally clamped to `targetExamDate - 3 days`.
  */
 export function computeNextSrsState(
   prev: MistakeSrsState | undefined,
   rating: MistakeSrsRating,
   nowMs: number = Date.now(),
-  targetExamDate?: string
+  targetExamDate?: string,
+  starRating?: StarRating
 ): MistakeSrsState {
+  const profile = getSrsProfileForStarRating(starRating);
+  const maxIntervalDays = profile.maxIntervalDays;
   const baseEase =
     prev && Number.isFinite(prev.easeFactor)
       ? Math.max(SRS_MIN_EASE_FACTOR, Math.min(SRS_MAX_EASE_FACTOR, prev.easeFactor))
-      : SRS_INITIAL_EASE_FACTOR;
+      : profile.initialEaseFactor;
   const baseReps = prev && Number.isFinite(prev.reps) ? Math.max(0, Math.round(prev.reps)) : 0;
   const baseInterval =
     prev && Number.isFinite(prev.intervalDays) && prev.intervalDays > 0
@@ -336,17 +457,17 @@ export function computeNextSrsState(
       intervalDays =
         !prev || baseInterval <= 1
           ? 1
-          : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * 1.2));
+          : Math.min(maxIntervalDays, Math.round(baseInterval * 1.2));
       easeFactor = Math.max(SRS_MIN_EASE_FACTOR, Number((baseEase - 0.15).toFixed(2)));
       break;
     case 'good':
       reps = baseReps + 1;
       intervalDays =
         reps === 1
-          ? 3
+          ? Math.min(maxIntervalDays, 3)
           : reps === 2
-            ? 7
-            : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase));
+            ? Math.min(maxIntervalDays, 7)
+            : Math.min(maxIntervalDays, Math.round(baseInterval * baseEase));
       easeFactor = Math.min(
         SRS_MAX_EASE_FACTOR,
         Math.max(SRS_MIN_EASE_FACTOR, Number(baseEase.toFixed(2)))
@@ -356,8 +477,8 @@ export function computeNextSrsState(
       reps = baseReps + 1;
       intervalDays =
         reps === 1
-          ? 5
-          : Math.min(SRS_MAX_INTERVAL_DAYS, Math.round(baseInterval * baseEase * 1.3));
+          ? Math.min(maxIntervalDays, 5)
+          : Math.min(maxIntervalDays, Math.round(baseInterval * baseEase * 1.3));
       easeFactor = Math.min(SRS_MAX_EASE_FACTOR, Number((baseEase + 0.15).toFixed(2)));
       break;
   }
@@ -396,6 +517,10 @@ export function sortAndCapDueQueue(
   const ranked = items
     .filter((i) => isDueForSrs(i, nowMs))
     .sort((a, b) => {
+      const aStar = a.starRating ?? (a.bookmarked ? 3 : 0);
+      const bStar = b.starRating ?? (b.bookmarked ? 3 : 0);
+      if (aStar !== bStar) return bStar - aStar;
+
       const aOverdue = Boolean(a.srs?.enabled && a.srs.dueAt <= nowMs);
       const bOverdue = Boolean(b.srs?.enabled && b.srs.dueAt <= nowMs);
       if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
@@ -738,6 +863,7 @@ export function buildMistakeNotebook(
     inlineReasonTag?: MistakeReasonTag;
     inlineRemark?: string;
     inlineBookmarked?: boolean;
+    inlineStarRating?: StarRating;
   };
 
   const map = new Map<string, Accumulator>();
@@ -758,7 +884,8 @@ export function buildMistakeNotebook(
         row.status === 'wrong' || row.status === 'unattempted' || row.status === 'partial';
       const hasUserMeta = Boolean(
         savedMeta &&
-          (savedMeta.bookmarked ||
+          (resolveStarRating(savedMeta) > 0 ||
+            Boolean(savedMeta.syllabusPending) ||
             savedMeta.mastered ||
             savedMeta.note.trim().length > 0 ||
             Boolean(savedMeta.remark?.trim()) ||
@@ -849,7 +976,11 @@ export function buildMistakeNotebook(
       const savedMeta = metaMap.get(metaId);
       const isMiss =
         oq.status === 'wrong' || oq.status === 'unattempted' || oq.status === 'partial';
-      const effectiveBookmarked = savedMeta ? Boolean(savedMeta.bookmarked) : Boolean(oq.bookmarked);
+      const inlineStar = normalizeStarRating(oq.starRating);
+      const effectiveStarRating = savedMeta
+        ? resolveStarRating(savedMeta)
+        : resolveStarRating({ starRating: inlineStar, bookmarked: oq.bookmarked });
+      const effectiveBookmarked = effectiveStarRating > 0;
 
       if (!map.has(metaId)) {
         // Offline JSONs may include all 75 questions for full review; keep correct questions out of Mistakes unless starred.
@@ -887,12 +1018,19 @@ export function buildMistakeNotebook(
           inlineReasonTag: oq.reasonTag,
           inlineRemark: oq.remark,
           inlineBookmarked: oq.bookmarked,
+          ...(inlineStar !== undefined ? { inlineStarRating: inlineStar } : {}),
         });
       } else {
         const existing = map.get(metaId)!;
         if (!existing.inlineReasonTag && oq.reasonTag) existing.inlineReasonTag = oq.reasonTag;
         if (!existing.inlineRemark && oq.remark?.trim()) existing.inlineRemark = oq.remark.trim();
         if (oq.bookmarked) existing.inlineBookmarked = true;
+        if (inlineStar !== undefined) {
+          existing.inlineStarRating =
+            existing.inlineStarRating !== undefined
+              ? (Math.max(existing.inlineStarRating, inlineStar) as StarRating)
+              : inlineStar;
+        }
       }
     }
   }
@@ -907,7 +1045,7 @@ export function buildMistakeNotebook(
         if (
           !savedMeta ||
           !(
-            savedMeta.bookmarked ||
+            resolveStarRating(savedMeta) > 0 ||
             savedMeta.note.trim().length > 0 ||
             Boolean(savedMeta.remark?.trim()) ||
             Boolean(savedMeta.reasonTag)
@@ -970,6 +1108,12 @@ export function buildMistakeNotebook(
         effectiveMissAt > (saved.updatedAt || 0)
     );
     const effectiveMastered = Boolean(saved?.mastered && !remissedAfterMastery);
+    const starRating = saved
+      ? resolveStarRating(saved)
+      : resolveStarRating({ starRating: acc.inlineStarRating, bookmarked: acc.inlineBookmarked });
+    const syllabusPending = saved
+      ? resolveSyllabusPending(saved)
+      : resolveSyllabusPending({ remark: acc.inlineRemark });
     items.push({
       metaId: acc.metaId,
       testId: acc.testId,
@@ -997,10 +1141,12 @@ export function buildMistakeNotebook(
       timesPartial: acc.timesPartial,
       timesCorrectAfterMiss: acc.timesCorrectAfterMiss,
       avgTimeSeconds: acc.timesSeen > 0 ? Math.round(acc.totalTimeSeconds / acc.timesSeen) : 0,
-      bookmarked: Boolean(saved?.bookmarked ?? acc.inlineBookmarked),
+      bookmarked: starRating > 0,
+      starRating,
+      syllabusPending,
       mastered: effectiveMastered,
       note: saved?.note ?? remark,
-      reasonTag: saved ? saved.reasonTag : acc.inlineReasonTag,
+      reasonTag: normalizeMistakeReasonTag(saved ? saved.reasonTag : acc.inlineReasonTag),
       remark,
       srs:
         saved?.srs &&
@@ -1021,7 +1167,7 @@ export function buildMistakeNotebook(
 
   return items.sort((a, b) => {
     if (a.mastered !== b.mastered) return a.mastered ? 1 : -1;
-    if (a.bookmarked !== b.bookmarked) return a.bookmarked ? -1 : 1;
+    if (b.starRating !== a.starRating) return b.starRating - a.starRating;
     if (b.lastAttemptAt !== a.lastAttemptAt) return b.lastAttemptAt - a.lastAttemptAt;
     return a.qNo - b.qNo;
   });
@@ -1036,6 +1182,7 @@ export function computeMistakeSummary(
   let partialCount = 0;
   let bookmarkedCount = 0;
   let masteredCount = 0;
+  let syllabusPendingCount = 0;
   let totalNotes = 0;
   let dueCount = 0;
   let totalActive = 0;
@@ -1046,6 +1193,9 @@ export function computeMistakeSummary(
     if (item.mastered) {
       masteredCount += 1;
       continue;
+    }
+    if (item.syllabusPending) {
+      syllabusPendingCount += 1;
     }
     const isErrorOrLeft =
       item.timesMissed > 0 ||
@@ -1071,6 +1221,7 @@ export function computeMistakeSummary(
     partialCount,
     bookmarkedCount,
     masteredCount,
+    syllabusPendingCount,
     totalNotes,
     dueCount,
   };
@@ -1245,8 +1396,11 @@ export function filterMistakeItems(
   return items.filter((item) => {
     if (status === 'mastered') {
       if (!item.mastered) return false;
+    } else if (status === 'syllabus_pending') {
+      if (!item.syllabusPending || item.mastered) return false;
     } else if (status === 'bookmarked') {
-      if (!item.bookmarked) return false;
+      const rating = item.starRating ?? (item.bookmarked ? 3 : 0);
+      if (!matchesStarRatingFilter(rating, filters.starFilter ?? 'all')) return false;
     } else {
       if (filters.hideMastered && item.mastered) return false;
       if (status !== 'all' && item.latestStatus !== status) return false;
@@ -1287,6 +1441,7 @@ export interface ImportedMetaPatch {
   reasonTag?: MistakeReasonTag;
   remark?: string;
   bookmarked?: boolean;
+  starRating?: StarRating;
   toRevise?: boolean;
 }
 
@@ -1370,18 +1525,27 @@ export function mergeImportedMetaEntries(
     const cleanRemark = typeof patch.remark === 'string' ? patch.remark.trim() : '';
     const hasReason = Boolean(patch.reasonTag);
     const hasBookmark = typeof patch.bookmarked === 'boolean';
+    const normalizedPatchStar = normalizeStarRating(patch.starRating);
+    const hasPositiveStar = normalizedPatchStar !== undefined && normalizedPatchStar > 0;
     const hasToRevise = Boolean(patch.toRevise);
 
-    if (!cleanRemark && !hasReason && !patch.bookmarked && !hasToRevise) continue;
+    if (!cleanRemark && !hasReason && !patch.bookmarked && !hasPositiveStar && !hasToRevise) continue;
 
     const metaId = buildMistakeMetaId(testId, questionId);
     const prev = existingMap.get(metaId);
     const prevRemark = getEffectiveRemark(prev).trim();
     const nextRemark = cleanRemark || prevRemark;
     const nextReasonTag = patch.reasonTag ?? prev?.reasonTag;
-    const nextBookmarked = hasBookmark
-      ? Boolean(prev?.bookmarked || patch.bookmarked)
-      : Boolean(prev?.bookmarked);
+    const prevStar = resolveStarRating(prev);
+    let nextStarRating: StarRating = prevStar;
+    if (normalizedPatchStar !== undefined) {
+      nextStarRating = Math.max(prevStar, normalizedPatchStar) as StarRating;
+    } else if (hasBookmark && patch.bookmarked) {
+      nextStarRating = prevStar > 0 ? prevStar : 3;
+    }
+    const nextBookmarked = nextStarRating > 0;
+    const includeStarField =
+      nextStarRating > 0 || prev?.starRating !== undefined || normalizedPatchStar !== undefined;
     const nextSrs = hasToRevise
       ? prev?.srs
         ? { ...prev.srs, enabled: true, dueAt: Math.min(prev.srs.dueAt, nowMs) }
@@ -1393,6 +1557,10 @@ export function mergeImportedMetaEntries(
       testId,
       questionId,
       bookmarked: nextBookmarked,
+      ...(includeStarField ? { starRating: nextStarRating } : {}),
+      ...(typeof prev?.syllabusPending === 'boolean'
+        ? { syllabusPending: prev.syllabusPending }
+        : {}),
       mastered: hasToRevise ? false : (prev?.mastered ?? false),
       note: nextRemark,
       ...(nextReasonTag ? { reasonTag: nextReasonTag } : {}),
@@ -1529,7 +1697,7 @@ export function computeDailyDrillQueue(
   let overdueCount = 0;
 
   for (const item of items) {
-    if (item.mastered) continue;
+    if (item.mastered || item.syllabusPending) continue;
 
     const daysSince = Math.max(0, (nowMs - item.lastAttemptAt) / DAY_MS);
     let score = 0;
@@ -1543,8 +1711,9 @@ export function computeDailyDrillQueue(
       score += Math.min(36, (item.timesMissed - 1) * 14);
       repeatMissCount += 1;
     }
+    const effectiveStar = item.starRating ?? (item.bookmarked ? 3 : 0);
+    score += getSrsProfileForStarRating(effectiveStar).priorityBoost;
     if (item.bookmarked) {
-      score += 20;
       starredDueCount += 1;
     }
 

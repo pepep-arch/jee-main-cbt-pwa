@@ -28,6 +28,7 @@ import {
   Question,
   QuestionResultStatus,
   QuestionTelemetry,
+  StarRating,
   SubjectName,
 } from '../types/exam';
 import {
@@ -46,14 +47,19 @@ import {
   resolveAttemptCategory,
 } from '../utils/scoring';
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
-import { resolveQuestionMetaTarget } from '../utils/mistakeNotebook';
+import {
+  matchesStarRatingFilter,
+  resolveQuestionMetaTarget,
+  resolveStarRating,
+  type StarRatingFilter,
+} from '../utils/mistakeNotebook';
 import { exportAttemptPdfReport } from '../utils/pdfReport';
-import { lookupPercentileFromPaperData } from '../utils/percentile';
 import { ExportResultModal } from './ExportResultModal';
 import { MarkdownNoteEditor, MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
 import { ShareScorecardModal } from './ShareScorecardModal';
+import { StarRatingPicker } from './StarRatingPicker';
 
 function formatSelectionTrail(row: QuestionTelemetry): string {
   const seq = row.answerTelemetry?.selectionSequence;
@@ -113,6 +119,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const [breakdownTab, setBreakdownTab] = useState<'chapters' | 'topics' | 'sections'>('chapters');
   const [subjectFilter, setSubjectFilter] = useState<'All' | SubjectName>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'starred' | QuestionResultStatus>('All');
+  const [starFilter, setStarFilter] = useState<StarRatingFilter>('all');
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(new Set());
   const [editingNoteQId, setEditingNoteQId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -241,6 +248,15 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     return true;
   };
 
+  const getQuestionStarRating = (questionId: string): StarRating => {
+    const { metaId } = resolveQuestionMetaTarget(
+      attempt.testId,
+      questionId,
+      questionLookup.get(questionId)
+    );
+    return resolveStarRating(mistakeMetaMap.get(metaId));
+  };
+
   const starredQuestionCount = useMemo(() => {
     let count = 0;
     for (const row of attempt.questionTelemetry) {
@@ -249,7 +265,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         row.questionId,
         questionLookup.get(row.questionId)
       );
-      if (mistakeMetaMap.get(metaId)?.bookmarked) count += 1;
+      if (resolveStarRating(mistakeMetaMap.get(metaId)) > 0) count += 1;
     }
     return count;
   }, [attempt.questionTelemetry, attempt.testId, mistakeMetaMap, questionLookup]);
@@ -262,7 +278,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   }, [statusFilterOptions, starredQuestionCount]);
 
   const filteredTelemetry = useMemo(() => {
-    return attempt.questionTelemetry.filter((row) => {
+    const list = attempt.questionTelemetry.filter((row) => {
       if (subjectFilter !== 'All' && row.subject !== subjectFilter) return false;
       if (statusFilter === 'starred') {
         const { metaId } = resolveQuestionMetaTarget(
@@ -270,14 +286,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
           row.questionId,
           questionLookup.get(row.questionId)
         );
-        return Boolean(mistakeMetaMap.get(metaId)?.bookmarked);
+        return matchesStarRatingFilter(resolveStarRating(mistakeMetaMap.get(metaId)), starFilter);
       }
       if (statusFilter !== 'All' && row.status !== statusFilter) return false;
       return true;
     });
-  }, [attempt.questionTelemetry, attempt.testId, subjectFilter, statusFilter, mistakeMetaMap, questionLookup]);
+    if (statusFilter === 'starred') {
+      return [...list].sort((a, b) => {
+        const aStar = getQuestionStarRating(a.questionId);
+        const bStar = getQuestionStarRating(b.questionId);
+        return bStar - aStar || a.qNo - b.qNo;
+      });
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt.questionTelemetry, attempt.testId, subjectFilter, statusFilter, starFilter, mistakeMetaMap, questionLookup]);
 
-  const toggleStarForQuestion = (questionId: string) => {
+  const setStarRatingForQuestion = (questionId: string, nextRating: StarRating) => {
     if (!onSaveMistakeMeta) return;
     const target = getMetaTarget(questionId);
     const existingMeta = mistakeMetaMap.get(target.metaId);
@@ -285,7 +310,8 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
       metaId: target.metaId,
       testId: target.testId,
       questionId: target.questionId,
-      bookmarked: !existingMeta?.bookmarked,
+      bookmarked: nextRating > 0,
+      starRating: nextRating,
       mastered: getEffectiveMastered(questionId, existingMeta),
       note: existingMeta?.note ?? '',
       ...(existingMeta?.reasonTag ? { reasonTag: existingMeta.reasonTag } : {}),
@@ -343,10 +369,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
   const scorePercent =
     attempt.maxMarks > 0 ? ((attempt.totalScore / attempt.maxMarks) * 100).toFixed(1) : '0.0';
-  const percentileResult = useMemo(
-    () => lookupPercentileFromPaperData(attempt.totalScore, attempt.paperSnapshot?.percentileData),
-    [attempt.paperSnapshot?.percentileData, attempt.totalScore]
-  );
 
   const resolvedExamType = attempt.examType ?? attempt.paperSnapshot?.examType;
   const resolvedTimerMode = attempt.actualMode ?? attempt.timerMode;
@@ -440,21 +462,13 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             {onSaveMistakeMeta && (() => {
               const metaId = getMetaTarget(fullQ.id).metaId;
               const existingMeta = mistakeMetaMap.get(metaId);
-              const isBookmarked = Boolean(existingMeta?.bookmarked);
+              const starRating = resolveStarRating(existingMeta);
               return (
-                <button
-                  type="button"
-                  onClick={() => toggleStarForQuestion(fullQ.id)}
-                  aria-pressed={isBookmarked}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                    isBookmarked
-                      ? 'border-amber-300 bg-amber-50 text-amber-700'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <Star className={`h-3 w-3 ${isBookmarked ? 'fill-amber-400 text-amber-500' : ''}`} />
-                  {isBookmarked ? 'Starred' : 'Star'}
-                </button>
+                <StarRatingPicker
+                  value={starRating}
+                  onChange={(next) => setStarRatingForQuestion(fullQ.id, next)}
+                  ariaLabel={`Revision priority for Question ${fullQ.qNo}`}
+                />
               );
             })()}
           </div>
@@ -819,38 +833,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </p>
                 );
               })()}
-
-              {percentileResult && !attempt.isPartialSubjectAttempt && isStandard300MarkExam(attempt) && (
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB]/10 text-[#2563EB]">
-                      <TrendingUp className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">
-                        Percentile{percentileResult.rankLabel ? ' & Rank' : ''}
-                      </p>
-                      <p className="text-[11px] text-[#475569]">
-                        {percentileResult.sourceLabel
-                          ? `${percentileResult.sourceLabel} · ${percentileResult.bandLabel}`
-                          : percentileResult.bandLabel}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono tabular-nums">
-                    <div>
-                      <span className="text-lg font-bold text-[#1E3A8A]">
-                        {percentileResult.percentileLabel}
-                      </span>
-                    </div>
-                    {percentileResult.rankLabel && (
-                      <div className="text-xs font-semibold text-[#334155]">
-                        AIR <span className="text-[#0F172A]">{percentileResult.rankLabel}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
 
               {/* Dynamic Subject Breakdown Table (hidden when flat/uncategorized test has no subjects) */}
               {attempt.subjectStats.length > 0 && (
@@ -1624,6 +1606,40 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               </div>
 
+              {statusFilter === 'starred' && (
+                <div
+                  className="mt-3 flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="Filter starred questions by priority"
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'All Starred (1–5★)' },
+                      { id: '5', label: '5★' },
+                      { id: '4plus', label: '4★+' },
+                      { id: '3plus', label: '3★+' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = starFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setStarFilter(opt.id)}
+                        className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-amber-400 bg-amber-100 text-amber-900'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50/50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Mobile Stacked Cards */}
               <div className="mt-4 space-y-3 md:hidden">
                 {filteredTelemetry.length === 0 ? (
@@ -1636,7 +1652,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   const isExpanded = expandedQuestionIds.has(row.questionId);
                   const fullQ = questionLookup.get(row.questionId);
                   const rowMeta = mistakeMetaMap.get(getMetaTarget(row.questionId).metaId);
-                  const isStarred = Boolean(rowMeta?.bookmarked);
+                  const starRating = resolveStarRating(rowMeta);
                   const hasNote = Boolean(rowMeta?.note?.trim());
 
                   return (
@@ -1673,19 +1689,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
                           <div className="flex shrink-0 items-center gap-2">
                             {onSaveMistakeMeta && (
-                              <button
-                                type="button"
-                                onClick={() => toggleStarForQuestion(row.questionId)}
-                                aria-label={isStarred ? `Unstar Q.${row.qNo}` : `Star Q.${row.qNo}`}
-                                aria-pressed={isStarred}
-                                className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
-                                  isStarred
-                                    ? 'border-amber-300 bg-amber-50 text-amber-600'
-                                    : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-50 hover:text-amber-500'
-                                }`}
-                              >
-                                <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-amber-400' : ''}`} aria-hidden="true" />
-                              </button>
+                              <StarRatingPicker
+                                value={starRating}
+                                onChange={(next) => setStarRatingForQuestion(row.questionId, next)}
+                                showLabel={false}
+                                ariaLabel={`Revision priority for Q.${row.qNo}`}
+                              />
                             )}
                             <span
                               className={`font-mono text-sm font-bold tabular-nums ${renderStatusMarksColor(
@@ -1775,7 +1784,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
                       const rowMeta = mistakeMetaMap.get(getMetaTarget(row.questionId).metaId);
-                      const isStarred = Boolean(rowMeta?.bookmarked);
+                      const starRating = resolveStarRating(rowMeta);
                       const hasNote = Boolean(rowMeta?.note?.trim());
                       const colSpan =
                         8 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0);
@@ -1786,19 +1795,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             <td className="px-3 py-2.5 font-mono font-bold text-slate-900 tabular-nums">
                               <div className="inline-flex items-center gap-1.5">
                                 {onSaveMistakeMeta && (
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleStarForQuestion(row.questionId)}
-                                    aria-label={isStarred ? `Unstar Q.${row.qNo}` : `Star Q.${row.qNo}`}
-                                    aria-pressed={isStarred}
-                                    className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
-                                      isStarred
-                                        ? 'text-amber-500 hover:bg-amber-50'
-                                        : 'text-slate-300 hover:bg-slate-100 hover:text-amber-500'
-                                    }`}
-                                  >
-                                    <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-amber-400' : ''}`} aria-hidden="true" />
-                                  </button>
+                                  <StarRatingPicker
+                                    value={starRating}
+                                    onChange={(next) => setStarRatingForQuestion(row.questionId, next)}
+                                    showLabel={false}
+                                    ariaLabel={`Revision priority for Q.${row.qNo}`}
+                                  />
                                 )}
                                 <span>Q.{row.qNo}</span>
                                 {hasNote && (
@@ -1892,7 +1894,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     External Analysis Reports (Optional)
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    Attach a saved analysis file for percentile estimates or custom action plans.
+                    Attach a saved analysis file for custom insights and action plans.
                   </p>
                   <button
                     type="button"
@@ -1916,16 +1918,6 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                         Imported {new Date(an.importedAt).toLocaleString()}
                       </p>
                     </div>
-                    {an.predictedPercentile && (
-                      <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-right">
-                        <p className="text-[11px] font-medium text-blue-700">
-                          Estimated Percentile
-                        </p>
-                        <p className="font-mono text-sm font-bold text-[#1E3A8A]">
-                          {an.predictedPercentile}
-                        </p>
-                      </div>
-                    )}
                   </div>
 
                   {an.summary && (
