@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -31,6 +31,7 @@ import {
   SubjectName,
 } from '../types/exam';
 import {
+  MISC_TEST_CATEGORY_LABEL,
   type ResultExportOptions,
   computeChapterStats,
   computeSectionStats,
@@ -39,6 +40,7 @@ import {
   formatDurationShort,
   formatSectionLabel,
   getPaperSubjects,
+  isStandard300MarkExam,
 } from '../utils/scoring';
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
 import { resolveQuestionMetaTarget } from '../utils/mistakeNotebook';
@@ -130,6 +132,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   );
   const [reflectionSaving, setReflectionSaving] = useState(false);
   const [reflectionSavedAt, setReflectionSavedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    setReflectionDraft(attempt.reflectionNote ?? '');
+    setSelectedErrorTags(attempt.errorTags ?? []);
+    setReflectionSavedAt(null);
+  }, [attempt.attemptId, attempt.reflectionNote, attempt.errorTags]);
 
   const paperSubjects = useMemo(
     () =>
@@ -715,9 +723,16 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
                 <div>
-                  <p className="text-xs font-medium text-slate-500">
-                    Submitted {new Date(attempt.submittedAt).toLocaleString()}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-medium text-slate-500">
+                      Submitted {new Date(attempt.submittedAt).toLocaleString()}
+                    </p>
+                    {!isStandard300MarkExam(attempt) && (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                        {MISC_TEST_CATEGORY_LABEL}
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-1.5 flex items-baseline gap-2">
                     <span className="font-mono text-4xl font-bold text-[#1E3A8A] tabular-nums">
                       {attempt.totalScore}
@@ -762,6 +777,18 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {((attempt.pauseCount ?? 0) > 0 || Boolean(attempt.strictPauseUsed)) && (() => {
+                const count = Math.max(attempt.pauseCount ?? 0, attempt.strictPauseUsed ? 1 : 0);
+                const pausedSec = Math.max(0, Math.round((attempt.totalPausedMs ?? 0) / 1000));
+                const durationPart = pausedSec > 0 ? ` (${formatDurationShort(pausedSec)})` : '';
+                return (
+                  <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-[#92400E]">
+                    Paused {count}×{durationPart}
+                    {attempt.strictPauseUsed ? ' — Strict Mode 1-time pause used' : ''}
+                  </p>
+                );
+              })()}
 
               {percentileResult && (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] px-4 py-3">

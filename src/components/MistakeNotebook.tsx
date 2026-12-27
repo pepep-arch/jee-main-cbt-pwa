@@ -49,8 +49,8 @@ import { SRS_DAILY_LIMIT_OPTIONS } from '../utils/appPrefs';
 import { formatDurationShort } from '../utils/scoring';
 import { exportMistakesPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
-import { markdownToSafeHtml } from '../utils/studyNotes';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 
 interface MistakeNotebookProps {
@@ -186,7 +186,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({});
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
   const [savedToastId, setSavedToastId] = useState<string | null>(null);
-  const [reattemptTimed, setReattemptTimed] = useState(false);
+  const [masteredUndoItem, setMasteredUndoItem] = useState<MistakeNotebookItem | null>(null);
+  const masteredUndoTimerRef = useRef<number | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
@@ -388,6 +389,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     const map = new Map<string, number>();
     const filteredForCounts = filterMistakeItems(modeScopedItems, {
       status: viewMode === 'marked' ? 'bookmarked' : viewMode === 'notes' ? 'all' : statusFilter,
+      chapter: chapterFilter,
       reasonTag: reasonFilter,
       dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
       nowMs,
@@ -395,7 +397,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       hideMastered: viewMode === 'mistakes' ? hideMastered : false,
     });
     for (const item of filteredForCounts) {
-      map.set(item.subject, (map.get(item.subject) ?? 0) + 1);
+      const key = item.subject.trim() || 'General';
+      map.set(key, (map.get(key) ?? 0) + 1);
     }
     const entries = Array.from(map.entries()).sort((a, b) => {
       const ra = subjectOrder.get(a[0].toLowerCase()) ?? 99;
@@ -404,7 +407,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       return a[0].localeCompare(b[0]);
     });
     return { total: filteredForCounts.length, entries };
-  }, [modeScopedItems, viewMode, statusFilter, reasonFilter, srsEnabled, dueOnly, nowMs, search, hideMastered, subjectOrder]);
+  }, [modeScopedItems, viewMode, statusFilter, chapterFilter, reasonFilter, srsEnabled, dueOnly, nowMs, search, hideMastered, subjectOrder]);
 
   const allSubjects = useMemo(() => {
     const set = new Set<string>();
@@ -524,19 +527,40 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     void saveMetaWithFeedback(
       item,
       buildMetaPayload(item, { bookmarked: !item.bookmarked, ...draftPatch })
-    ).then(() => {
-      if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
-    });
+    )
+      .then(() => {
+        if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+      })
+      .catch(() => {});
   };
 
   const handleToggleMastered = (item: MistakeNotebookItem) => {
     const draftPatch = getDraftRemarkPatch(item);
+    const nextMastered = !item.mastered;
     void saveMetaWithFeedback(
       item,
-      buildMetaPayload(item, { mastered: !item.mastered, ...draftPatch })
-    ).then(() => {
-      if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
-    });
+      buildMetaPayload(item, { mastered: nextMastered, ...draftPatch })
+    )
+      .then(() => {
+        if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+        if (nextMastered && hideMastered && viewMode === 'mistakes' && statusFilter !== 'mastered') {
+          if (masteredUndoTimerRef.current !== null) {
+            window.clearTimeout(masteredUndoTimerRef.current);
+          }
+          setMasteredUndoItem({ ...item, mastered: true });
+          masteredUndoTimerRef.current = window.setTimeout(() => {
+            setMasteredUndoItem(null);
+            masteredUndoTimerRef.current = null;
+          }, 4500);
+        } else if (!nextMastered && masteredUndoItem?.metaId === item.metaId) {
+          if (masteredUndoTimerRef.current !== null) {
+            window.clearTimeout(masteredUndoTimerRef.current);
+            masteredUndoTimerRef.current = null;
+          }
+          setMasteredUndoItem(null);
+        }
+      })
+      .catch(() => {});
   };
 
   const handleSelectReasonTag = (item: MistakeNotebookItem, tag: MistakeReasonTag) => {
@@ -545,9 +569,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     void saveMetaWithFeedback(
       item,
       buildMetaPayload(item, { reasonTag: nextTag, ...draftPatch })
-    ).then(() => {
-      if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
-    });
+    )
+      .then(() => {
+        if ('remark' in draftPatch) clearRemarkDraft(item.metaId);
+      })
+      .catch(() => {});
   };
 
   const handleSaveRemark = async (item: MistakeNotebookItem) => {
@@ -649,7 +675,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     overrideTimer?: 'untimed' | '2min'
   ) => {
     if (items.length === 0) return;
-    const timed = overrideTimer ? overrideTimer === '2min' : reattemptTimed;
+    const timed = overrideTimer === '2min';
     const durationMinutes = timed ? Math.max(5, items.length * 2) : null;
     const drillPaper = buildReattemptPaper({
       items,
@@ -946,7 +972,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </p>
                 <p className="text-xs text-[#475569]">
                   Spaced Repetition prioritizes overdue, Concept Gap, and Wrong items first.
-                  {targetExamDate ? ` Capped before ${targetExamDate}.` : ''}
+                  {targetExamDate ? ` Capped 3 days before ${targetExamDate}.` : ''}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1081,6 +1107,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             onClick={() => {
               setSubjectFilter('All');
               setChapterFilter('All');
+              setExpandedChapters(new Set());
             }}
             className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
               subjectFilter === 'All'
@@ -1108,6 +1135,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 onClick={() => {
                   setSubjectFilter(subj);
                   setChapterFilter('All');
+                  setExpandedChapters(new Set());
                 }}
                 className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   active
@@ -1127,6 +1155,37 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             );
           })}
         </div>
+
+        {chapterFilter !== 'All' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setChapterFilter('All')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-[#DBEAFE]"
+            >
+              <span>Chapter: {chapterFilter}</span>
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {masteredUndoItem && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2 text-xs text-[#065F46]"
+          >
+            <span className="font-semibold">
+              Marked Q.{masteredUndoItem.qNo} as mastered.
+            </span>
+            <button
+              type="button"
+              onClick={() => handleToggleMastered(masteredUndoItem)}
+              className="rounded-lg bg-white px-2.5 py-1 font-bold text-[#059669] border border-[#A7F3D0] hover:bg-[#F8FAFC]"
+            >
+              Undo
+            </button>
+          </div>
+        )}
 
         {/* Status Pills & Search */}
         <div className="flex flex-col gap-3 border-t border-[#EEF2F8] pt-3 lg:flex-row lg:items-center lg:justify-between">
@@ -1247,8 +1306,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     />
                   </button>
                 </div>
-                <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-sm leading-relaxed text-[#0F172A]">
-                  <MathContent html={markdownToSafeHtml(item.remark || item.note)} />
+                <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2.5">
+                  <MarkdownNoteView note={item.remark || item.note} />
                 </div>
                 <div className="flex items-center justify-end">
                   <button
@@ -1574,10 +1633,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   </div>
                                 </div>
 
-                                {/* Inline Remark Box */}
+                                {/* Inline Remark / Study Note Box (multi-line preserves Markdown newlines) */}
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-                                  <input
-                                    type="text"
+                                  <textarea
+                                    rows={draftVal.includes('\n') ? Math.min(5, draftVal.split('\n').length) : 2}
                                     value={draftVal}
                                     onChange={(e) =>
                                       setRemarkDrafts((prev) => ({
@@ -1589,14 +1648,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                       if (isDirty) void handleSaveRemark(item);
                                     }}
                                     onKeyDown={(e) => {
-                                      if (e.key === 'Enter' && isDirty) {
+                                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && isDirty) {
                                         e.preventDefault();
                                         void handleSaveRemark(item);
                                       }
                                     }}
-                                    placeholder="Add your own remark (e.g. sign error, forgot formula)..."
+                                    placeholder="Add your own remark or formula note (supports multi-line Markdown & $LaTeX$)..."
                                     aria-label={`Remark for Question ${item.qNo}`}
-                                    className="flex-1 rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                                    className="flex-1 resize-y rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
                                   />
                                   <button
                                     type="button"
@@ -1636,24 +1695,57 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                       />
 
                                       {Array.isArray(item.question.options) &&
-                                        item.question.options.length > 0 && (
-                                          <div className="grid gap-1.5 sm:grid-cols-2">
-                                            {item.question.options.map((opt) => {
-                                              const optKey = (opt.id || opt.key || '').trim();
-                                              return (
-                                                <div
-                                                  key={optKey || opt.html}
-                                                  className="flex items-start gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-[#334155]"
-                                                >
-                                                  <span className="font-mono font-bold text-[#0F172A] shrink-0">
-                                                    ({optKey})
-                                                  </span>
-                                                  <MathContent html={opt.html} className="min-w-0 flex-1 text-xs" />
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        )}
+                                        item.question.options.length > 0 && (() => {
+                                          const correctSet = new Set(
+                                            (item.question.correctAnswers &&
+                                            item.question.correctAnswers.length > 0
+                                              ? item.question.correctAnswers
+                                              : item.correctAnswer.split(',')
+                                            )
+                                              .map((s) => s.trim().toUpperCase())
+                                              .filter(Boolean)
+                                          );
+                                          const chosenSet = new Set(
+                                            (item.type === 'MSQ'
+                                              ? item.latestSelectedAnswer.split(',')
+                                              : [item.latestSelectedAnswer]
+                                            )
+                                              .map((s) => s.trim().toUpperCase())
+                                              .filter(Boolean)
+                                          );
+                                          return (
+                                            <div className="grid gap-1.5 sm:grid-cols-2">
+                                              {item.question.options.map((opt) => {
+                                                const optKey = (opt.id || opt.key || '').trim();
+                                                const optUpper = optKey.toUpperCase();
+                                                const isKey = correctSet.has(optUpper);
+                                                const isChosenWrong = chosenSet.has(optUpper) && !isKey;
+                                                const optClass = isKey
+                                                  ? 'border-emerald-400 bg-emerald-50/80 text-[#065F46]'
+                                                  : isChosenWrong
+                                                    ? 'border-red-300 bg-red-50/80 text-[#991B1B]'
+                                                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]';
+                                                return (
+                                                  <div
+                                                    key={optKey || opt.html}
+                                                    className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${optClass}`}
+                                                  >
+                                                    <span className="font-mono font-bold text-[#0F172A] shrink-0">
+                                                      ({optKey})
+                                                    </span>
+                                                    <MathContent html={opt.html} className="min-w-0 flex-1 text-xs" />
+                                                    {isKey && (
+                                                      <CheckCircle2
+                                                        className="h-3.5 w-3.5 shrink-0 text-[#16A34A]"
+                                                        aria-label="Correct option"
+                                                      />
+                                                    )}
+                                                  </div>
+                                                );
+                                              })}
+                                            </div>
+                                          );
+                                        })()}
 
                                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-[#475569]">
                                         <span>
@@ -1693,16 +1785,21 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                       </p>
                                     )}
 
-                                    <div className="flex flex-wrap gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                       <button
                                         type="button"
+                                        title={
+                                          srsEnabled
+                                            ? 'Retry and update Smart Retry schedule'
+                                            : 'Retry and rate (also updates Daily Goal & Smart Retry schedule)'
+                                        }
                                         onClick={() => startSrsFlow([item], `Retry Q.${item.qNo}`)}
                                         className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
                                       >
                                         <RotateCcw className="h-3 w-3" aria-hidden="true" />
                                         Retry &amp; Rate
                                       </button>
-                                      {item.source !== 'offline' && (
+                                      {isDrillableMistakeItem(item) && (
                                         <button
                                           type="button"
                                           onClick={() =>
@@ -1716,6 +1813,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                                           Open in CBT
                                         </button>
+                                      )}
+                                      {!srsEnabled && (
+                                        <span className="text-[10px] text-[#64748B]">
+                                          Rating also counts toward Daily Goal
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -2222,10 +2324,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     <button
                       type="button"
                       aria-pressed={miniTimer === 'untimed'}
-                      onClick={() => {
-                        setMiniTimer('untimed');
-                        setReattemptTimed(false);
-                      }}
+                      onClick={() => setMiniTimer('untimed')}
                       className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
                         miniTimer === 'untimed'
                           ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
@@ -2237,10 +2336,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     <button
                       type="button"
                       aria-pressed={miniTimer === '2min'}
-                      onClick={() => {
-                        setMiniTimer('2min');
-                        setReattemptTimed(true);
-                      }}
+                      onClick={() => setMiniTimer('2min')}
                       className={`min-h-[40px] rounded-xl border text-xs font-semibold transition-colors ${
                         miniTimer === '2min'
                           ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'

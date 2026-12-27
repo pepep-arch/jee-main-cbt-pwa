@@ -84,12 +84,24 @@ function renderInlineWithTrailingPunct(
   rawHtml: string,
   afterIdx: number
 ): { html: string; nextIdx: number } {
-  const katexHtml = renderLatexSegment(expr, false);
   const punctMatch = TRAILING_INLINE_PUNCT_RE.exec(rawHtml.slice(afterIdx));
   if (!punctMatch) {
-    return { html: katexHtml, nextIdx: afterIdx };
+    return { html: renderLatexSegment(expr, false), nextIdx: afterIdx };
   }
   const punct = punctMatch[1];
+  const trimmed = expr.trimEnd();
+  if (
+    /^[.,;:?!]$/.test(punct) &&
+    trimmed &&
+    !trimmed.endsWith('\\\\') &&
+    !hasUnescapedPercent(trimmed)
+  ) {
+    return {
+      html: renderLatexSegment(`${trimmed}\\text{${punct}}`, false),
+      nextIdx: afterIdx + punct.length,
+    };
+  }
+  const katexHtml = renderLatexSegment(expr, false);
   return {
     html: `<span class="math-punct-group" style="white-space:nowrap">${katexHtml}${punct}</span>`,
     nextIdx: afterIdx + punct.length,
