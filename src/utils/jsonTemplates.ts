@@ -104,8 +104,12 @@ export const OFFLINE_ANALYSIS_FORMAT_TEMPLATE = SAMPLE_OFFLINE_ANALYSIS_TEMPLATE
 export const ATTEMPT_ANALYSIS_FORMAT_TEMPLATE = {
   title: 'Post-Attempt Mentor Analysis (Format Template)',
   testId: 'jee-main-2025-24-jan-s1-template',
+  className: 'JEE 2026 Dropper',
+  batch: 'Alpha-1',
+  rank: 'AIR ~14,500 (Est.)',
   summary:
     'Strong accuracy in Physics and Chemistry. Main opportunity is reducing time on lengthy Mathematics integration problems.',
+  teacherNote: 'Focus on timed PYQs for Definite Integration and revisit Electrostatics sign conventions.',
   predictedPercentile: '98.4 – 98.9 %ile (Est. AIR 14,500 – 20,800)',
   strengths: [
     'High accuracy (88%+) in Modern Physics & Thermodynamics',
@@ -148,9 +152,11 @@ export const ATTEMPT_ANALYSIS_FORMAT_TEMPLATE = {
   questions: [
     {
       questionId: 'PHY-1',
+      status: 'wrong',
       reasonTag: 'Silly Mistake',
-      remark: 'Forgot to halve the angle in sin(30°) during speed check.',
+      remark: 'Forgot to halve the angle in $\\sin(30^\\circ)$ during speed check.\n\n**Formula:** $T = \\frac{2u\\sin\\theta}{g}$',
       bookmarked: true,
+      toRevise: true,
     },
   ],
 };

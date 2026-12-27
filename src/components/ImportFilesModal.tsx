@@ -704,16 +704,65 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                       </p>
                     </div>
                   </div>
+                  {(offlineCheck.preview.className ||
+                    offlineCheck.preview.batch ||
+                    offlineCheck.preview.rank !== undefined ||
+                    offlineCheck.preview.percentile !== undefined) && (
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-semibold text-[#475569]">
+                      {offlineCheck.preview.className && (
+                        <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
+                          {offlineCheck.preview.className}
+                        </span>
+                      )}
+                      {offlineCheck.preview.batch && (
+                        <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
+                          Batch: {offlineCheck.preview.batch}
+                        </span>
+                      )}
+                      {offlineCheck.preview.rank !== undefined && (
+                        <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
+                          Rank: {offlineCheck.preview.rank}
+                        </span>
+                      )}
+                      {offlineCheck.preview.percentile !== undefined && (
+                        <span className="rounded-full border border-[#E2E0D8] bg-white px-2 py-0.5">
+                          {offlineCheck.preview.percentile}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {(offlineCheck.preview.questionCount > 0 || offlineCheck.preview.remarkCount > 0) && (
-                    <p className="text-[11px] font-medium text-[#1E3A8A]">
-                      Detected {offlineCheck.preview.questionCount} question
-                      {offlineCheck.preview.questionCount === 1 ? '' : 's'}
-                      {offlineCheck.preview.remarkCount > 0
-                        ? ` · ${offlineCheck.preview.remarkCount} remark/tag/bookmark entr${
-                            offlineCheck.preview.remarkCount === 1 ? 'y' : 'ies'
-                          } will sync to Mistakes`
-                        : ''}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                      <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[#4F46E5]">
+                        {offlineCheck.preview.questionCount} Q
+                        {offlineCheck.preview.questionCount === 1 ? '' : 's'}
+                      </span>
+                      {offlineCheck.preview.wrongCount > 0 && (
+                        <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 text-[#DC2626]">
+                          {offlineCheck.preview.wrongCount} Wrong
+                        </span>
+                      )}
+                      {offlineCheck.preview.leftCount > 0 && (
+                        <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[#475569]">
+                          {offlineCheck.preview.leftCount} Left
+                        </span>
+                      )}
+                      {offlineCheck.preview.toReviseCount > 0 && (
+                        <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[#059669]">
+                          {offlineCheck.preview.toReviseCount} To-Revise
+                        </span>
+                      )}
+                      {offlineCheck.preview.bookmarkedCount > 0 && (
+                        <span className="rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[#B45309]">
+                          {offlineCheck.preview.bookmarkedCount} Starred
+                        </span>
+                      )}
+                      {offlineCheck.preview.remarkCount > 0 && (
+                        <span className="text-[#1E3A8A]">
+                          · All will merge into Mistakes &amp; Notes
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

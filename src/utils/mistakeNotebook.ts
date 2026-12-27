@@ -839,6 +839,7 @@ export function buildMistakeNotebook(
         oq.status === 'wrong' || oq.status === 'unattempted' || oq.status === 'partial';
       const hasMeta = Boolean(
         oq.bookmarked ||
+          oq.toRevise ||
           oq.remark?.trim() ||
           oq.reasonTag ||
           (savedMeta &&
@@ -1276,10 +1277,72 @@ export interface ImportedMetaPatch {
   reasonTag?: MistakeReasonTag;
   remark?: string;
   bookmarked?: boolean;
+  toRevise?: boolean;
 }
 
 /**
- * Merges imported question remarks, reason tags, and bookmarks into existing MistakeMeta records
+ * Classifies a JEE chapter name into a broad subject unit so the Mistakes tab
+ * stays neatly organized (e.g. Mathematics -> Algebra / Trigonometry / Calculus).
+ */
+export function classifyChapterUnit(subject: string, chapter: string): string {
+  const s = (subject || '').trim().toLowerCase();
+  const c = (chapter || '').trim().toLowerCase();
+
+  if (s.includes('math')) {
+    if (/(trig|inverse trig|height|distance)/.test(c)) return 'Trigonometry';
+    if (/(limit|continuit|differentiab|deriv|integrat|diff.*eq|area under|application of deriv|calculus|aod|auc)/.test(c)) {
+      return 'Calculus';
+    }
+    if (/(straight line|circle|parabola|ellipse|hyperbola|conic|coordinate|locus|pair of lines)/.test(c)) {
+      return 'Coordinate Geometry';
+    }
+    if (/(vector|3d|three dimension|plane|direction cosine)/.test(c)) return 'Vectors & 3D';
+    if (/(probabilit|statistic|mean|variance|dispersion|reasoning)/.test(c)) {
+      return 'Statistics & Probability';
+    }
+    if (/(quadratic|complex|matrix|matrices|determinant|sequence|series|ap|gp|binomial|permutation|combination|p&c|set|relation|function|logarithm|induction|algebra)/.test(c)) {
+      return 'Algebra';
+    }
+    return 'Other Mathematics';
+  }
+
+  if (s.includes('phys')) {
+    if (/(thermo|ktg|kinetic theory|heat|calorimetr|radiation|conduction|thermal)/.test(c)) {
+      return 'Thermodynamics & KTG';
+    }
+    if (/(electro|capacit|current|circuit|magnet|emi|electromagnetic induction|alternating|\bac\b|em wave|gauss)/.test(c)) {
+      return 'Electrodynamics';
+    }
+    if (/(optic|ray|wave|sound|doppler|oscillat|shm|harmonic|interference|diffraction|polariz)/.test(c)) {
+      return 'Optics & Waves';
+    }
+    if (/(modern|atomic|nucle|photoelectric|dual nature|de broglie|semiconductor|bohr|x-ray|radioactiv|communication|logic gate)/.test(c)) {
+      return 'Modern Physics';
+    }
+    if (/(kinematic|projectile|newton|nlm|friction|work|energy|power|circular|centre of mass|com|momentum|rotation|gravitat|elastic|solid|fluid|surface tension|viscosity|mechanics|unit|dimension|error|vector)/.test(c)) {
+      return 'Mechanics';
+    }
+    return 'General Physics';
+  }
+
+  if (s.includes('chem')) {
+    if (/(hydrocarbon|alkane|alkene|alkyne|aromatic|benzene|halide|alcohol|phenol|ether|aldehyde|ketone|carboxyl|acid|amine|biomolecule|polymer|goc|isomer|organic|reaction mechanism|carbonyl|diazonium|haloalkane|haloarene)/.test(c)) {
+      return 'Organic Chemistry';
+    }
+    if (/(periodic|bonding|s-block|p-block|d-block|f-block|d and f|coordinat|metallurgy|hydrogen|environmental|inorganic|qualitative|salt analysis)/.test(c)) {
+      return 'Inorganic Chemistry';
+    }
+    if (/(mole|stoich|atomic structure|gaseous|solid state|solution|colligative|equilibri|ionic|thermo|enthalpy|entropy|electrochem|kinetics|surface|redox|physical)/.test(c)) {
+      return 'Physical Chemistry';
+    }
+    return 'General Chemistry';
+  }
+
+  return 'General';
+}
+
+/**
+ * Merges imported question remarks, reason tags, bookmarks, and toRevise flags into existing MistakeMeta records
  * without overwriting non-empty local remarks when the imported value is blank.
  */
 export function mergeImportedMetaEntries(
@@ -1297,8 +1360,9 @@ export function mergeImportedMetaEntries(
     const cleanRemark = typeof patch.remark === 'string' ? patch.remark.trim() : '';
     const hasReason = Boolean(patch.reasonTag);
     const hasBookmark = typeof patch.bookmarked === 'boolean';
+    const hasToRevise = Boolean(patch.toRevise);
 
-    if (!cleanRemark && !hasReason && !patch.bookmarked) continue;
+    if (!cleanRemark && !hasReason && !patch.bookmarked && !hasToRevise) continue;
 
     const metaId = buildMistakeMetaId(testId, questionId);
     const prev = existingMap.get(metaId);
@@ -1308,17 +1372,22 @@ export function mergeImportedMetaEntries(
     const nextBookmarked = hasBookmark
       ? Boolean(prev?.bookmarked || patch.bookmarked)
       : Boolean(prev?.bookmarked);
+    const nextSrs = hasToRevise
+      ? prev?.srs
+        ? { ...prev.srs, enabled: true, dueAt: Math.min(prev.srs.dueAt, nowMs) }
+        : createInitialSrsState(nowMs)
+      : prev?.srs;
 
     const next: MistakeMeta = {
       metaId,
       testId,
       questionId,
       bookmarked: nextBookmarked,
-      mastered: prev?.mastered ?? false,
+      mastered: hasToRevise ? false : (prev?.mastered ?? false),
       note: nextRemark,
       ...(nextReasonTag ? { reasonTag: nextReasonTag } : {}),
       ...(nextRemark ? { remark: nextRemark } : {}),
-      ...(prev?.srs ? { srs: prev.srs } : {}),
+      ...(nextSrs ? { srs: nextSrs } : {}),
       updatedAt: nowMs,
     };
 

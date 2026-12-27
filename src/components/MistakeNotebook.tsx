@@ -33,6 +33,7 @@ import {
   buildDailyRetryQueue,
   buildMistakeNotebook,
   buildReattemptPaper,
+  classifyChapterUnit,
   computeMistakeSummary,
   computeNextSrsState,
   computeReasonBreakdown,
@@ -1439,89 +1440,118 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </p>
               </div>
 
-              {/* Chapters inside Subject — clicking any row opens its dedicated window */}
-              <div className="app-card cv-auto-row divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl">
-                {subjGroup.chapters.map((chapGroup) => {
-                  const key = `${subjGroup.subject}::${chapGroup.chapter}`;
-                  const drillableChapterItems = chapGroup.items.filter(isDrillableMistakeItem);
-                  return (
-                    <div
-                      key={key}
-                      className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openChapterWindow(
-                            subjGroup.subject,
-                            chapGroup.chapter,
-                            viewMode === 'marked' ? 'starred' : 'all'
-                          )
-                        }
-                        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-display text-sm font-bold text-[var(--text-primary)] sm:text-base">
-                            {chapGroup.chapter}
+              {/* Chapters grouped by broad JEE unit (Algebra, Trigonometry, Mechanics, etc.) */}
+              {(() => {
+                const unitMap = new Map<string, typeof subjGroup.chapters>();
+                for (const cg of subjGroup.chapters) {
+                  const unit = classifyChapterUnit(subjGroup.subject, cg.chapter);
+                  const arr = unitMap.get(unit);
+                  if (arr) arr.push(cg);
+                  else unitMap.set(unit, [cg]);
+                }
+                const unitEntries = Array.from(unitMap.entries());
+                return (
+                  <div className="space-y-3">
+                    {unitEntries.map(([unitName, unitChapters]) => (
+                      <div key={unitName} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <h3 className="text-[11px] font-bold uppercase tracking-wide text-[var(--accent-indigo)]">
+                            {unitName}
+                          </h3>
+                          <span className="font-mono text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
+                            {unitChapters.length} ch ·{' '}
+                            {unitChapters.reduce((acc, c) => acc + c.items.length, 0)} Qs
                           </span>
-                          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
-                            <span>{chapGroup.wrongCount}W</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{chapGroup.leftCount}L</span>
-                            {chapGroup.bookmarkedCount > 0 && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="inline-flex items-center gap-0.5 text-[#D97706]">
-                                  {chapGroup.bookmarkedCount}★
-                                </span>
-                              </>
-                            )}
-                            {srsEnabled && chapGroup.dueCount > 0 && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="text-[var(--accent-indigo)] font-bold">
-                                  {chapGroup.dueCount} due
-                                </span>
-                              </>
-                            )}
-                          </span>
-                        </span>
-                      </button>
+                        </div>
+                        <div className="app-card cv-auto-row divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl">
+                          {unitChapters.map((chapGroup) => {
+                            const key = `${subjGroup.subject}::${chapGroup.chapter}`;
+                            const drillableChapterItems = chapGroup.items.filter(
+                              isDrillableMistakeItem
+                            );
+                            return (
+                              <div
+                                key={key}
+                                className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openChapterWindow(
+                                      subjGroup.subject,
+                                      chapGroup.chapter,
+                                      viewMode === 'marked' ? 'starred' : 'all'
+                                    )
+                                  }
+                                  className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
+                                >
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate font-display text-sm font-bold text-[var(--text-primary)] sm:text-base">
+                                      {chapGroup.chapter}
+                                    </span>
+                                    <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                                      <span>{chapGroup.wrongCount}W</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{chapGroup.leftCount}L</span>
+                                      {chapGroup.bookmarkedCount > 0 && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="inline-flex items-center gap-0.5 text-[#D97706]">
+                                            {chapGroup.bookmarkedCount}★
+                                          </span>
+                                        </>
+                                      )}
+                                      {srsEnabled && chapGroup.dueCount > 0 && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-bold text-[var(--accent-indigo)]">
+                                            {chapGroup.dueCount} due
+                                          </span>
+                                        </>
+                                      )}
+                                    </span>
+                                  </span>
+                                </button>
 
-                      <div className="flex shrink-0 items-center gap-2">
-                        {drillableChapterItems.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              startDrill(
-                                drillableChapterItems,
-                                `Chapter Practice: ${chapGroup.chapter} (${drillableChapterItems.length} Qs)`
-                              )
-                            }
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--accent-indigo)] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
-                          >
-                            Practice ({drillableChapterItems.length})
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`Open ${chapGroup.chapter}`}
-                          onClick={() =>
-                            openChapterWindow(
-                              subjGroup.subject,
-                              chapGroup.chapter,
-                              viewMode === 'marked' ? 'starred' : 'all'
-                            )
-                          }
-                          className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
-                        >
-                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                        </button>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {drillableChapterItems.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        startDrill(
+                                          drillableChapterItems,
+                                          `Chapter Practice: ${chapGroup.chapter} (${drillableChapterItems.length} Qs)`
+                                        )
+                                      }
+                                      className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--accent-indigo)] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
+                                    >
+                                      Practice ({drillableChapterItems.length})
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    aria-label={`Open ${chapGroup.chapter}`}
+                                    onClick={() =>
+                                      openChapterWindow(
+                                        subjGroup.subject,
+                                        chapGroup.chapter,
+                                        viewMode === 'marked' ? 'starred' : 'all'
+                                      )
+                                    }
+                                    className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
+                                  >
+                                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </section>
           ))}
         </div>

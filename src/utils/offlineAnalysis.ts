@@ -333,14 +333,16 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
     const subjectName = String(q.subject ?? 'General').trim() || 'General';
     const chapterName = String(q.chapter ?? '').trim() || 'Uncategorized';
     const topicName = typeof q.topic === 'string' && q.topic.trim() ? q.topic.trim() : undefined;
-    const remark =
-      typeof q.remark === 'string' && q.remark.trim()
-        ? q.remark.trim().slice(0, 4000)
-        : typeof q.note === 'string' && q.note.trim()
-          ? q.note.trim().slice(0, 4000)
-          : undefined;
+    const rawNote =
+      [q.remark, q.note, q.notes, q.formulaNote, q.mistakeNote].find(
+        (v): v is string => typeof v === 'string' && v.trim().length > 0
+      ) ?? '';
+    const remark = rawNote ? rawNote.trim().slice(0, 4000) : undefined;
     const reasonTag = normalizeMistakeReasonTag(q.reasonTag ?? q.errorReason ?? q.reason);
-    const bookmarked = typeof q.bookmarked === 'boolean' ? q.bookmarked : undefined;
+    const rawBookmark = q.bookmarked ?? q.starred ?? q.isStarred;
+    const bookmarked = typeof rawBookmark === 'boolean' ? rawBookmark : undefined;
+    const rawToRevise = q.toRevise ?? q.revise ?? q.needsRevision ?? q.srsDue;
+    const toRevise = typeof rawToRevise === 'boolean' ? rawToRevise : undefined;
     const options: QuestionOption[] | undefined = Array.isArray(q.options)
       ? q.options
           .map((opt, oi) => {
@@ -377,8 +379,39 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
       ...(reasonTag ? { reasonTag } : {}),
       ...(remark ? { remark } : {}),
       ...(bookmarked !== undefined ? { bookmarked } : {}),
+      ...(toRevise !== undefined ? { toRevise } : {}),
     });
   }
+
+  const className =
+    typeof data.className === 'string' && data.className.trim()
+      ? data.className.trim()
+      : typeof data.class === 'string' && data.class.trim()
+        ? data.class.trim()
+        : undefined;
+  const batch =
+    typeof data.batch === 'string' && data.batch.trim() ? data.batch.trim() : undefined;
+  const rank =
+    typeof data.rank === 'number' || (typeof data.rank === 'string' && data.rank.trim())
+      ? data.rank
+      : undefined;
+  const percentile =
+    typeof data.percentile === 'number' ||
+    (typeof data.percentile === 'string' && data.percentile.trim())
+      ? data.percentile
+      : typeof data.predictedPercentile === 'string' && data.predictedPercentile.trim()
+        ? data.predictedPercentile.trim()
+        : undefined;
+  const teacherNote =
+    typeof data.teacherNote === 'string' && data.teacherNote.trim()
+      ? data.teacherNote.trim()
+      : undefined;
+  const overallSummary =
+    typeof data.overallSummary === 'string' && data.overallSummary.trim()
+      ? data.overallSummary.trim()
+      : typeof data.summary === 'string' && data.summary.trim()
+        ? data.summary.trim()
+        : undefined;
 
   return {
     id,
@@ -387,6 +420,12 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
     testDate,
     importedAt: nowMs,
     examType: typeof data.examType === 'string' && data.examType.trim() ? data.examType.trim() : 'Offline Test',
+    ...(className ? { className } : {}),
+    ...(batch ? { batch } : {}),
+    ...(rank !== undefined ? { rank } : {}),
+    ...(percentile !== undefined ? { percentile } : {}),
+    ...(teacherNote ? { teacherNote } : {}),
+    ...(overallSummary ? { overallSummary } : {}),
     totalScore: Number(totalScore.toFixed(2)),
     maxMarks: Number(maxMarks.toFixed(2)),
     accuracy: clampPercent(derivedAccuracy),
@@ -404,7 +443,7 @@ export function normalizeOfflineTestAnalysis(raw: unknown, nowMs: number = Date.
 }
 
 /**
- * Extracts MistakeMeta upsert patches from an imported OfflineTestAnalysis's question remarks/tags/bookmarks.
+ * Extracts MistakeMeta upsert patches from an imported OfflineTestAnalysis's question remarks/tags/bookmarks/toRevise.
  */
 export function extractMetaPatchesFromOfflineAnalysis(
   analysis: OfflineTestAnalysis
@@ -412,20 +451,21 @@ export function extractMetaPatchesFromOfflineAnalysis(
   const patches: ImportedMetaPatch[] = [];
   if (!Array.isArray(analysis.questions)) return patches;
   for (const q of analysis.questions) {
-    if (!q.remark?.trim() && !q.reasonTag && !q.bookmarked) continue;
+    if (!q.remark?.trim() && !q.reasonTag && !q.bookmarked && !q.toRevise) continue;
     patches.push({
       testId: q.testId?.trim() || analysis.id,
       questionId: q.questionId,
       ...(q.reasonTag ? { reasonTag: q.reasonTag } : {}),
       ...(q.remark?.trim() ? { remark: q.remark.trim() } : {}),
       ...(q.bookmarked ? { bookmarked: true } : {}),
+      ...(q.toRevise ? { toRevise: true } : {}),
     });
   }
   return patches;
 }
 
 /**
- * Extracts MistakeMeta upsert patches from a post-attempt analysis JSON payload if it contains question remarks.
+ * Extracts MistakeMeta upsert patches from a post-attempt analysis JSON payload if it contains question remarks/tags/bookmarks/toRevise.
  */
 export function extractMetaPatchesFromAttemptAnalysis(
   rawData: Record<string, unknown>,
@@ -449,21 +489,24 @@ export function extractMetaPatchesFromAttemptAnalysis(
       (typeof q.id === 'string' && q.id.trim()) ||
       '';
     if (!testId || !questionId) continue;
-    const remark =
-      typeof q.remark === 'string' && q.remark.trim()
-        ? q.remark.trim()
-        : typeof q.note === 'string' && q.note.trim()
-          ? q.note.trim()
-          : undefined;
+    const rawNote =
+      [q.remark, q.note, q.notes, q.formulaNote, q.mistakeNote].find(
+        (v): v is string => typeof v === 'string' && v.trim().length > 0
+      ) ?? '';
+    const remark = rawNote ? rawNote.trim().slice(0, 4000) : undefined;
     const reasonTag = normalizeMistakeReasonTag(q.reasonTag ?? q.errorReason ?? q.reason);
-    const bookmarked = typeof q.bookmarked === 'boolean' && q.bookmarked ? true : undefined;
-    if (!remark && !reasonTag && !bookmarked) continue;
+    const rawBookmark = q.bookmarked ?? q.starred ?? q.isStarred;
+    const bookmarked = typeof rawBookmark === 'boolean' && rawBookmark ? true : undefined;
+    const rawToRevise = q.toRevise ?? q.revise ?? q.needsRevision ?? q.srsDue;
+    const toRevise = typeof rawToRevise === 'boolean' && rawToRevise ? true : undefined;
+    if (!remark && !reasonTag && !bookmarked && !toRevise) continue;
     patches.push({
       testId,
       questionId,
       ...(reasonTag ? { reasonTag } : {}),
       ...(remark ? { remark } : {}),
       ...(bookmarked ? { bookmarked: true } : {}),
+      ...(toRevise ? { toRevise: true } : {}),
     });
   }
   return patches;

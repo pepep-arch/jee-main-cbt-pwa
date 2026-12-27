@@ -54,7 +54,15 @@ export interface OfflineValidationResult {
     chapterCount: number;
     topicCount: number;
     questionCount: number;
+    wrongCount: number;
+    leftCount: number;
+    toReviseCount: number;
+    bookmarkedCount: number;
     remarkCount: number;
+    className?: string;
+    batch?: string;
+    rank?: string | number;
+    percentile?: string | number;
   } | null;
   normalized: OfflineTestAnalysis | null;
 }
@@ -281,6 +289,15 @@ export function inspectOfflineAnalysisJson(
     warnings.push('No chapter rows found — chapter mastery bars will be unaffected.');
   }
 
+  const qs = normalized.questions ?? [];
+  const wrongCount = qs.filter((q) => q.status === 'wrong' || q.status === 'partial').length;
+  const leftCount = qs.filter((q) => q.status === 'unattempted').length;
+  const toReviseCount = qs.filter((q) => Boolean(q.toRevise)).length;
+  const bookmarkedCount = qs.filter((q) => Boolean(q.bookmarked)).length;
+  const remarkCount = qs.filter((q) =>
+    Boolean(q.remark?.trim() || q.reasonTag || q.bookmarked || q.toRevise)
+  ).length;
+
   return {
     ok: true,
     fileSizeBytes,
@@ -295,10 +312,16 @@ export function inspectOfflineAnalysisJson(
       subjectCount: normalized.subjects.length,
       chapterCount: normalized.chapters.length,
       topicCount: normalized.topics.length,
-      questionCount: normalized.questions?.length ?? 0,
-      remarkCount:
-        normalized.questions?.filter((q) => Boolean(q.remark?.trim() || q.reasonTag || q.bookmarked))
-          .length ?? 0,
+      questionCount: qs.length,
+      wrongCount,
+      leftCount,
+      toReviseCount,
+      bookmarkedCount,
+      remarkCount,
+      ...(normalized.className ? { className: normalized.className } : {}),
+      ...(normalized.batch ? { batch: normalized.batch } : {}),
+      ...(normalized.rank !== undefined ? { rank: normalized.rank } : {}),
+      ...(normalized.percentile !== undefined ? { percentile: normalized.percentile } : {}),
     },
   };
 }

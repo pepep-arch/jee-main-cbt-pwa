@@ -1130,6 +1130,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
           </button>
 
+          <AppUpdateCheckRow />
+
           {isSignedIn && (
             <button
               type="button"
@@ -1810,3 +1812,132 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     </div>
   );
 };
+
+interface AppUpdateState {
+  status: 'idle' | 'checking' | 'available' | 'up_to_date' | 'error';
+  latestVersion?: string;
+  downloadUrl?: string;
+  releaseUrl?: string;
+  message?: string;
+}
+
+const APP_ANDROID_REPO = 'pepep-arch/jee-main-cbt-android';
+const APP_RELEASES_API = `https://api.github.com/repos/${APP_ANDROID_REPO}/releases/latest`;
+const APP_RELEASES_PAGE = `https://github.com/${APP_ANDROID_REPO}/releases/latest`;
+
+const AppUpdateCheckRow: React.FC = () => {
+  const [updateState, setUpdateState] = useState<AppUpdateState>({ status: 'idle' });
+
+  const checkForUpdate = async () => {
+    setUpdateState({ status: 'checking' });
+    try {
+      const res = await fetch(APP_RELEASES_API, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) {
+        setUpdateState({
+          status: 'error',
+          message: 'No published APK release found yet. Use the latest build link below.',
+          releaseUrl: `https://github.com/${APP_ANDROID_REPO}/actions`,
+        });
+        return;
+      }
+      const data = (await res.json()) as {
+        tag_name?: string;
+        name?: string;
+        html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      const apkAsset = Array.isArray(data.assets)
+        ? data.assets.find(
+            (a) =>
+              typeof a.name === 'string' &&
+              a.name.toLowerCase().endsWith('.apk') &&
+              typeof a.browser_download_url === 'string'
+          )
+        : undefined;
+      const latestVersion = data.tag_name || data.name || 'Latest Build';
+      setUpdateState({
+        status: 'available',
+        latestVersion,
+        downloadUrl: apkAsset?.browser_download_url || data.html_url || APP_RELEASES_PAGE,
+        releaseUrl: data.html_url || APP_RELEASES_PAGE,
+        message: apkAsset
+          ? `Direct APK ready (${latestVersion})`
+          : `Latest release found (${latestVersion})`,
+      });
+    } catch {
+      setUpdateState({
+        status: 'error',
+        message: 'Could not reach update server. Check your internet connection.',
+        releaseUrl: APP_RELEASES_PAGE,
+      });
+    }
+  };
+
+  return (
+    <div className="px-5 py-3.5">
+      <div className="flex items-center gap-3.5">
+        <Download className="h-5 w-5 shrink-0 text-[var(--accent-indigo)]" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-[#0F172A]">App Updates (APK)</p>
+          <p className="text-xs text-[#64748B]">
+            Check &amp; download the newest Android APK directly from here
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={updateState.status === 'checking'}
+          onClick={() => void checkForUpdate()}
+          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
+        >
+          {updateState.status === 'checking' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          {updateState.status === 'checking' ? 'Checking...' : 'Check'}
+        </button>
+      </div>
+
+      {updateState.status === 'available' && updateState.downloadUrl && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent-indigo-bd)] bg-[var(--accent-indigo-bg)] px-3.5 py-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-[var(--accent-indigo)]">
+              {updateState.message}
+            </p>
+            <p className="text-[11px] text-[#475569]">
+              Tap Download APK to install directly over your current app.
+            </p>
+          </div>
+          <a
+            href={updateState.downloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent-indigo)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Download APK
+          </a>
+        </div>
+      )}
+
+      {updateState.status === 'error' && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2E0D8] bg-[#F8FAFC] px-3.5 py-2.5">
+          <p className="text-[11px] font-medium text-[#475569]">{updateState.message}</p>
+          {updateState.releaseUrl && (
+            <a
+              href={updateState.releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-bold text-[var(--accent-indigo)] hover:underline whitespace-nowrap"
+            >
+              Open Builds
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+

@@ -742,6 +742,7 @@ export interface OfflineAnalysisQuestion {
   reasonTag?: MistakeReasonTag;
   remark?: string;
   bookmarked?: boolean;
+  toRevise?: boolean;
 }
 
 export interface OfflineTestAnalysis {
@@ -751,6 +752,12 @@ export interface OfflineTestAnalysis {
   testDate: number;
   importedAt: number;
   examType?: string;
+  className?: string;
+  batch?: string;
+  rank?: string | number;
+  percentile?: string | number;
+  teacherNote?: string;
+  overallSummary?: string;
   totalScore: number;
   maxMarks: number;
   accuracy: number;
