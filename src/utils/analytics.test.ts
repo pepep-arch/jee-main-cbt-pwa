@@ -239,12 +239,12 @@ test('negative-marking leak, speed quadrants, and LRU memoization cache work acc
       selectedAnswer: 'A', correctAnswer: 'A', status: 'correct', marks: 4, maxMarks: 4,
       activeTimeSeconds: 60, visitCount: 1, markedForReview: false,
     },
-    // Slow & Correct
+    // Slow & Correct (Physics threshold is 150s)
     {
       questionId: 'q2', qNo: 2, subject: 'Physics', section: 'A', type: 'MCQ',
       chapter: 'Rotation', topic: 'Torque',
       selectedAnswer: 'B', correctAnswer: 'B', status: 'correct', marks: 4, maxMarks: 4,
-      activeTimeSeconds: 150, visitCount: 2, markedForReview: false,
+      activeTimeSeconds: 180, visitCount: 2, markedForReview: false,
     },
     // Fast & Wrong (penalized -1)
     {
@@ -253,12 +253,12 @@ test('negative-marking leak, speed quadrants, and LRU memoization cache work acc
       selectedAnswer: 'A', correctAnswer: 'C', status: 'wrong', marks: -1, maxMarks: 4,
       activeTimeSeconds: 45, visitCount: 1, markedForReview: false,
     },
-    // Slow & Wrong (penalized -1)
+    // Slow & Wrong (penalized -1; Maths threshold is 210s)
     {
       questionId: 'q4', qNo: 4, subject: 'Maths', section: 'A', type: 'MCQ',
       chapter: 'Integration', topic: 'Definite',
       selectedAnswer: 'D', correctAnswer: 'B', status: 'wrong', marks: -1, maxMarks: 4,
-      activeTimeSeconds: 210, visitCount: 2, markedForReview: false,
+      activeTimeSeconds: 240, visitCount: 2, markedForReview: false,
     },
     // Numerical Wrong (0 negative marking — should NOT inflate negative penalty count)
     {

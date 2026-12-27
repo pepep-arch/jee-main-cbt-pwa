@@ -52,9 +52,13 @@ import type {
 } from '../types/exam';
 import {
   type ResultExportOptions,
+  MISC_TEST_CATEGORY_LABEL,
   computeRemainingSeconds,
+  filterStandard300MarkAttempts,
+  filterStandard300MarkOffline,
   formatCountdown,
   formatDurationShort,
+  isStandard300MarkExam,
 } from '../utils/scoring';
 import {
   FOURTH_STAT_META,
@@ -302,6 +306,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   >(null);
   const [exportAttemptTarget, setExportAttemptTarget] = useState<ExamAttempt | null>(null);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [subjectViewInitial, setSubjectViewInitial] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'cbt' | 'offline'>('all');
   const [dailyRetryNonce, setDailyRetryNonce] = useState(0);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
@@ -342,6 +348,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const windowedAttempts = windowed.attempts;
   const windowedOffline = windowed.offlineAnalyses;
 
+  // Overall 300-mark analysis strictly excludes non-300-mark Miscellaneous / Chapterwise exams
+  const overallAttempts = useMemo(
+    () => filterStandard300MarkAttempts(windowedAttempts),
+    [windowedAttempts]
+  );
+  const overallOffline = useMemo(
+    () => filterStandard300MarkOffline(windowedOffline),
+    [windowedOffline]
+  );
+  const excludedMiscCount =
+    windowedAttempts.length - overallAttempts.length +
+    (windowedOffline.length - overallOffline.length);
+
+  // Subject-wise, Chapter/Topic-wise, Syllabus & Mistake Notebook still include ALL exams
   const crossAnalytics = useMemo(
     () => computeCrossAttemptAnalytics(windowedAttempts),
     [windowedAttempts]
@@ -353,13 +373,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const metrics = useMemo(
-    () => computeCombinedDashboardMetrics(windowedAttempts, windowedOffline),
-    [windowedAttempts, windowedOffline]
+    () => computeCombinedDashboardMetrics(overallAttempts, overallOffline),
+    [overallAttempts, overallOffline]
   );
 
   const trendPoints = useMemo(
-    () => buildCombinedTrendPoints(windowedAttempts, windowedOffline, trendFilter),
-    [windowedAttempts, windowedOffline, trendFilter]
+    () => buildCombinedTrendPoints(overallAttempts, overallOffline, trendFilter),
+    [overallAttempts, overallOffline, trendFilter]
   );
 
   const timeSinkSummary = useMemo(
@@ -368,8 +388,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const subjectOrderInsights = useMemo(
-    () => computeSubjectOrderInsights(windowedAttempts),
-    [windowedAttempts]
+    () => computeSubjectOrderInsights(overallAttempts),
+    [overallAttempts]
   );
 
   const focusRecommendations = useMemo(
@@ -377,9 +397,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [crossAnalytics]
   );
 
+  // Pass ALL attempts (including includeInAnalysis === false drills) so originMetaId re-attempts update Mistake Notebook
   const mistakeNotebookItems = useMemo(
-    () => buildMistakeNotebook(analysisAttempts, mistakeMeta, offlineAnalyses, papers),
-    [analysisAttempts, mistakeMeta, offlineAnalyses, papers]
+    () => buildMistakeNotebook(attempts, mistakeMeta, offlineAnalyses, papers),
+    [attempts, mistakeMeta, offlineAnalyses, papers]
   );
 
   const [dayTick, setDayTick] = useState(0);
@@ -437,7 +458,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [analysisAttempts]
   );
 
-  const dailyRetryGoal = Math.max(5, Math.min(50, userPrefs.dailyRetryGoal ?? 10));
+  const dailyRetryGoal = Math.max(5, Math.min(30, userPrefs.dailyRetryGoal ?? 10));
   const [dailyGoalPickerOpen, setDailyGoalPickerOpen] = useState(false);
 
   const dailyRetryPreview = useMemo(() => {
@@ -494,8 +515,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         crossAnalytics,
         subjectViews,
         timeSinks: timeSinkSummary,
-        attempts: windowedAttempts,
-        offlineAnalyses: windowedOffline,
+        attempts: overallAttempts,
+        offlineAnalyses: overallOffline,
       });
       if (outcome !== 'cancelled') {
         setPdfNotice(outcome === 'shared' ? 'PDF ready to share' : 'PDF report downloaded');
@@ -514,14 +535,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
       | { kind: 'cbt'; sortTs: number; attempt: ExamAttempt }
       | { kind: 'offline'; sortTs: number; offline: OfflineTestAnalysis }
     > = [];
-    if (trendFilter === 'all' || trendFilter === 'cbt') {
+    if (historyFilter === 'all' || historyFilter === 'cbt') {
       for (const a of attempts) items.push({ kind: 'cbt', sortTs: a.submittedAt, attempt: a });
     }
-    if (trendFilter === 'all' || trendFilter === 'offline') {
+    if (historyFilter === 'all' || historyFilter === 'offline') {
       for (const o of offlineAnalyses) items.push({ kind: 'offline', sortTs: o.testDate, offline: o });
     }
     return items.sort((a, b) => b.sortTs - a.sortTs);
-  }, [attempts, offlineAnalyses, trendFilter]);
+  }, [attempts, offlineAnalyses, historyFilter]);
 
   const readSet = useMemo(() => new Set(userPrefs.readNotificationIds), [userPrefs.readNotificationIds]);
   const unreadCount = notifications.filter((n) => !readSet.has(n.id)).length;
@@ -712,7 +733,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       Remaining{' '}
                       <span className="font-mono font-semibold tabular-nums">
                         {formatCountdown(
-                          computeRemainingSeconds(inProgress.startedAt, inProgress.durationSeconds)
+                          computeRemainingSeconds(
+                            inProgress.startedAt,
+                            inProgress.durationSeconds,
+                            Date.now(),
+                            inProgress.totalPausedMs ?? 0,
+                            inProgress.pausedAt ?? null
+                          )
                         )}
                       </span>
                     </>
@@ -754,6 +781,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             loadingPublicPaperId={loadingPublicPaperId}
             pyqYears={pyqYears}
             cloudSignedIn={Boolean(authUser)}
+            storageMode={userPrefs.storageMode}
             cloudEmail={authUser?.email ?? null}
             syncingCloud={syncingCloud}
             pyqCatalogIsLive={pyqCatalogIsLive}
@@ -840,17 +868,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   })}
                 </div>
 
-                {attempts.length >= 2 && (
-                  <button
-                    type="button"
-                    onClick={() => setCompareModalOpen(true)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#DCE5F2] bg-white px-3.5 text-xs font-semibold text-[#1E3A8A] shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:border-[#93C5FD] hover:bg-[#EFF6FF] hover:shadow-xs whitespace-nowrap"
-                  >
-                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    Compare Attempts
-                  </button>
-                )}
-
                 {metrics.totalAttempts > 0 && (
                   <button
                     type="button"
@@ -868,6 +885,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 )}
               </div>
             </div>
+
+            {excludedMiscCount > 0 && (
+              <p className="-mt-2 text-xs text-[#64748B]">
+                Overall KPIs &amp; trend track <strong className="text-[#0F172A]">300-mark mocks only</strong>
+                {' · '}
+                {excludedMiscCount} misc/chapterwise {excludedMiscCount === 1 ? 'test' : 'tests'} excluded (still included in Subject, Chapters, Syllabus &amp; Mistake Notebook).
+              </p>
+            )}
 
             {/* 2x2 KPI Stats Grid */}
             <section aria-label="Performance summary metrics" className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
@@ -939,17 +964,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
             {/* Quick Action: Daily Retry + Weekly Marks Gain Plan */}
             {(() => {
+              const focusWeakChapters = focusRecommendations.weakChapters.filter(
+                (ch) => ch.accuracy < 85
+              );
+              const hasActiveMistakes = mistakeNotebookItems.some((i) => !i.mastered);
               const showDailyCard =
                 dailyRetryPreview.totalCount > 0 ||
                 reviewedTodayCount > 0 ||
-                mistakeNotebookItems.length > 0;
+                hasActiveMistakes;
               const showFocusCard =
-                focusRecommendations.weakChapters.length > 0 ||
+                focusWeakChapters.length > 0 ||
                 sillyMistakeCost !== null ||
                 crossAnalytics.negativeLeak.totalMarksLost > 0;
               if (!showDailyCard && !showFocusCard) return null;
               const twoCols = showDailyCard && showFocusCard;
               const goalDone = reviewedTodayCount >= dailyRetryGoal;
+              const isCaughtUp =
+                dailyRetryPreview.totalCount === 0 &&
+                (reviewedTodayCount > 0 || !hasActiveMistakes);
               return (
               <section
                 aria-label="Daily practice and weekly marks plan"
@@ -968,7 +1000,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             ? `Quick ${dailyRetryPreview.totalCount}-question refresh`
                             : goalDone
                               ? 'Daily goal hit — great work!'
-                              : 'All caught up for today'}
+                              : isCaughtUp
+                                ? 'All caught up for today'
+                                : 'No interactive retry questions yet'}
                         </h2>
                         <p className="text-xs leading-relaxed text-[#475569]">
                           {dailyRetryPreview.totalCount > 0
@@ -995,7 +1029,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               })()
                             : goalDone
                               ? `You reviewed ${reviewedTodayCount} question${reviewedTodayCount === 1 ? '' : 's'} today. Tap the ring to adjust your daily target.`
-                              : 'No due questions left right now. Check the Mistake Notebook to browse or practice more.'}
+                              : isCaughtUp
+                                ? 'No due questions left right now. Check the Mistake Notebook to browse or practice more.'
+                                : 'No interactive retry questions yet — complete a CBT mock to practice questions with instant feedback.'}
                         </p>
                       </div>
                       {/* Tappable Daily Goal Ring */}
@@ -1126,7 +1162,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
 
                     <div className="space-y-2">
-                      {focusRecommendations.weakChapters.slice(0, 3).map((ch) => {
+                      {focusWeakChapters.slice(0, 3).map((ch) => {
                         const potentialGap = Math.max(0, Math.round(ch.maxMarks - ch.score));
                         return (
                           <div
@@ -1184,7 +1220,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       {crossAnalytics.negativeLeak.totalMarksLost > 0 && (
                         <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs">
                           <span className="font-semibold text-[#991B1B]">
-                            {`Wrong answers: −${crossAnalytics.negativeLeak.totalMarksLost}m negative (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
+                            {`Penalized wrong answers: −${crossAnalytics.negativeLeak.totalMarksLost}m negative (${crossAnalytics.negativeLeak.wrongNegativeCount} Qs)`}
                           </span>
                           <button
                             type="button"
@@ -1320,7 +1356,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         }}
                         whileHover={{ y: -3 }}
                         whileTap={{ scale: 0.99 }}
-                        onClick={() => setAnalysisView('subject')}
+                        onClick={() => {
+                          setSubjectViewInitial(sv.subject);
+                          setAnalysisView('subject');
+                        }}
                         className="group app-card rounded-3xl p-4 text-left transition-all duration-200 hover:border-[#BFDBFE] hover:shadow-[0_12px_28px_-10px_rgba(37,99,235,0.2)] sm:p-5"
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1376,9 +1415,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
 
             {/* Weak Areas & Recommended Focus Topics Spotlight */}
-            {windowedAttempts.length > 0 &&
-              (focusRecommendations.weakChapters.length > 0 ||
-                focusRecommendations.focusTopics.length > 0) && (
+            {windowedAttempts.length > 0 && (() => {
+              const spotlightChapters = focusRecommendations.weakChapters.filter(
+                (item) => item.accuracy < 85
+              );
+              const spotlightTopics = focusRecommendations.focusTopics.filter(
+                (tp) => tp.accuracy < 85
+              );
+              if (spotlightChapters.length === 0 && spotlightTopics.length === 0) return null;
+              const accToneCls = (acc: number) =>
+                acc >= 75 ? 'text-[#059669]' : acc >= 50 ? 'text-[#D97706]' : 'text-[#DC2626]';
+              return (
                 <section className="app-card rounded-3xl p-5 sm:p-6 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
@@ -1390,7 +1437,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           Weak Areas &amp; Focus Topics
                         </h2>
                         <p className="text-xs text-[#64748B]">
-                          Aggregated by chapter accuracy and time spent
+                          CBT mocks only · aggregated by chapter accuracy and time spent
                         </p>
                       </div>
                     </div>
@@ -1403,9 +1450,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </button>
                   </div>
 
-                  {focusRecommendations.weakChapters.length > 0 && (
+                  {spotlightChapters.length > 0 && (
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      {focusRecommendations.weakChapters.map((item) => (
+                      {spotlightChapters.map((item) => (
                         <button
                           key={item.id}
                           type="button"
@@ -1416,7 +1463,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             <span className="truncate font-display text-sm font-bold text-[#0F172A]">
                               {item.chapter}
                             </span>
-                            <span className="shrink-0 font-mono text-xs font-bold text-[#DC2626] tabular-nums">
+                            <span className={`shrink-0 font-mono text-xs font-bold tabular-nums ${accToneCls(item.accuracy)}`}>
                               {item.accuracy.toFixed(0)}%
                             </span>
                           </div>
@@ -1431,10 +1478,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                   )}
 
-                  {focusRecommendations.focusTopics.length > 0 && (
+                  {spotlightTopics.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <span className="text-[11px] font-semibold text-[#64748B]">Focus topics:</span>
-                      {focusRecommendations.focusTopics.map((tp) => (
+                      {spotlightTopics.map((tp) => (
                         <button
                           key={tp.id}
                           type="button"
@@ -1447,7 +1494,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#334155] hover:border-[#BFDBFE] hover:text-[#1E3A8A]"
                         >
                           <span>{tp.topic}</span>
-                          <span className="font-mono text-[#DC2626] tabular-nums">
+                          <span className={`font-mono tabular-nums ${accToneCls(tp.accuracy)}`}>
                             {tp.accuracy.toFixed(0)}%
                           </span>
                         </button>
@@ -1455,7 +1502,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                   )}
                 </section>
-              )}
+              );
+            })()}
 
             {/* Negative-Marking Leak & Speed-vs-Accuracy Quadrant */}
             {windowedAttempts.length > 0 && (
@@ -1560,7 +1608,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           Speed vs. Accuracy
                         </h2>
                         <p className="text-xs text-[#64748B]">
-                          Fast &le; {Math.round(crossAnalytics.quadrants.thresholdSeconds / 60)}m vs Slow &gt; {Math.round(crossAnalytics.quadrants.thresholdSeconds / 60)}m per attempted Q
+                          Chem &le; 1m 30s · Phy &le; 2m 30s · Math &le; 3m 30s per attempted Q
                         </p>
                       </div>
                     </div>
@@ -1789,9 +1837,42 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {/* Combined Exam History (CBT + Offline) */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
-                  Exam History ({combinedHistory.length})
-                </h2>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="font-display text-base font-bold text-[#0F172A] sm:text-lg">
+                    Exam History ({combinedHistory.length})
+                  </h2>
+                  <div
+                    role="tablist"
+                    aria-label="Filter exam history source"
+                    className="inline-flex items-center rounded-full border border-[#DCE5F2] bg-white p-0.5 text-[11px] font-semibold"
+                  >
+                    {(
+                      [
+                        { key: 'all', label: 'All' },
+                        { key: 'cbt', label: 'CBT' },
+                        { key: 'offline', label: 'Offline' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = historyFilter === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setHistoryFilter(opt.key)}
+                          className={`min-h-[30px] rounded-full px-2.5 transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#2563EB] text-white'
+                              : 'text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="flex items-center gap-3">
                   {attempts.length >= 2 && (
                     <button
@@ -1800,7 +1881,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       className="inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE]"
                     >
                       <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      Compare
+                      Compare Attempts
                     </button>
                   )}
                   <button
@@ -1826,6 +1907,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     if (item.kind === 'cbt') {
                       const attempt = item.attempt;
                       const linkedCount = analysisCountByAttempt.get(attempt.attemptId) ?? 0;
+                      const isMisc = !isStandard300MarkExam(attempt);
                       return (
                         <article
                           key={attempt.attemptId}
@@ -1837,6 +1919,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
                                   CBT
                                 </span>
+                                {isMisc && (
+                                  <span className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                                    {MISC_TEST_CATEGORY_LABEL}
+                                  </span>
+                                )}
                                 {attempt.includeInAnalysis === false && (
                                   <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10px] font-bold text-[#64748B]">
                                     Excluded
@@ -1933,6 +2020,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                     const off = item.offline;
                     const expanded = expandedOfflineId === off.id;
+                    const isMiscOff = !isStandard300MarkExam(off);
                     return (
                       <article key={off.id} className="app-card rounded-3xl p-5">
                         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -1941,6 +2029,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
                                 Offline
                               </span>
+                              {isMiscOff && (
+                                <span className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                                  {MISC_TEST_CATEGORY_LABEL}
+                                </span>
+                              )}
                               <h3 className="text-base font-bold text-[#0F172A]">{off.title}</h3>
                             </div>
                             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
@@ -2037,6 +2130,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <SubjectAnalysisView
             attempts={windowedAttempts}
             offlineAnalyses={windowedOffline}
+            initialSubject={subjectViewInitial}
             timeWindow={timeWindow}
             onTimeWindowChange={setTimeWindow}
             onSwitchToOverall={() => setAnalysisView('overall')}
@@ -2074,7 +2168,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {bottomTab === 'mistakes' && (
           <div className="space-y-4 ui-fade-in">
             <MistakeNotebook
-              attempts={analysisAttempts}
+              attempts={attempts}
               offlineAnalyses={offlineAnalyses}
               papers={papers}
               mistakeMeta={mistakeMeta}

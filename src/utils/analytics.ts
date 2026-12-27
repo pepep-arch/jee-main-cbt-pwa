@@ -736,13 +736,14 @@ export function computeCrossAttemptAnalytics(
 
       const subject = row.subject?.trim() || 'General';
       const sBucket = ensureSubjectBucket(subject);
+      const rowThreshold = getSubjectTimeSinkThresholdSec(subject);
 
       if (row.status === 'correct') {
         correctTimeSum += activeSec;
         correctTimeCount += 1;
         overallQuadrants.totalClassified += 1;
         sBucket.quadrants.totalClassified += 1;
-        if (activeSec <= speedThreshold) {
+        if (activeSec <= rowThreshold) {
           overallQuadrants.fastCorrect += 1;
           sBucket.quadrants.fastCorrect += 1;
         } else {
@@ -763,7 +764,7 @@ export function computeCrossAttemptAnalytics(
         }
         overallQuadrants.totalClassified += 1;
         sBucket.quadrants.totalClassified += 1;
-        if (activeSec <= speedThreshold) {
+        if (activeSec <= rowThreshold) {
           overallQuadrants.fastWrong += 1;
           sBucket.quadrants.fastWrong += 1;
         } else {

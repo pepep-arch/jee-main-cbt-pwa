@@ -775,7 +775,11 @@ export function generateAnalyticsSummaryPdfDocument(input: AnalyticsSummaryPdfIn
       doc.addPage();
       y = 18;
     }
-    y = drawSectionHeading(doc, 'Negative-Marking Leak & Speed vs. Accuracy', y);
+    y = drawSectionHeading(
+      doc,
+      'Negative-Marking Leak & Speed vs. Accuracy (Chem<=1m30s Phy<=2m30s Math<=3m30s)',
+      y
+    );
     const halfW = (CONTENT_W - gap) / 2;
 
     // Left: Negative leak card

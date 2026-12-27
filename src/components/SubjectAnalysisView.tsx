@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, MotionConfig } from 'motion/react';
 import {
   AlertTriangle,
@@ -23,6 +23,7 @@ import { formatDurationShort } from '../utils/scoring';
 interface SubjectAnalysisViewProps {
   attempts: ExamAttempt[];
   offlineAnalyses: OfflineTestAnalysis[];
+  initialSubject?: string | null;
   timeWindow?: AnalysisTimeWindow;
   onTimeWindowChange?: (window: AnalysisTimeWindow) => void;
   onSwitchToOverall: () => void;
@@ -69,6 +70,7 @@ function renderTrendDelta(delta: number | null | undefined) {
 export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
   attempts,
   offlineAnalyses,
+  initialSubject = null,
   timeWindow = 'all',
   onTimeWindowChange,
   onSwitchToOverall,
@@ -82,12 +84,20 @@ export const SubjectAnalysisView: React.FC<SubjectAnalysisViewProps> = ({
   );
 
   const [selectedSubject, setSelectedSubject] = useState<string>(
-    subjectViews[0]?.subject ?? 'Physics'
+    initialSubject || (subjectViews[0]?.subject ?? 'Physics')
   );
   const [dimension, setDimension] = useState<'chapters' | 'topics'>('chapters');
 
+  useEffect(() => {
+    if (initialSubject) {
+      setSelectedSubject(initialSubject);
+    }
+  }, [initialSubject]);
+
   const active =
-    subjectViews.find((s) => s.subject === selectedSubject) ?? subjectViews[0] ?? null;
+    subjectViews.find((s) => s.subject.toLowerCase() === selectedSubject.toLowerCase()) ??
+    subjectViews[0] ??
+    null;
 
   const subjectTraps = useMemo(
     () =>

@@ -236,10 +236,12 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
   ctx.fillStyle = '#6EE7B7';
   ctx.font = '800 50px system-ui, -apple-system, sans-serif';
   ctx.fillText(accStr, cardX + cardW - 88, scoreBoxY + 114);
+  const attemptedTotal = attempt.totalCorrect + attempt.totalWrong + (attempt.totalPartial ?? 0);
+  const questionTotal = attemptedTotal + attempt.totalUnattempted;
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+  ctx.font = '600 17px system-ui, -apple-system, sans-serif';
   ctx.fillText(
-    `${scorePct}% Score · ${formatDurationShort(attempt.totalTimeSeconds)}`,
+    `${attemptedTotal}/${questionTotal} att · ${scorePct}% Score · ${formatDurationShort(attempt.totalTimeSeconds)}`,
     cardX + cardW - 88,
     scoreBoxY + 158
   );
@@ -275,6 +277,14 @@ async function generateScorecardBlob(attempt: ExamAttempt): Promise<{
   ctx.fillStyle = '#0F172A';
   ctx.font = '700 24px system-ui, -apple-system, sans-serif';
   ctx.fillText('Subject Accuracy Breakdown', cardX + 52, subY);
+  const extraSubjectsCount = Math.max(0, attempt.subjectStats.length - 4);
+  if (extraSubjectsCount > 0) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#64748B';
+    ctx.font = '600 17px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`+${extraSubjectsCount} more`, cardX + cardW - 52, subY);
+    ctx.textAlign = 'left';
+  }
 
   const visibleSubjects = attempt.subjectStats.slice(0, 4);
   let barY = subY + 42;

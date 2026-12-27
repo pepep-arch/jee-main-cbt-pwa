@@ -5,7 +5,7 @@ import type { ExamAttempt } from '../types/exam';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { buildAttemptComparison } from '../utils/compareAttempts';
-import { formatDurationShort } from '../utils/scoring';
+import { formatDurationShort, isStandard300MarkExam } from '../utils/scoring';
 
 interface CompareAttemptsModalProps {
   attempts: ExamAttempt[];
@@ -95,6 +95,13 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
     return sorted[0]?.attemptId ?? '';
   });
 
+  // Guard against A === B when at least 2 attempts exist
+  useEffect(() => {
+    if (sorted.length < 2 || baseId !== targetId) return;
+    const alt = sorted.find((a) => a.attemptId !== targetId);
+    if (alt) setBaseId(alt.attemptId);
+  }, [baseId, targetId, sorted]);
+
   const baseAttempt = useMemo(
     () => sorted.find((a) => a.attemptId === baseId) ?? sorted[1] ?? sorted[0],
     [baseId, sorted]
@@ -114,8 +121,12 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
       day: 'numeric',
       month: 'short',
     });
-    const title = a.paperTitle.length > 34 ? `${a.paperTitle.slice(0, 32)}…` : a.paperTitle;
-    return `${title} (${a.totalScore}/${a.maxMarks} · ${dt})`;
+    const title = a.paperTitle.length > 30 ? `${a.paperTitle.slice(0, 28)}…` : a.paperTitle;
+    const tags: string[] = [];
+    if (!isStandard300MarkExam(a)) tags.push('Misc');
+    if (a.includeInAnalysis === false) tags.push('Excluded');
+    const tagSuffix = tags.length > 0 ? ` [${tags.join(' · ')}]` : '';
+    return `${title} (${a.totalScore}/${a.maxMarks} · ${dt})${tagSuffix}`;
   };
 
   const modal = (
@@ -163,11 +174,21 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
               </span>
               <select
                 value={baseId}
-                onChange={(e) => setBaseId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (next === targetId && sorted.length >= 2) {
+                    setTargetId(baseId);
+                  }
+                  setBaseId(next);
+                }}
                 className="w-full rounded-xl border border-[#DCE5F2] bg-[#F8FBFF] px-3 py-2.5 text-base font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none sm:text-xs"
               >
                 {sorted.map((a) => (
-                  <option key={a.attemptId} value={a.attemptId}>
+                  <option
+                    key={a.attemptId}
+                    value={a.attemptId}
+                    disabled={sorted.length >= 2 && a.attemptId === targetId}
+                  >
                     {formatOptionLabel(a)}
                   </option>
                 ))}
@@ -180,11 +201,21 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
               </span>
               <select
                 value={targetId}
-                onChange={(e) => setTargetId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (next === baseId && sorted.length >= 2) {
+                    setBaseId(targetId);
+                  }
+                  setTargetId(next);
+                }}
                 className="w-full rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2.5 text-base font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none sm:text-xs"
               >
                 {sorted.map((a) => (
-                  <option key={a.attemptId} value={a.attemptId}>
+                  <option
+                    key={a.attemptId}
+                    value={a.attemptId}
+                    disabled={sorted.length >= 2 && a.attemptId === baseId}
+                  >
                     {formatOptionLabel(a)}
                   </option>
                 ))}
