@@ -34,9 +34,36 @@ test('loadUserPreferences defaults mistakeSrsEnabled to false without browser st
   const prefs = loadUserPreferences();
   assert.equal(prefs.mistakeSrsEnabled, false);
   assert.equal(prefs.srsDailyLimit, 20);
+  assert.equal(prefs.srsScope, 'starred');
   assert.equal(prefs.srsIntroDismissed, false);
   assert.equal(prefs.targetExamDate, '');
   assert.equal(prefs.themeMode, 'light');
   assert.equal(prefs.targetScore, 180);
+});
+
+test('loadUserPreferences parses srsScope and defaults invalid values to starred', async () => {
+  const { loadUserPreferences } = await import('./appPrefs');
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  let stored = JSON.stringify({ srsScope: 'all' });
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: () => stored,
+      setItem: () => {},
+      removeItem: () => {},
+    },
+  };
+  try {
+    assert.equal(loadUserPreferences().srsScope, 'all');
+    stored = JSON.stringify({ srsScope: 'invalid_scope' });
+    assert.equal(loadUserPreferences().srsScope, 'starred');
+    stored = JSON.stringify({});
+    assert.equal(loadUserPreferences().srsScope, 'starred');
+  } finally {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
 });
 

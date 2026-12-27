@@ -363,7 +363,7 @@ button[role="checkbox"] .math-content img {
 }
 
 /* ============================================================================
- * Optional Display Themes: Warm Eye-Comfort & Dark Mode
+ * Optional Display Themes: Paper Studio (data-theme="warm") & Dark Mode
  * Activated cleanly via <html data-theme="warm" | "dark">. Light is default.
  * ============================================================================ */
 
@@ -372,15 +372,21 @@ html[data-theme="warm"] {
 }
 
 html[data-theme="warm"] body {
-  background-color: #F6EFE2;
-  color: #2B2118;
+  background-color: #F3F2ED;
+  color: #14151A;
+}
+
+/* Hide ambient wave backdrop in Paper mode for crisp editorial clarity */
+html[data-theme="warm"] .wave-backdrop-svg {
+  opacity: 0 !important;
+  pointer-events: none;
 }
 
 html[data-theme="warm"] .app-card,
 html[data-theme="warm"] .app-elevated-card {
-  background-color: #FFFBF2;
-  border-color: #E7DAC2;
-  box-shadow: 0 4px 18px -4px rgba(68, 49, 26, 0.08), 0 1px 3px rgba(68, 49, 26, 0.04);
+  background-color: #FFFFFF;
+  border-color: #E3E1DA;
+  box-shadow: 0 1px 3px rgba(20, 21, 26, 0.04);
 }
 
 html[data-theme="warm"] .bg-\[\#F4F7FC\],
@@ -388,7 +394,13 @@ html[data-theme="warm"] .bg-\[\#F4F7FC\]\/85,
 html[data-theme="warm"] .bg-\[\#F4F7FC\]\/90,
 html[data-theme="warm"] .bg-\[\#F4F7FC\]\/95,
 html[data-theme="warm"] .bg-\[\#F4F6F8\] {
-  background-color: #F6EFE2 !important;
+  background-color: #F3F2ED !important;
+}
+
+html[data-theme="warm"] .bg-\[\#F4F7FC\]\/85,
+html[data-theme="warm"] .bg-\[\#F4F7FC\]\/90,
+html[data-theme="warm"] .bg-\[\#F4F7FC\]\/95 {
+  background-color: rgba(243, 242, 237, 0.94) !important;
 }
 
 html[data-theme="warm"] .border-\[\#E6ECF5\]\/80 {
@@ -398,28 +410,34 @@ html[data-theme="warm"] .border-\[\#E6ECF5\]\/80 {
 html[data-theme="warm"] .bg-white,
 html[data-theme="warm"] .bg-white\/95,
 html[data-theme="warm"] .bg-white\/70 {
-  background-color: #FFFBF2 !important;
+  background-color: #FFFFFF !important;
 }
 
 html[data-theme="warm"] .bg-\[\#F8FAFC\],
 html[data-theme="warm"] .bg-\[\#F8FBFF\],
+html[data-theme="warm"] .bg-\[\#F8FAFF\],
 html[data-theme="warm"] .bg-slate-50 {
-  background-color: #F7EFE0 !important;
+  background-color: #F8F7F3 !important;
 }
 
 html[data-theme="warm"] .bg-\[\#EEF2F8\],
 html[data-theme="warm"] .bg-\[\#F1F5F9\],
+html[data-theme="warm"] .bg-slate-100,
 html[data-theme="warm"] .bg-slate-200\/70 {
-  background-color: #EDE3D0 !important;
+  background-color: #EAE8E1 !important;
 }
 
 html[data-theme="warm"] .bg-\[\#EFF6FF\],
-html[data-theme="warm"] .bg-\[\#DBEAFE\] {
-  background-color: #EBF1F8 !important;
+html[data-theme="warm"] .bg-\[\#EAF1FF\],
+html[data-theme="warm"] .bg-\[\#E6EEFE\],
+html[data-theme="warm"] .bg-\[\#DBEAFE\],
+html[data-theme="warm"] .bg-blue-50\/80,
+html[data-theme="warm"] .bg-blue-50\/70 {
+  background-color: #EEEDFC !important;
 }
 
 html[data-theme="warm"] .bg-\[\#ECFDF5\] {
-  background-color: #E9F5EE !important;
+  background-color: #E7F7EE !important;
 }
 
 html[data-theme="warm"] .bg-\[\#FFFBEB\],
@@ -427,11 +445,11 @@ html[data-theme="warm"] .bg-\[\#FEF3C7\],
 html[data-theme="warm"] .bg-amber-50,
 html[data-theme="warm"] .bg-amber-50\/40,
 html[data-theme="warm"] .bg-amber-100 {
-  background-color: #FBF0D9 !important;
+  background-color: #FEF5E4 !important;
 }
 
 html[data-theme="warm"] .bg-\[\#FEF2F2\] {
-  background-color: #FBEAEA !important;
+  background-color: #FDECEC !important;
 }
 
 html[data-theme="warm"] .border-\[\#E6ECF5\],
@@ -439,72 +457,375 @@ html[data-theme="warm"] .border-\[\#EEF2F8\],
 html[data-theme="warm"] .border-\[\#DCE5F2\],
 html[data-theme="warm"] .border-slate-200,
 html[data-theme="warm"] .border-slate-100 {
-  border-color: #E5D7BF !important;
+  border-color: #E3E1DA !important;
 }
 
 html[data-theme="warm"] .border-\[\#CBD5E1\],
 html[data-theme="warm"] .border-slate-300 {
-  border-color: #D1BFA1 !important;
+  border-color: #D2CFC6 !important;
 }
 
-html[data-theme="warm"] .border-\[\#BFDBFE\] {
-  border-color: #BBD0E8 !important;
+html[data-theme="warm"] .border-\[\#BFDBFE\],
+html[data-theme="warm"] .border-\[\#93C5FD\],
+html[data-theme="warm"] .border-blue-200 {
+  border-color: #C7C6F7 !important;
 }
 
 html[data-theme="warm"] .border-\[\#A7F3D0\] {
-  border-color: #A8D7BE !important;
+  border-color: #BEEAD1 !important;
 }
 
 html[data-theme="warm"] .border-\[\#FDE68A\],
 html[data-theme="warm"] .border-amber-200,
 html[data-theme="warm"] .border-amber-300 {
-  border-color: #E8CF93 !important;
-}
-
-html[data-theme="warm"] .hover\:bg-amber-200\/60:hover,
-html[data-theme="warm"] .hover\:bg-amber-200\/80:hover {
-  background-color: #F3DFB7 !important;
+  border-color: #F7DEAC !important;
 }
 
 html[data-theme="warm"] .border-\[\#FECACA\] {
-  border-color: #E5B9B9 !important;
+  border-color: #F7C6C6 !important;
 }
 
 html[data-theme="warm"] .text-\[\#0F172A\],
 html[data-theme="warm"] .text-slate-900,
 html[data-theme="warm"] .text-slate-800 {
-  color: #2B2118 !important;
+  color: #14151A !important;
 }
 
 html[data-theme="warm"] .text-\[\#334155\],
 html[data-theme="warm"] .text-\[\#475569\],
 html[data-theme="warm"] .text-slate-700,
 html[data-theme="warm"] .text-slate-600 {
-  color: #5C4B38 !important;
+  color: #52504A !important;
 }
 
 html[data-theme="warm"] .text-\[\#64748B\],
 html[data-theme="warm"] .text-slate-500 {
-  color: #786652 !important;
+  color: #68665F !important;
+}
+
+html[data-theme="warm"] .text-\[\#2563EB\],
+html[data-theme="warm"] .text-\[\#1E3A8A\] {
+  color: #4B48E5 !important;
+}
+
+html[data-theme="warm"] .text-\[\#059669\],
+html[data-theme="warm"] .text-\[\#10B981\] {
+  color: #0F9F58 !important;
+}
+
+html[data-theme="warm"] .text-\[\#DC2626\] {
+  color: #E13A3A !important;
+}
+
+html[data-theme="warm"] .bg-\[\#2563EB\],
+html[data-theme="warm"] .bg-\[\#1E3A8A\] {
+  background-color: #4B48E5 !important;
+}
+
+html[data-theme="warm"] .hover\:bg-\[\#1E3A8A\]:hover,
+html[data-theme="warm"] .hover\:bg-\[\#1D4ED8\]:hover,
+html[data-theme="warm"] .hover\:bg-\[\#172D6E\]:hover {
+  background-color: #3E3BD1 !important;
+}
+
+html[data-theme="warm"] .border-\[\#2563EB\],
+html[data-theme="warm"] .border-\[\#1E3A8A\] {
+  border-color: #4B48E5 !important;
+}
+
+html[data-theme="warm"] .ring-\[\#1E3A8A\] {
+  --tw-ring-color: #4B48E5 !important;
+}
+
+html[data-theme="warm"] .bg-\[\#0F172A\] {
+  background-color: #14151A !important;
+}
+
+/* --- Paper Theme Semantic Heroes, Bars, Buttons & Tiles --- */
+
+html[data-theme="warm"] .paper-hero-dark {
+  background-color: #14151A !important;
+  border-color: #14151A !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 10px 26px -12px rgba(20, 21, 26, 0.35) !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-hero-title {
+  color: #FFFFFF !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-hero-sub {
+  color: #A3A3A8 !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-avatar-indigo {
+  background-color: #4B48E5 !important;
+  color: #FFFFFF !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-hero-ghost-btn {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  color: #FFFFFF !important;
+  border-radius: 9999px !important;
+  padding-left: 0.75rem !important;
+  padding-right: 0.75rem !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-hero-ghost-btn:hover {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-hero-badge {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  color: #D1D1D6 !important;
+}
+
+html[data-theme="warm"] .paper-hero-dark .paper-hero-badge svg {
+  color: #A5A3F3 !important;
+}
+
+/* 4-stat KPI hero bar on Analysis tab */
+html[data-theme="warm"] .paper-kpi-strip {
+  background-color: #14151A !important;
+  border-radius: 1.5rem !important;
+  gap: 0 !important;
+  padding: 0.25rem !important;
+  box-shadow: 0 10px 26px -12px rgba(20, 21, 26, 0.35) !important;
+  overflow: hidden;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell {
+  background-color: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  position: relative;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell p:first-child,
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell .text-\[\#64748B\] {
+  color: #A3A3A8 !important;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell p:last-child,
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell .text-\[\#0F172A\],
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell .text-\[\#2563EB\],
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell .text-\[\#10B981\] {
+  color: #FFFFFF !important;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell button {
+  color: #A3A3A8 !important;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell button:hover {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+  color: #FFFFFF !important;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell:nth-child(odd) {
+  border-right: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell:nth-child(-n+2) {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+@media (min-width: 1024px) {
+  html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell:nth-child(-n+2) {
+    border-bottom: none !important;
+  }
+  html[data-theme="warm"] .paper-kpi-strip .paper-hero-cell:not(:last-child) {
+    border-right: 1px solid rgba(255, 255, 255, 0.1) !important;
+  }
+}
+
+/* Mistake Notebook dark summary bar (title + stats + action buttons only) */
+html[data-theme="warm"] .paper-mistakes-hero {
+  background-color: #14151A !important;
+  border-radius: 1.25rem !important;
+  padding: 1rem 1.125rem !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 8px 22px -10px rgba(20, 21, 26, 0.35) !important;
+}
+
+html[data-theme="warm"] .paper-mistakes-hero .paper-hero-title {
+  color: #FFFFFF !important;
+}
+
+html[data-theme="warm"] .paper-mistakes-hero .paper-hero-sub {
+  color: #A3A3A8 !important;
+}
+
+html[data-theme="warm"] .paper-mistakes-hero button:not(.paper-btn-indigo) {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+/* Obsidian Top Header for ExamInterface & InstructionsScreen */
+html[data-theme="warm"] .paper-header-obsidian {
+  background-color: #14151A !important;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-theme="warm"] .paper-header-obsidian .text-blue-100 {
+  color: #A3A3A8 !important;
+}
+
+/* Primary Obsidian & Electric Indigo CTA buttons */
+html[data-theme="warm"] .paper-btn-obsidian {
+  background-color: #14151A !important;
+  color: #FFFFFF !important;
+  border-color: #14151A !important;
+  box-shadow: 0 4px 12px -4px rgba(20, 21, 26, 0.35) !important;
+}
+
+html[data-theme="warm"] .paper-btn-obsidian:hover {
+  background-color: #23252D !important;
+}
+
+html[data-theme="warm"] .paper-btn-indigo {
+  background-color: #4B48E5 !important;
+  color: #FFFFFF !important;
+  border-color: #4B48E5 !important;
+  box-shadow: 0 4px 12px -4px rgba(75, 72, 229, 0.45) !important;
+}
+
+html[data-theme="warm"] .paper-btn-indigo:hover {
+  background-color: #3E3BD1 !important;
+}
+
+/* Active Display Theme Pill inside Profile */
+html[data-theme="warm"] .paper-theme-active {
+  background-color: #14151A !important;
+  color: #FFFFFF !important;
+}
+
+/* Active Bottom Navigation Item — crisp indigo icon & label */
+html[data-theme="warm"] .paper-nav-active {
+  background-color: transparent !important;
+  color: #4B48E5 !important;
+}
+
+/* ExamInterface subject tabs floating pill bar */
+html[data-theme="warm"] .paper-subject-bar {
+  background-color: #F3F2ED !important;
+  border-bottom-color: #E3E1DA !important;
+}
+
+html[data-theme="warm"] .paper-subject-pill-active {
+  background-color: #4B48E5 !important;
+  color: #FFFFFF !important;
+  border-radius: 9999px !important;
+}
+
+html[data-theme="warm"] .paper-subject-pill-idle {
+  background-color: #EAE8E1 !important;
+  color: #52504A !important;
+  border-radius: 9999px !important;
+}
+
+/* ExamInterface soft tinted palette stat tiles */
+html[data-theme="warm"] .paper-tile-answered {
+  background-color: #E7F7EE !important;
+  border: 1px solid #BEEAD1 !important;
+  color: #0F9F58 !important;
+  border-radius: 0.875rem !important;
+  padding: 0.5rem 0.625rem !important;
+}
+
+html[data-theme="warm"] .paper-tile-unanswered {
+  background-color: #FDECEC !important;
+  border: 1px solid #F7C6C6 !important;
+  color: #E13A3A !important;
+  border-radius: 0.875rem !important;
+  padding: 0.5rem 0.625rem !important;
+}
+
+html[data-theme="warm"] .paper-tile-marked {
+  background-color: #FEF5E4 !important;
+  border: 1px solid #F7DEAC !important;
+  color: #D9820B !important;
+  border-radius: 0.875rem !important;
+  padding: 0.5rem 0.625rem !important;
+}
+
+html[data-theme="warm"] .paper-tile-unvisited {
+  background-color: #F0F2F5 !important;
+  border: 1px solid #DCE1E7 !important;
+  color: #334155 !important;
+  border-radius: 0.875rem !important;
+  padding: 0.5rem 0.625rem !important;
+}
+
+/* Active question option highlight in ExamInterface */
+html[data-theme="warm"] .paper-option-selected {
+  border-color: #4B48E5 !important;
+  background-color: #EEEDFC !important;
+  --tw-ring-color: #4B48E5 !important;
+}
+
+html[data-theme="warm"] .paper-option-badge-selected {
+  background-color: #4B48E5 !important;
+  color: #FFFFFF !important;
+}
+
+/* Bottom nav surface */
+html[data-theme="warm"] nav[aria-label="Primary navigation"] {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  border-top-color: #E3E1DA !important;
+}
+
+/* OverallTrendChart indigo score line overrides in Paper mode */
+html[data-theme="warm"] .trend-grid-line {
+  stroke: #E3E1DA;
+}
+
+html[data-theme="warm"] .trend-axis-label,
+html[data-theme="warm"] .trend-x-label {
+  fill: #68665F;
+}
+
+html[data-theme="warm"] .trend-dot-halo {
+  fill: #FFFFFF;
+}
+
+html[data-theme="warm"] .trend-label-halo {
+  stroke: #FFFFFF;
+}
+
+html[data-theme="warm"] .trend-score-line {
+  stroke: #4B48E5 !important;
+}
+
+html[data-theme="warm"] .trend-score-dot,
+html[data-theme="warm"] .trend-score-label {
+  fill: #4B48E5 !important;
 }
 
 html[data-theme="warm"] .math-content table {
-  background-color: #FFFBF2;
-  border-color: #D1BFA1;
+  background-color: #FFFFFF;
+  border-color: #D2CFC6;
 }
 
 html[data-theme="warm"] .math-content th {
-  background-color: #F2E8D5;
-  color: #2B2118;
+  background-color: #EAE8E1;
+  color: #14151A;
 }
 
 html[data-theme="warm"] .math-content th,
 html[data-theme="warm"] .math-content td {
-  border-color: #D1BFA1;
+  border-color: #D2CFC6;
+}
+
+html[data-theme="warm"] .diagram-white-frame {
+  background-color: #FFFFFF !important;
+  color: #14151A !important;
 }
 
 html[data-theme="warm"] .math-content img {
-  filter: sepia(0.08) contrast(0.98);
+  filter: none;
 }
 
 /* Dark Mode (crisp slate-navy for late-night mocks & reviews) */

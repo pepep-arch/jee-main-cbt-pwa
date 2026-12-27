@@ -1,8 +1,9 @@
-import type { FourthStatKind, SrsDailyLimit, UserPreferences } from '../types/exam';
+import type { FourthStatKind, SrsDailyLimit, SrsScope, UserPreferences } from '../types/exam';
 
 const PREFS_STORAGE_KEY = 'jee_cbt_user_prefs_v1';
 
 export const SRS_DAILY_LIMIT_OPTIONS: readonly SrsDailyLimit[] = [10, 20, 30, 'all'] as const;
+export const SRS_SCOPE_OPTIONS: readonly SrsScope[] = ['starred', 'all'] as const;
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   displayName: 'Student',
@@ -21,6 +22,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   softPacingAlertEnabled: true,
   mistakeSrsEnabled: false,
   srsDailyLimit: 20,
+  srsScope: 'starred',
   srsIntroDismissed: false,
   themeMode: 'light',
   hasCompletedOnboarding: false,
@@ -185,6 +187,7 @@ export function loadUserPreferences(): UserPreferences {
         parsed.srsDailyLimit === 'all'
           ? parsed.srsDailyLimit
           : 20,
+      srsScope: parsed.srsScope === 'all' ? 'all' : 'starred',
       srsIntroDismissed: Boolean(parsed.srsIntroDismissed),
       themeMode:
         parsed.themeMode === 'dark' ||

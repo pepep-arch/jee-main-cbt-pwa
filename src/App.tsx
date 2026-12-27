@@ -124,6 +124,7 @@ import { Dashboard } from './components/Dashboard';
 import { InstructionsScreen, type LaunchTimerConfig } from './components/InstructionsScreen';
 import { ExamInterface } from './components/ExamInterface';
 import { AttemptReview } from './components/AttemptReview';
+import { OfflineAttemptReview } from './components/OfflineAttemptReview';
 import { BugReportModal } from './components/BugReportModal';
 import type { ImportActionResult } from './components/ImportFilesModal';
 import { OpeningSplashDemo } from './components/OpeningSplashDemo';
@@ -134,7 +135,8 @@ type AppView =
   | { name: 'dashboard' }
   | { name: 'instructions'; paper: TestPaper }
   | { name: 'exam'; paper: TestPaper; session: InProgressExam }
-  | { name: 'review'; attemptId: string };
+  | { name: 'review'; attemptId: string }
+  | { name: 'offline_review'; offlineId: string };
 
 function downloadJsonFile(filename: string, payload: unknown) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -311,7 +313,7 @@ export default function App() {
       if (metaTheme) {
         metaTheme.setAttribute(
           'content',
-          resolved === 'dark' ? '#0B1120' : resolved === 'warm' ? '#F6EFE2' : '#2563EB'
+          resolved === 'dark' ? '#0B1120' : resolved === 'warm' ? '#F3F2ED' : '#2563EB'
         );
       }
     };
@@ -350,7 +352,11 @@ export default function App() {
       typeof window !== 'undefined'
         ? (window.history.state as { jeeCbtView?: string } | null)
         : null;
-    if (cur?.jeeCbtView === 'instructions' || cur?.jeeCbtView === 'review') {
+    if (
+      cur?.jeeCbtView === 'instructions' ||
+      cur?.jeeCbtView === 'review' ||
+      cur?.jeeCbtView === 'offline_review'
+    ) {
       window.history.back();
     } else {
       setView({ name: 'dashboard' });
@@ -377,7 +383,11 @@ export default function App() {
         typeof window !== 'undefined'
           ? (window.history.state as { jeeCbtView?: string } | null)
           : null;
-      if (currentView.name === 'instructions' || currentView.name === 'review') {
+      if (
+        currentView.name === 'instructions' ||
+        currentView.name === 'review' ||
+        currentView.name === 'offline_review'
+      ) {
         const nextView: AppView = { name: 'dashboard' };
         viewRef.current = nextView;
         setView(nextView);
@@ -416,9 +426,19 @@ export default function App() {
     };
   }, []);
 
-  const activeReviewId = view.name === 'review' ? view.attemptId : '';
+  const activeReviewId =
+    view.name === 'review'
+      ? view.attemptId
+      : view.name === 'offline_review'
+        ? view.offlineId
+        : '';
   useEffect(() => {
-    if (view.name === 'dashboard' || view.name === 'instructions' || view.name === 'review') {
+    if (
+      view.name === 'dashboard' ||
+      view.name === 'instructions' ||
+      view.name === 'review' ||
+      view.name === 'offline_review'
+    ) {
       window.scrollTo(0, 0);
     }
   }, [view.name, activeReviewId]);
@@ -1985,6 +2005,10 @@ export default function App() {
             syncHistory('push', 'review', att.attemptId);
             setView({ name: 'review', attemptId: att.attemptId });
           }}
+          onReviewOffline={(off) => {
+            syncHistory('push', 'offline_review', off.id);
+            setView({ name: 'offline_review', offlineId: off.id });
+          }}
           onExportAttemptResult={handleExportAttemptResult}
           onImportAnalysisForAttempt={handleImportAnalysis}
           onDeleteAttempt={handleDeleteAttempt}
@@ -2066,6 +2090,33 @@ export default function App() {
             onOpenBugReport={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
             feedbackMessage={feedback}
             onDismissFeedback={() => setFeedback(null)}
+          />
+        );
+      })()}
+
+      {view.name === 'offline_review' && (() => {
+        const activeOffline = offlineAnalyses.find((o) => o.id === view.offlineId);
+        if (!activeOffline) {
+          return (
+            <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F7FC] p-6">
+              <p className="text-sm font-semibold text-slate-700">Offline test record not found.</p>
+              <button
+                type="button"
+                onClick={navigateBackToDashboard}
+                className="mt-3 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white"
+              >
+                Return to Dashboard
+              </button>
+            </div>
+          );
+        }
+        return (
+          <OfflineAttemptReview
+            key={activeOffline.id}
+            offline={activeOffline}
+            mistakeMeta={mistakeMeta}
+            onSaveMistakeMeta={handleSaveMistakeMeta}
+            onBackToDashboard={navigateBackToDashboard}
           />
         );
       })()}

@@ -1005,7 +1005,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   }}
                   className={`min-h-[42px] shrink-0 rounded-full px-5 py-2 text-sm font-semibold transition-all tabular-nums ${
                     active
-                      ? 'bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.5)]'
+                      ? 'paper-btn-obsidian bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.5)]'
                       : 'bg-[#EEF2F8] text-[#334155] hover:bg-[#E2E8F0]'
                   }`}
                 >
@@ -1199,7 +1199,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                             onStartPaper(entry.paper);
                           }
                         }}
-                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
+                        className="paper-btn-obsidian inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
                       >
                         {loadingPublicPaperId === entry.id ? (
                           <>
@@ -1374,7 +1374,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                       type="button"
                       disabled={isLoading}
                       onClick={() => onStartPublicPaper?.(entry)}
-                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
+                      className="paper-btn-obsidian inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
                     >
                       {isLoading ? (
                         <>
@@ -1735,7 +1735,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onStartPaper(paper)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+                    className="paper-btn-obsidian inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
                   >
                     Start Test
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />

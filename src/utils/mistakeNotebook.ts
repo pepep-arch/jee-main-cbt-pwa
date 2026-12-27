@@ -8,6 +8,7 @@ import type {
   OfflineTestAnalysis,
   Question,
   QuestionResultStatus,
+  SrsScope,
   TestPaper,
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
@@ -57,6 +58,7 @@ export interface MistakeFilterOptions {
   topic?: string;
   reasonTag?: MistakeReasonTag | 'All';
   dueOnly?: boolean;
+  srsScope?: SrsScope;
   nowMs?: number;
   search?: string;
   hideMastered?: boolean;
@@ -195,6 +197,16 @@ export function isDueForSrs(
     item.latestStatus === 'unattempted' ||
     item.latestStatus === 'partial'
   );
+}
+
+/**
+ * Restricts the Smart Retry candidate pool to starred questions only when `scope === 'starred'`.
+ */
+export function filterItemsBySrsScope(
+  items: MistakeNotebookItem[],
+  scope: SrsScope = 'all'
+): MistakeNotebookItem[] {
+  return scope === 'starred' ? items.filter((i) => i.bookmarked) : items;
 }
 
 export const SRS_INITIAL_EASE_FACTOR = 2.2;
@@ -837,21 +849,12 @@ export function buildMistakeNotebook(
       const savedMeta = metaMap.get(metaId);
       const isMiss =
         oq.status === 'wrong' || oq.status === 'unattempted' || oq.status === 'partial';
-      const hasMeta = Boolean(
-        oq.bookmarked ||
-          oq.toRevise ||
-          oq.remark?.trim() ||
-          oq.reasonTag ||
-          (savedMeta &&
-            (savedMeta.bookmarked ||
-              savedMeta.mastered ||
-              savedMeta.note.trim().length > 0 ||
-              Boolean(savedMeta.remark?.trim()) ||
-              Boolean(savedMeta.reasonTag)))
-      );
+      const effectiveBookmarked = savedMeta ? Boolean(savedMeta.bookmarked) : Boolean(oq.bookmarked);
 
       if (!map.has(metaId)) {
-        if (!isMiss && !hasMeta) continue;
+        // Offline JSONs may include all 75 questions for full review; keep correct questions out of Mistakes unless starred.
+        if (oq.status === 'correct' && !effectiveBookmarked) continue;
+        if (!isMiss && !effectiveBookmarked) continue;
         const qObj = offlineQuestionToQuestion(oq, off.title, idx);
         map.set(metaId, {
           metaId,
@@ -1134,7 +1137,8 @@ export function computeReasonMarksCost(items: MistakeNotebookItem[]): MistakeRea
  */
 export function groupMistakesBySubjectChapter(
   items: MistakeNotebookItem[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  srsScope: SrsScope = 'all'
 ): MistakeSubjectGroup[] {
   const subjectOrder = new Map<string, number>([
     ['physics', 0],
@@ -1175,7 +1179,9 @@ export function groupMistakesBySubjectChapter(
       const leftCount = chapItems.filter(
         (i) => !i.mastered && i.latestStatus === 'unattempted'
       ).length;
-      const dueCount = chapItems.filter((i) => isDueForSrs(i, nowMs)).length;
+      const dueCount = chapItems.filter(
+        (i) => (srsScope !== 'starred' || i.bookmarked) && isDueForSrs(i, nowMs)
+      ).length;
       const bookmarkedCount = chapItems.filter((i) => i.bookmarked).length;
 
       chapters.push({
@@ -1232,6 +1238,7 @@ export function filterMistakeItems(
   const topic = filters.topic ?? 'All';
   const reasonTag = filters.reasonTag ?? 'All';
   const dueOnly = Boolean(filters.dueOnly);
+  const srsScope = filters.srsScope ?? 'all';
   const nowMs = filters.nowMs ?? Date.now();
   const query = (filters.search ?? '').trim().toLowerCase();
 
@@ -1249,7 +1256,10 @@ export function filterMistakeItems(
     if (chapter !== 'All' && item.chapter !== chapter) return false;
     if (topic !== 'All' && item.topic !== topic) return false;
     if (reasonTag !== 'All' && item.reasonTag !== reasonTag) return false;
-    if (dueOnly && !isDueForSrs(item, nowMs)) return false;
+    if (dueOnly) {
+      if (srsScope === 'starred' && !item.bookmarked) return false;
+      if (!isDueForSrs(item, nowMs)) return false;
+    }
 
     if (query) {
       const hay = [

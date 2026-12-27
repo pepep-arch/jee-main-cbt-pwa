@@ -211,7 +211,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
 
               {points.length > 1 && (
                 <>
-                  <path d={scorePath} fill="none" stroke="#2563EB" strokeWidth="2.5" strokeLinecap="round" />
+                  <path d={scorePath} fill="none" stroke="#2563EB" strokeWidth="2.5" strokeLinecap="round" className="trend-score-line" />
                   <path d={accPath} fill="none" stroke="#10B981" strokeWidth="2.5" strokeLinecap="round" />
                 </>
               )}
@@ -237,7 +237,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                     tabIndex={0}
                   >
                     <circle cx={x} cy={scoreY} r="7" className="trend-dot-halo" />
-                    <circle cx={x} cy={scoreY} r="4.5" fill="#2563EB" />
+                    <circle cx={x} cy={scoreY} r="4.5" fill="#2563EB" className="trend-score-dot" />
                     <circle cx={x} cy={accY} r="6.5" className="trend-dot-halo" />
                     <circle cx={x} cy={accY} r="4.25" fill="#10B981" />
                     {isSingle && (() => {
@@ -279,7 +279,7 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
                             fill="#2563EB"
                             strokeWidth="4"
                             paintOrder="stroke"
-                            className="trend-label-halo font-sans"
+                            className="trend-label-halo trend-score-label font-sans"
                           >
                             {scoreText}
                           </text>

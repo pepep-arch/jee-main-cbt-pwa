@@ -7,10 +7,10 @@ import {
   ChevronRight,
   Cloud,
   CloudCog,
-  Coffee,
   Database,
   Download,
   FileJson2,
+  FileText,
   Loader2,
   LogOut,
   Mail,
@@ -442,24 +442,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       {/* User Summary Header Card */}
-      <section className="app-card flex items-center gap-4 rounded-3xl p-5">
-        <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#E6EEFE] font-display text-2xl font-bold text-[#2563EB]">
+      <section className="app-card paper-hero-dark flex items-center gap-4 rounded-3xl p-5">
+        <div className="paper-avatar-indigo flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#E6EEFE] font-display text-2xl font-bold text-[#2563EB]">
           {getAvatarInitial(prefs.displayName)}
         </div>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="truncate font-display text-xl font-bold text-[#0F172A]">
+            <h2 className="paper-hero-title truncate font-display text-xl font-bold text-[#0F172A]">
               Hi, {prefs.displayName}
             </h2>
             <button
               type="button"
               onClick={openEditProfile}
-              className="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#EFF6FF]"
+              className="paper-hero-ghost-btn shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#EFF6FF]"
             >
               Edit
             </button>
           </div>
-          <p className="truncate text-xs text-[#64748B]">
+          <p className="paper-hero-sub truncate text-xs text-[#64748B]">
             @{prefs.username}
             {authUser?.email || prefs.email
               ? ` · ${authUser?.email || prefs.email}`
@@ -467,7 +467,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </p>
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[11px] font-semibold ${
+              className={`paper-hero-badge inline-flex items-center gap-1.5 rounded-full px-3 py-0.5 text-[11px] font-semibold ${
                 isSignedIn && prefs.storageMode === 'cloud'
                   ? 'bg-[#ECFDF5] text-[#059669]'
                   : 'bg-[#EEF2F8] text-[#475569]'
@@ -625,7 +625,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <section className="app-card rounded-3xl p-5 space-y-4">
         <h2 className="font-display text-base font-bold text-[#0F172A]">Exam Experience</h2>
 
-        {/* Display Theme Switcher (Light | Dark | Warm | System) */}
+        {/* Display Theme Switcher (Light | Dark | Paper | System) */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-[#0F172A]">Display Theme</span>
@@ -633,7 +633,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {prefs.themeMode === 'dark'
                 ? 'Dark Mode'
                 : prefs.themeMode === 'warm'
-                  ? 'Warm Mode'
+                  ? 'Paper Mode'
                   : prefs.themeMode === 'system'
                     ? 'Matches Device'
                     : 'Light Mode'}
@@ -648,7 +648,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               [
                 { id: 'light', label: 'Light', Icon: Sun },
                 { id: 'dark', label: 'Dark', Icon: Moon },
-                { id: 'warm', label: 'Warm', Icon: Coffee },
+                { id: 'warm', label: 'Paper', Icon: FileText },
                 { id: 'system', label: 'System', Icon: Monitor },
               ] as Array<{ id: ThemeMode; label: string; Icon: React.ComponentType<{ className?: string }> }>
             ).map(({ id, label, Icon }) => {
@@ -660,7 +660,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   aria-pressed={active}
                   onClick={() => onUpdatePrefs({ themeMode: id })}
                   className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-all ${
-                    active ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
+                    active ? 'paper-theme-active bg-white text-[#2563EB] shadow-2xs' : 'text-[#64748B] hover:text-[#0F172A]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" aria-hidden="true" />

@@ -26,6 +26,7 @@ import type {
   MistakeSrsRating,
   OfflineTestAnalysis,
   SrsDailyLimit,
+  SrsScope,
   TestPaper,
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
@@ -39,6 +40,7 @@ import {
   computeReasonBreakdown,
   computeReasonMarksCost,
   computeWeeklyMistakeReasonTrend,
+  filterItemsBySrsScope,
   filterMistakeItems,
   formatSrsIntervalLabel,
   groupMistakesBySubjectChapter,
@@ -65,6 +67,8 @@ interface MistakeNotebookProps {
   onToggleSrs?: (enabled: boolean) => void;
   srsDailyLimit?: SrsDailyLimit;
   onChangeSrsDailyLimit?: (limit: SrsDailyLimit) => void;
+  srsScope?: SrsScope;
+  onChangeSrsScope?: (scope: SrsScope) => void;
   srsIntroDismissed?: boolean;
   onDismissSrsIntro?: (dismissed: boolean) => void;
   targetExamDate?: string;
@@ -155,6 +159,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   onToggleSrs,
   srsDailyLimit = 20,
   onChangeSrsDailyLimit,
+  srsScope = 'starred',
+  onChangeSrsScope,
   srsIntroDismissed = false,
   onDismissSrsIntro,
   targetExamDate,
@@ -201,12 +207,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
-  // Smart Retry intro confirmation modal
+  // Smart Retry intro confirmation & scope choice modals
   const [srsIntroOpen, setSrsIntroOpen] = useState(false);
+  const [srsScopeModalOpen, setSrsScopeModalOpen] = useState(false);
+  const [srsScopeDraft, setSrsScopeDraft] = useState<SrsScope>(srsScope);
   const [srsIntroPendingEnable, setSrsIntroPendingEnable] = useState(false);
   const [srsDontShowAgain, setSrsDontShowAgain] = useState(false);
   const [srsMasteredToast, setSrsMasteredToast] = useState<string | null>(null);
-  useBodyScrollLock(srsIntroOpen);
+  useBodyScrollLock(srsIntroOpen || srsScopeModalOpen);
 
   // Interactive SRS Retry modal
   const [srsSession, setSrsSession] = useState<SrsSessionState | null>(null);
@@ -283,6 +291,21 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     };
   }, [srsIntroOpen]);
 
+  useEffect(() => {
+    if (!srsScopeModalOpen) return;
+    const unregister = registerOverlayBackHandler('srs-scope-modal', () =>
+      setSrsScopeModalOpen(false)
+    );
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSrsScopeModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [srsScopeModalOpen]);
+
   const [dayTick, setDayTick] = useState(0);
 
   useEffect(() => {
@@ -353,9 +376,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     );
   }, [allItems, notesItems, viewMode]);
 
+  const srsPoolItems = useMemo(
+    () => filterItemsBySrsScope(allItems, srsScope),
+    [allItems, srsScope]
+  );
+
   const allDueItems = useMemo(
-    () => allItems.filter((i) => isDueForSrs(i, nowMs)),
-    [allItems, nowMs]
+    () => srsPoolItems.filter((i) => isDueForSrs(i, nowMs)),
+    [srsPoolItems, nowMs]
   );
 
   useEffect(() => {
@@ -384,8 +412,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   }, [autoStartDailyRetryNonce, allItems, dailyRetryGoal, onConsumeDailyRetryNonce]);
 
   const dueQueueItems = useMemo(
-    () => sortAndCapDueQueue(allItems, srsDailyLimit, nowMs),
-    [allItems, srsDailyLimit, nowMs]
+    () => sortAndCapDueQueue(srsPoolItems, srsDailyLimit, nowMs),
+    [srsPoolItems, srsDailyLimit, nowMs]
   );
 
   const subjectOrder = useMemo(() => {
@@ -402,6 +430,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       chapter: chapterFilter,
       reasonTag: reasonFilter,
       dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
+      srsScope: srsEnabled && viewMode === 'mistakes' && dueOnly ? srsScope : undefined,
       nowMs,
       search,
       hideMastered: viewMode === 'mistakes' ? hideMastered : false,
@@ -417,7 +446,20 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       return a[0].localeCompare(b[0]);
     });
     return { total: filteredForCounts.length, entries };
-  }, [modeScopedItems, viewMode, statusFilter, chapterFilter, reasonFilter, srsEnabled, dueOnly, nowMs, search, hideMastered, subjectOrder]);
+  }, [
+    modeScopedItems,
+    viewMode,
+    statusFilter,
+    chapterFilter,
+    reasonFilter,
+    srsEnabled,
+    dueOnly,
+    srsScope,
+    nowMs,
+    search,
+    hideMastered,
+    subjectOrder,
+  ]);
 
   const allSubjects = useMemo(() => {
     const set = new Set<string>();
@@ -435,6 +477,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         chapter: chapterFilter,
         reasonTag: reasonFilter,
         dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
+        srsScope: srsEnabled && viewMode === 'mistakes' && dueOnly ? srsScope : undefined,
         nowMs,
         search,
         hideMastered: viewMode === 'mistakes' ? hideMastered : false,
@@ -448,6 +491,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       reasonFilter,
       srsEnabled,
       dueOnly,
+      srsScope,
       nowMs,
       search,
       hideMastered,
@@ -455,8 +499,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   );
 
   const subjectGroups = useMemo(
-    () => groupMistakesBySubjectChapter(filteredItems, nowMs),
-    [filteredItems, nowMs]
+    () => groupMistakesBySubjectChapter(filteredItems, nowMs, srsScope),
+    [filteredItems, nowMs, srsScope]
   );
 
   // Chapters stay collapsed by default for crisp 60fps scrolling (UI-05).
@@ -643,8 +687,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       onToggleSrs(false);
       return;
     }
+    setSrsScopeDraft(srsScope);
     if (srsIntroDismissed) {
-      onToggleSrs(true);
+      setSrsScopeModalOpen(true);
       return;
     }
     setSrsIntroPendingEnable(true);
@@ -653,6 +698,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   };
 
   const handleOpenSrsInfo = () => {
+    setSrsScopeDraft(srsScope);
     setSrsIntroPendingEnable(!srsEnabled);
     setSrsDontShowAgain(srsIntroDismissed);
     setSrsIntroOpen(true);
@@ -662,10 +708,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     if (srsDontShowAgain) {
       onDismissSrsIntro?.(true);
     }
+    onChangeSrsScope?.(srsScopeDraft);
     if (onToggleSrs && !srsEnabled) {
       onToggleSrs(true);
     }
     setSrsIntroOpen(false);
+    setSrsScopeModalOpen(false);
     setSrsIntroPendingEnable(false);
   };
 
@@ -1059,35 +1107,82 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               </div>
             </div>
 
-            {onChangeSrsDailyLimit && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DBEAFE] pt-2.5">
-                <span className="text-[11px] font-semibold text-[#475569]">
-                  Daily Smart Retry limit:
-                </span>
-                <div
-                  className="inline-flex items-center gap-1 rounded-xl bg-white p-0.5 border border-[#DCE5F2]"
-                  role="group"
-                  aria-label="Daily Smart Retry review limit"
-                >
-                  {SRS_DAILY_LIMIT_OPTIONS.map((limitOpt) => {
-                    const active = srsDailyLimit === limitOpt;
-                    return (
+            {srsScope === 'starred' && allDueItems.length === 0 && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                No starred questions due right now. Star questions you want in Smart Retry, or
+                switch to All Mistakes.
+              </p>
+            )}
+
+            {(onChangeSrsScope || onChangeSrsDailyLimit) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DBEAFE] pt-2.5">
+                {onChangeSrsScope && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-[#475569]">Review scope:</span>
+                    <div
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5F2] bg-white p-0.5"
+                      role="group"
+                      aria-label="Smart Retry question scope"
+                    >
                       <button
-                        key={String(limitOpt)}
                         type="button"
-                        aria-pressed={active}
-                        onClick={() => onChangeSrsDailyLimit(limitOpt)}
-                        className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold transition-colors ${
-                          active
+                        aria-pressed={srsScope === 'starred'}
+                        onClick={() => onChangeSrsScope('starred')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          srsScope === 'starred'
                             ? 'bg-[#2563EB] text-white'
                             : 'text-[#475569] hover:bg-[#EFF6FF] hover:text-[#1E3A8A]'
                         }`}
                       >
-                        {limitOpt === 'all' ? 'All' : limitOpt}
+                        Starred Only
                       </button>
-                    );
-                  })}
-                </div>
+                      <button
+                        type="button"
+                        aria-pressed={srsScope === 'all'}
+                        onClick={() => onChangeSrsScope('all')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          srsScope === 'all'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'text-[#475569] hover:bg-[#EFF6FF] hover:text-[#1E3A8A]'
+                        }`}
+                      >
+                        All Mistakes
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onChangeSrsDailyLimit && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-[#475569]">
+                      Daily Smart Retry limit:
+                    </span>
+                    <div
+                      className="inline-flex items-center gap-1 rounded-xl bg-white p-0.5 border border-[#DCE5F2]"
+                      role="group"
+                      aria-label="Daily Smart Retry review limit"
+                    >
+                      {SRS_DAILY_LIMIT_OPTIONS.map((limitOpt) => {
+                        const active = srsDailyLimit === limitOpt;
+                        return (
+                          <button
+                            key={String(limitOpt)}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangeSrsDailyLimit(limitOpt)}
+                            className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold transition-colors ${
+                              active
+                                ? 'bg-[#2563EB] text-white'
+                                : 'text-[#475569] hover:bg-[#EFF6FF] hover:text-[#1E3A8A]'
+                            }`}
+                          >
+                            {limitOpt === 'all' ? 'All' : limitOpt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2638,6 +2733,63 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                   </li>
                 </ul>
 
+                {!srsEnabled && (
+                  <div className="space-y-2 border-t border-[#EEF2F8] pt-3.5">
+                    <p className="text-xs font-bold text-[#0F172A]">
+                      What should Smart Retry review?
+                    </p>
+                    <div className="space-y-2" role="radiogroup" aria-label="Smart Retry review scope">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={srsScopeDraft === 'starred'}
+                        onClick={() => setSrsScopeDraft('starred')}
+                        className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-3 text-left transition-colors ${
+                          srsScopeDraft === 'starred'
+                            ? 'border-[#2563EB] bg-[#EFF6FF]'
+                            : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#0F172A]">
+                            Starred Questions Only{' '}
+                            <span className="font-semibold text-[#2563EB]">(Recommended)</span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#475569]">
+                            Focus strictly on questions you starred for revision.
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#1E3A8A] border border-[#DCE5F2] tabular-nums">
+                          {summary.bookmarkedCount}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={srsScopeDraft === 'all'}
+                        onClick={() => setSrsScopeDraft('all')}
+                        className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-3 text-left transition-colors ${
+                          srsScopeDraft === 'all'
+                            ? 'border-[#2563EB] bg-[#EFF6FF]'
+                            : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#0F172A]">
+                            All Mistakes &amp; Unattempted
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#475569]">
+                            Review every wrong and unattempted question across tests.
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#1E3A8A] border border-[#DCE5F2] tabular-nums">
+                          {summary.totalActive}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {srsIntroPendingEnable && !srsEnabled && (
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#64748B]">
                     <input
@@ -2646,7 +2798,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       onChange={(e) => setSrsDontShowAgain(e.target.checked)}
                       className="h-3.5 w-3.5 rounded border-[#CBD5E1] accent-[#2563EB]"
                     />
-                    Don&apos;t show again
+                    Don&apos;t show intro tips again
                   </label>
                 )}
               </div>
@@ -2668,6 +2820,115 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     Enable Smart Retry
                   </button>
                 )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Compact Smart Retry Scope Choice Modal (when intro was already dismissed) */}
+      {srsScopeModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[85] flex items-end justify-center bg-[#0F172A]/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="srs-scope-title"
+            onClick={() => setSrsScopeModalOpen(false)}
+          >
+            <div
+              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#EEF2F8] px-5 pt-5 pb-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+                    <RotateCcw className="h-4.5 w-4.5" aria-hidden="true" />
+                  </span>
+                  <h3
+                    id="srs-scope-title"
+                    className="font-display text-base font-bold text-[#0F172A] sm:text-lg"
+                  >
+                    Choose Smart Retry Scope
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSrsScopeModalOpen(false)}
+                  aria-label="Close Smart Retry scope picker"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5 px-5 py-4" role="radiogroup" aria-label="Smart Retry review scope">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={srsScopeDraft === 'starred'}
+                  onClick={() => setSrsScopeDraft('starred')}
+                  className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors ${
+                    srsScopeDraft === 'starred'
+                      ? 'border-[#2563EB] bg-[#EFF6FF]'
+                      : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#0F172A]">
+                      Starred Questions Only{' '}
+                      <span className="text-xs font-semibold text-[#2563EB]">(Recommended)</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#475569]">
+                      Reviews only questions you starred for spaced repetition.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-[#1E3A8A] border border-[#DCE5F2] tabular-nums">
+                    {summary.bookmarkedCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={srsScopeDraft === 'all'}
+                  onClick={() => setSrsScopeDraft('all')}
+                  className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors ${
+                    srsScopeDraft === 'all'
+                      ? 'border-[#2563EB] bg-[#EFF6FF]'
+                      : 'border-[#DCE5F2] bg-white hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#0F172A]">
+                      All Mistakes &amp; Unattempted
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#475569]">
+                      Reviews all wrong and unattempted/unreviewed questions.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-bold text-[#1E3A8A] border border-[#DCE5F2] tabular-nums">
+                    {summary.totalActive}
+                  </span>
+                </button>
+              </div>
+
+              <div className="shrink-0 flex flex-col-reverse gap-2 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSrsScopeModalOpen(false)}
+                  className="min-h-[42px] rounded-2xl border border-[#DCE5F2] bg-white px-4 py-2 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmEnableSrs}
+                  className="min-h-[42px] rounded-2xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] hover:bg-[#1E3A8A]"
+                >
+                  Enable Smart Retry
+                </button>
               </div>
             </div>
           </div>,

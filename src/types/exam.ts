@@ -663,6 +663,8 @@ export type TargetExamType = 'JEE Main' | 'JEE Advanced';
 
 export type SrsDailyLimit = 10 | 20 | 30 | 'all';
 
+export type SrsScope = 'starred' | 'all';
+
 export interface UserPreferences {
   displayName: string;
   username: string;
@@ -680,6 +682,7 @@ export interface UserPreferences {
   softPacingAlertEnabled?: boolean;
   mistakeSrsEnabled?: boolean;
   srsDailyLimit?: SrsDailyLimit;
+  srsScope?: SrsScope;
   srsIntroDismissed?: boolean;
   themeMode?: ThemeMode;
   chapterStatusMap?: Record<string, SyllabusChapterStatus>;

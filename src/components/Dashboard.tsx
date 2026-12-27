@@ -95,7 +95,9 @@ import {
   computeMistakeSummary,
   computeReasonMarksCost,
   countReviewedToday,
+  filterItemsBySrsScope,
   getExamCountdown,
+  isDueForSrs,
 } from '../utils/mistakeNotebook';
 import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
@@ -192,6 +194,7 @@ interface DashboardProps {
   onDiscardInProgress: () => void;
   onDeletePaper: (testId: string) => void;
   onReviewAttempt: (attempt: ExamAttempt) => void;
+  onReviewOffline: (offline: OfflineTestAnalysis) => void;
   onExportAttemptResult: (attempt: ExamAttempt, options?: ResultExportOptions) => void;
   onImportAnalysisForAttempt: (attemptId: string, file: File) => Promise<boolean | void>;
   onDeleteAttempt: (attemptId: string) => void;
@@ -267,6 +270,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDiscardInProgress,
   onDeletePaper,
   onReviewAttempt,
+  onReviewOffline,
   onExportAttemptResult,
   onImportAnalysisForAttempt,
   onDeleteAttempt,
@@ -493,9 +497,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [userPrefs.targetExamDate, userPrefs.targetExam, currentNowMs]
   );
 
-  const mistakeBadgeCount = userPrefs.mistakeSrsEnabled
-    ? mistakeSummary.dueCount
-    : mistakeSummary.totalActive;
+  const mistakeBadgeCount = useMemo(() => {
+    if (!userPrefs.mistakeSrsEnabled) return mistakeSummary.totalActive;
+    const scopedPool = filterItemsBySrsScope(
+      mistakeNotebookItems,
+      userPrefs.srsScope ?? 'starred'
+    );
+    return scopedPool.filter((i) => isDueForSrs(i, currentNowMs)).length;
+  }, [
+    userPrefs.mistakeSrsEnabled,
+    userPrefs.srsScope,
+    mistakeSummary.totalActive,
+    mistakeNotebookItems,
+    currentNowMs,
+  ]);
 
   const bookmarkedCount = mistakeSummary.bookmarkedCount;
 
@@ -2164,7 +2179,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             </p>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {Array.isArray(off.questions) && off.questions.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onReviewOffline(off)}
+                                className="min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+                              >
+                                Review
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setExpandedOfflineId(expanded ? null : off.id)}
@@ -2291,6 +2315,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onToggleSrs={(enabled) => onUpdatePrefs({ mistakeSrsEnabled: enabled })}
               srsDailyLimit={userPrefs.srsDailyLimit ?? 20}
               onChangeSrsDailyLimit={(limit) => onUpdatePrefs({ srsDailyLimit: limit })}
+              srsScope={userPrefs.srsScope ?? 'starred'}
+              onChangeSrsScope={(scope) => onUpdatePrefs({ srsScope: scope })}
               srsIntroDismissed={Boolean(userPrefs.srsIntroDismissed)}
               onDismissSrsIntro={(dismissed) => onUpdatePrefs({ srsIntroDismissed: dismissed })}
               targetExamDate={userPrefs.targetExamDate}

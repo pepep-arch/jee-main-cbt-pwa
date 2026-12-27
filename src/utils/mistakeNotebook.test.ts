@@ -14,6 +14,7 @@ import {
   computeReasonMarksCost,
   computeWeeklyMistakeReasonTrend,
   createInitialSrsState,
+  filterItemsBySrsScope,
   filterMistakeItems,
   getExamCountdown,
   groupMistakesBySubjectChapter,
@@ -802,6 +803,132 @@ test('getExamCountdown rejects impossible calendar dates and computeReasonMarksC
   assert.equal(cost[0].tag, 'Concept Gap');
   assert.equal(cost[0].count, 1);
   assert.equal(cost[0].marksLost, 1);
+});
+
+test('buildMistakeNotebook excludes unbookmarked correct offline questions even with remarks or saved unstar', () => {
+  const offline: OfflineTestAnalysis = {
+    id: 'off-full-1',
+    source: 'offline',
+    title: 'Coaching Full Test',
+    testDate: 1_700_000_000_000,
+    importedAt: 1_700_000_000_000,
+    totalScore: 12,
+    maxMarks: 16,
+    accuracy: 75,
+    subjects: [],
+    chapters: [],
+    topics: [],
+    missedTopics: [],
+    questions: [
+      {
+        questionId: 'oq1',
+        qNo: 1,
+        subject: 'Physics',
+        chapter: 'Kinematics',
+        status: 'correct',
+        selectedAnswer: 'A',
+        correctAnswer: 'A',
+        remark: 'Good shortcut',
+        reasonTag: 'Other',
+      },
+      {
+        questionId: 'oq2',
+        qNo: 2,
+        subject: 'Physics',
+        chapter: 'Kinematics',
+        status: 'correct',
+        selectedAnswer: 'B',
+        correctAnswer: 'B',
+        bookmarked: true,
+      },
+      {
+        questionId: 'oq3',
+        qNo: 3,
+        subject: 'Chemistry',
+        chapter: 'Thermodynamics',
+        status: 'wrong',
+        selectedAnswer: 'C',
+        correctAnswer: 'D',
+      },
+      {
+        questionId: 'oq4',
+        qNo: 4,
+        subject: 'Mathematics',
+        chapter: 'Matrices',
+        status: 'correct',
+        selectedAnswer: 'A',
+        correctAnswer: 'A',
+        bookmarked: true,
+      },
+    ],
+  };
+
+  // User explicitly unstarred oq4 after import
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('off-full-1', 'oq4'),
+      testId: 'off-full-1',
+      questionId: 'oq4',
+      bookmarked: false,
+      mastered: false,
+      note: 'Previously starred',
+      updatedAt: 1_700_000_100_000,
+    },
+  ];
+
+  const items = buildMistakeNotebook([], meta, [offline]);
+  const ids = items.map((i) => i.questionId).sort();
+  assert.deepEqual(ids, ['oq2', 'oq3']);
+});
+
+test('filterItemsBySrsScope and filterMistakeItems strictly scope Smart Retry due items to starred questions', () => {
+  const attempt = makeAttempt('a-scope', 1000, ['wrong', 'unattempted', 'wrong']);
+  const meta: MistakeMeta[] = [
+    {
+      metaId: buildMistakeMetaId('T-01', 'q2'),
+      testId: 'T-01',
+      questionId: 'q2',
+      bookmarked: true,
+      mastered: false,
+      note: '',
+      updatedAt: 2000,
+    },
+  ];
+
+  const items = buildMistakeNotebook([attempt], meta);
+  assert.equal(items.length, 3);
+
+  const starredPool = filterItemsBySrsScope(items, 'starred');
+  assert.deepEqual(
+    starredPool.map((i) => i.questionId),
+    ['q2']
+  );
+
+  const allPool = filterItemsBySrsScope(items, 'all');
+  assert.equal(allPool.length, 3);
+
+  const starredDueQueue = sortAndCapDueQueue(starredPool, 20, 5000);
+  assert.deepEqual(
+    starredDueQueue.map((i) => i.questionId),
+    ['q2']
+  );
+
+  const filteredDueStarred = filterMistakeItems(items, {
+    dueOnly: true,
+    srsScope: 'starred',
+    nowMs: 5000,
+  });
+  assert.deepEqual(
+    filteredDueStarred.map((i) => i.questionId),
+    ['q2']
+  );
+
+  const filteredDueAll = filterMistakeItems(items, {
+    dueOnly: true,
+    srsScope: 'all',
+    nowMs: 5000,
+  });
+  assert.equal(filteredDueAll.length, 3);
 });
 
 
