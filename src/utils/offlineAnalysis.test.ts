@@ -124,3 +124,76 @@ test('extractMetaPatchesFromOfflineAnalysis and extractMetaPatchesFromAttemptAna
   assert.equal(attemptPatches[0].bookmarked, true);
 });
 
+test('buildCombinedSubjectBreakdown splits a Physics + Chemistry partial attempt cleanly without creating a combined bucket or Mathematics entry', () => {
+  const partialAttempt = {
+    attemptId: 'ATT-PC-1',
+    testId: 'T-PC',
+    paperTitle: 'Full Mock (Partial PC)',
+    startedAt: Date.parse('2026-12-20T10:00:00Z'),
+    submittedAt: Date.parse('2026-12-20T12:00:00Z'),
+    totalScore: 140,
+    maxMarks: 200,
+    accuracy: 80,
+    totalCorrect: 36,
+    totalWrong: 4,
+    totalUnattempted: 10,
+    totalTimeSeconds: 7000,
+    strictMode: false,
+    isPartialSubjectAttempt: true,
+    attemptedSubjects: ['Physics', 'Chemistry'],
+    includeInOverallAnalysis: false,
+    includeInSubjectAnalysis: true,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+    focusExitCount: 0,
+    focusExitEvents: [],
+    subjectStats: [
+      {
+        subject: 'phy',
+        score: 72,
+        maxMarks: 100,
+        correct: 19,
+        wrong: 4,
+        unattempted: 2,
+        accuracy: 82.6,
+        activeTimeSeconds: 3600,
+      },
+      {
+        subject: 'chem',
+        score: 68,
+        maxMarks: 100,
+        correct: 17,
+        wrong: 0,
+        unattempted: 8,
+        accuracy: 100,
+        activeTimeSeconds: 3400,
+      },
+    ],
+    questionTelemetry: [],
+    paperSnapshot: {
+      testId: 'T-PC',
+      title: 'Full Mock (Partial PC)',
+      durationMinutes: 120,
+      subjects: ['Physics', 'Chemistry'],
+      markingScheme: { mcq: { correct: 4, wrong: -1 }, numerical: { correct: 4, wrong: 0 } },
+      questions: [],
+      importedAt: 0,
+      totalMarks: 200,
+      mcqCount: 0,
+      numericalCount: 0,
+    },
+  } as ExamAttempt;
+
+  const breakdown = buildCombinedSubjectBreakdown([partialAttempt], []);
+  assert.deepEqual(
+    breakdown.map((b) => b.subject).sort(),
+    ['Chemistry', 'Physics']
+  );
+  const phys = breakdown.find((b) => b.subject === 'Physics');
+  const chem = breakdown.find((b) => b.subject === 'Chemistry');
+  assert.equal(phys?.score, 72);
+  assert.equal(chem?.score, 68);
+  assert.equal(breakdown.find((b) => b.subject === 'Mathematics'), undefined);
+});
+
+

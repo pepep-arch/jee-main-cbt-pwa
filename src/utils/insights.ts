@@ -1,4 +1,5 @@
 import type { ExamAttempt, QuestionResultStatus } from '../types/exam';
+import { isStandard300MarkExam } from './scoring';
 
 export const DEFAULT_TIME_SINK_THRESHOLD_SEC = 150;
 
@@ -57,11 +58,39 @@ export function splitStringIntoChunks(text: string, chunkChars: number): string[
 }
 
 /**
- * Excludes casual/demo/drill runs where `includeInAnalysis === false`.
+ * Excludes casual/demo/drill runs where `includeInAnalysis === false` (legacy helper).
  * Missing/undefined defaults to `true` for 100% backward compatibility.
  */
 export function filterAttemptsForAnalysis(attempts: ExamAttempt[]): ExamAttempt[] {
-  return attempts.filter((attempt) => attempt.includeInAnalysis !== false);
+  return filterAttemptsForSubjectAnalysis(attempts);
+}
+
+/**
+ * Returns attempts included in Subject-wise, Chapter/Topic-wise, Syllabus & Mistake analytics.
+ * Includes partial-subject and non-300-mark tests unless explicitly turned OFF.
+ */
+export function filterAttemptsForSubjectAnalysis(attempts: ExamAttempt[]): ExamAttempt[] {
+  return attempts.filter((attempt) => {
+    if (attempt.includeInSubjectAnalysis !== undefined) {
+      return attempt.includeInSubjectAnalysis;
+    }
+    return attempt.includeInAnalysis !== false;
+  });
+}
+
+/**
+ * Returns attempts included in Overall 300-mark KPIs, averages, trends, and percentile stats.
+ * Strictly excludes partial-subject attempts and non-300-mark exams.
+ */
+export function filterAttemptsForOverallAnalysis(attempts: ExamAttempt[]): ExamAttempt[] {
+  return attempts.filter((attempt) => {
+    if (attempt.isPartialSubjectAttempt) return false;
+    if (!isStandard300MarkExam(attempt)) return false;
+    if (attempt.includeInOverallAnalysis !== undefined) {
+      return attempt.includeInOverallAnalysis;
+    }
+    return attempt.includeInAnalysis !== false;
+  });
 }
 
 function canonicalInsightSubject(raw: string): string {

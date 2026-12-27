@@ -54,11 +54,13 @@ import {
   type ResultExportOptions,
   MISC_TEST_CATEGORY_LABEL,
   computeRemainingSeconds,
-  filterStandard300MarkAttempts,
   filterStandard300MarkOffline,
   formatCountdown,
+  ATTEMPT_CATEGORY_LABELS,
   formatDurationShort,
+  formatPartialAttemptBadge,
   isStandard300MarkExam,
+  resolveAttemptCategory,
 } from '../utils/scoring';
 import {
   FOURTH_STAT_META,
@@ -81,7 +83,8 @@ import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
   computeSubjectOrderInsights,
   computeTimeSinkTraps,
-  filterAttemptsForAnalysis,
+  filterAttemptsForOverallAnalysis,
+  filterAttemptsForSubjectAnalysis,
 } from '../utils/insights';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
@@ -308,6 +311,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [subjectViewInitial, setSubjectViewInitial] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'cbt' | 'offline'>('all');
+  const [historyCategoryFilter, setHistoryCategoryFilter] = useState<
+    'all' | 'gtm' | 'pyq' | 'misc'
+  >('all');
+  const [historyGtmSubFilter, setHistoryGtmSubFilter] = useState<
+    'all' | 'gtm_official' | 'gtm_igtm'
+  >('all');
   const [dailyRetryNonce, setDailyRetryNonce] = useState(0);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
@@ -336,7 +345,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [testsMenuOpen]);
 
   const analysisAttempts = useMemo(
-    () => filterAttemptsForAnalysis(attempts),
+    () => filterAttemptsForSubjectAnalysis(attempts),
     [attempts]
   );
 
@@ -348,9 +357,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const windowedAttempts = windowed.attempts;
   const windowedOffline = windowed.offlineAnalyses;
 
-  // Overall 300-mark analysis strictly excludes non-300-mark Miscellaneous / Chapterwise exams
+  // Overall 300-mark analysis strictly excludes partial-subject and non-300-mark exams
   const overallAttempts = useMemo(
-    () => filterStandard300MarkAttempts(windowedAttempts),
+    () => filterAttemptsForOverallAnalysis(windowedAttempts),
     [windowedAttempts]
   );
   const overallOffline = useMemo(
@@ -531,18 +540,41 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const combinedHistory = useMemo(() => {
+    const matchesCategory = (cat: 'gtm_official' | 'gtm_igtm' | 'pyq' | 'misc') => {
+      if (historyCategoryFilter === 'all') return true;
+      if (historyCategoryFilter === 'gtm') {
+        if (historyGtmSubFilter === 'all') {
+          return cat === 'gtm_official' || cat === 'gtm_igtm';
+        }
+        return cat === historyGtmSubFilter;
+      }
+      return cat === historyCategoryFilter;
+    };
+
     const items: Array<
       | { kind: 'cbt'; sortTs: number; attempt: ExamAttempt }
       | { kind: 'offline'; sortTs: number; offline: OfflineTestAnalysis }
     > = [];
     if (historyFilter === 'all' || historyFilter === 'cbt') {
-      for (const a of attempts) items.push({ kind: 'cbt', sortTs: a.submittedAt, attempt: a });
+      for (const a of attempts) {
+        const cat = resolveAttemptCategory(a);
+        if (matchesCategory(cat)) {
+          items.push({ kind: 'cbt', sortTs: a.submittedAt, attempt: a });
+        }
+      }
     }
     if (historyFilter === 'all' || historyFilter === 'offline') {
-      for (const o of offlineAnalyses) items.push({ kind: 'offline', sortTs: o.testDate, offline: o });
+      for (const o of offlineAnalyses) {
+        const cat = !isStandard300MarkExam(o)
+          ? 'misc'
+          : resolveAttemptCategory({ paperTitle: o.title, maxMarks: o.maxMarks });
+        if (matchesCategory(cat)) {
+          items.push({ kind: 'offline', sortTs: o.testDate, offline: o });
+        }
+      }
     }
     return items.sort((a, b) => b.sortTs - a.sortTs);
-  }, [attempts, offlineAnalyses, historyFilter]);
+  }, [attempts, offlineAnalyses, historyFilter, historyCategoryFilter, historyGtmSubFilter]);
 
   const readSet = useMemo(() => new Set(userPrefs.readNotificationIds), [userPrefs.readNotificationIds]);
   const unreadCount = notifications.filter((n) => !readSet.has(n.id)).length;
@@ -1894,6 +1926,78 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
+              {/* Exam History Category Filter (Dashboard only) */}
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Filter exam history by category"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-0.5 text-[11px] font-semibold"
+                >
+                  {(
+                    [
+                      { key: 'all', label: 'All Categories' },
+                      { key: 'gtm', label: 'GTMs' },
+                      { key: 'pyq', label: 'PYQs' },
+                      { key: 'misc', label: 'Misc / Subject-wise' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = historyCategoryFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setHistoryCategoryFilter(opt.key);
+                          if (opt.key !== 'gtm') setHistoryGtmSubFilter('all');
+                        }}
+                        className={`min-h-[30px] rounded-full px-2.5 transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#1E3A8A] text-white'
+                            : 'text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {historyCategoryFilter === 'gtm' && (
+                  <div
+                    role="tablist"
+                    aria-label="Filter GTMs by sub-category"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] p-0.5 text-[11px] font-semibold"
+                  >
+                    {(
+                      [
+                        { key: 'all', label: 'All GTMs' },
+                        { key: 'gtm_official', label: 'Official' },
+                        { key: 'gtm_igtm', label: 'IGTMs' },
+                      ] as const
+                    ).map((sub) => {
+                      const active = historyGtmSubFilter === sub.key;
+                      return (
+                        <button
+                          key={sub.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setHistoryGtmSubFilter(sub.key)}
+                          className={`min-h-[28px] rounded-full px-2.5 transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#2563EB] text-white'
+                              : 'text-[#1E3A8A] hover:bg-white/70'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {combinedHistory.length === 0 ? (
                 <div className="app-card rounded-3xl p-8 text-center">
                   <p className="text-sm font-semibold text-[#0F172A]">No tests recorded yet</p>
@@ -1908,6 +2012,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       const attempt = item.attempt;
                       const linkedCount = analysisCountByAttempt.get(attempt.attemptId) ?? 0;
                       const isMisc = !isStandard300MarkExam(attempt);
+                      const attemptCat = resolveAttemptCategory(attempt);
+                      const partialBadge = formatPartialAttemptBadge(attempt);
+                      const isExcluded =
+                        attempt.includeInSubjectAnalysis === false ||
+                        attempt.includeInAnalysis === false;
                       return (
                         <article
                           key={attempt.attemptId}
@@ -1919,12 +2028,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
                                   CBT
                                 </span>
-                                {isMisc && (
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                    attemptCat === 'misc'
+                                      ? 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                                      : 'border border-[#DCE5F2] bg-[#F8FAFC] text-[#334155]'
+                                  }`}
+                                >
+                                  {ATTEMPT_CATEGORY_LABELS[attemptCat]}
+                                </span>
+                                {partialBadge && (
+                                  <>
+                                    <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[10px] font-bold text-[#1E3A8A]">
+                                      {partialBadge}
+                                    </span>
+                                    <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                      Subject-wise Only
+                                    </span>
+                                  </>
+                                )}
+                                {!partialBadge && isMisc && attemptCat !== 'misc' && (
                                   <span className="rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[10px] font-bold text-[#92400E]">
                                     {MISC_TEST_CATEGORY_LABEL}
                                   </span>
                                 )}
-                                {attempt.includeInAnalysis === false && (
+                                {isExcluded && (
                                   <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10px] font-bold text-[#64748B]">
                                     Excluded
                                   </span>

@@ -5,7 +5,12 @@ import type { ExamAttempt } from '../types/exam';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { buildAttemptComparison } from '../utils/compareAttempts';
-import { formatDurationShort, isStandard300MarkExam } from '../utils/scoring';
+import {
+  ATTEMPT_CATEGORY_LABELS,
+  formatDurationShort,
+  isStandard300MarkExam,
+  resolveAttemptCategory,
+} from '../utils/scoring';
 
 interface CompareAttemptsModalProps {
   attempts: ExamAttempt[];
@@ -123,8 +128,16 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
     });
     const title = a.paperTitle.length > 30 ? `${a.paperTitle.slice(0, 28)}…` : a.paperTitle;
     const tags: string[] = [];
-    if (!isStandard300MarkExam(a)) tags.push('Misc');
-    if (a.includeInAnalysis === false) tags.push('Excluded');
+    if (a.isPartialSubjectAttempt) {
+      tags.push('Partial');
+    } else {
+      const cat = resolveAttemptCategory(a);
+      if (cat === 'misc' || !isStandard300MarkExam(a)) tags.push('Misc');
+      else if (cat !== 'gtm_official') tags.push(ATTEMPT_CATEGORY_LABELS[cat]);
+    }
+    if (a.includeInSubjectAnalysis === false || a.includeInAnalysis === false) {
+      tags.push('Excluded');
+    }
     const tagSuffix = tags.length > 0 ? ` [${tags.join(' · ')}]` : '';
     return `${title} (${a.totalScore}/${a.maxMarks} · ${dt})${tagSuffix}`;
   };

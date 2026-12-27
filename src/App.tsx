@@ -84,11 +84,14 @@ import {
 import { isAdminEmail } from './utils/adminConfig';
 import {
   type ResultExportOptions,
+  buildPartialSubjectPaper,
   buildResultExportPayload,
   createInitialQuestionStates,
   getPaperSubjects,
   getSectionKey,
+  isStandard300MarkExam,
   isUntimedDuration,
+  resolveAttemptCategory,
   validateAndNormalizePaper,
 } from './utils/scoring';
 import { createInitialTelemetrySession } from './utils/telemetry';
@@ -1449,6 +1452,11 @@ export default function App() {
     timerConfig?: LaunchTimerConfig
   ) => {
     const now = Date.now();
+    const isPartialSubjectAttempt = Boolean(
+      timerConfig?.isPartialSubjectAttempt &&
+        timerConfig.selectedSubjects &&
+        timerConfig.selectedSubjects.length > 0
+    );
     const resolvedTimerMode =
       timerConfig?.timerMode ??
       (isUntimedDuration(paper.durationMinutes) ? 'untimed' : 'default');
@@ -1457,21 +1465,55 @@ export default function App() {
         ? 0
         : resolvedTimerMode === 'custom'
           ? Math.max(1, Math.round(timerConfig?.durationMinutes ?? 60))
-          : paper.durationMinutes && paper.durationMinutes > 0
-            ? paper.durationMinutes
-            : 0;
+          : isPartialSubjectAttempt &&
+              typeof timerConfig?.durationMinutes === 'number' &&
+              timerConfig.durationMinutes > 0
+            ? timerConfig.durationMinutes
+            : paper.durationMinutes && paper.durationMinutes > 0
+              ? paper.durationMinutes
+              : 0;
     const durationSeconds = Math.round(resolvedMinutes * 60);
 
-    const paperSubjects = getPaperSubjects(paper);
+    const activePaper = isPartialSubjectAttempt
+      ? buildPartialSubjectPaper(
+          paper,
+          timerConfig!.selectedSubjects!,
+          resolvedTimerMode === 'untimed' ? null : resolvedMinutes
+        )
+      : paper;
+
+    const paperSubjects = getPaperSubjects(activePaper);
     const hasSubjects = paperSubjects.length > 0;
+    const attemptedSubjects = isPartialSubjectAttempt
+      ? paperSubjects
+      : timerConfig?.selectedSubjects?.length
+        ? timerConfig.selectedSubjects
+        : paperSubjects;
+    const attemptCategory = isPartialSubjectAttempt
+      ? 'misc'
+      : resolveAttemptCategory({
+          attemptCategory: timerConfig?.attemptCategory,
+          paperTitle: activePaper.title,
+          maxMarks: activePaper.totalMarks,
+          isPartialSubjectAttempt,
+        });
+    const includeInSubjectAnalysis =
+      timerConfig?.includeInSubjectAnalysis ?? timerConfig?.includeInAnalysis ?? true;
+    const includeInOverallAnalysis =
+      !isPartialSubjectAttempt &&
+      isStandard300MarkExam(activePaper) &&
+      (timerConfig?.includeInOverallAnalysis ?? includeInSubjectAnalysis);
 
     let sectionRemainingSeconds: Record<string, number> | undefined;
     if (
+      !isPartialSubjectAttempt &&
       resolvedTimerMode === 'default' &&
-      paper.sections?.some((s) => typeof s.durationMinutes === 'number' && s.durationMinutes > 0)
+      activePaper.sections?.some(
+        (s) => typeof s.durationMinutes === 'number' && s.durationMinutes > 0
+      )
     ) {
       sectionRemainingSeconds = {};
-      for (const sec of paper.sections) {
+      for (const sec of activePaper.sections) {
         if (typeof sec.durationMinutes === 'number' && sec.durationMinutes > 0) {
           const key = sec.subject
             ? getSectionKey(sec.subject, sec.name, hasSubjects)
@@ -1481,9 +1523,9 @@ export default function App() {
       }
     }
 
-    const activeSubject = paper.questions[0]?.subject ?? paperSubjects[0] ?? 'General';
+    const activeSubject = activePaper.questions[0]?.subject ?? paperSubjects[0] ?? 'General';
     const allowCalculator = Boolean(
-      timerConfig?.allowCalculator ?? paper.allowCalculator ?? false
+      timerConfig?.allowCalculator ?? activePaper.allowCalculator ?? false
     );
     const allowScratchpad = Boolean(
       timerConfig?.allowScratchpad ?? userPrefsRef.current.defaultAllowScratchpad ?? false
@@ -1492,9 +1534,9 @@ export default function App() {
       !strictMode &&
         (timerConfig?.softPacingAlert ?? userPrefsRef.current.softPacingAlertEnabled ?? true)
     );
-    const questionStates = createInitialQuestionStates(paper.questions);
+    const questionStates = createInitialQuestionStates(activePaper.questions);
     const telemetrySession = createInitialTelemetrySession({
-      questions: paper.questions,
+      questions: activePaper.questions,
       activeSubject,
       allowCalculator,
       questionStates,
@@ -1502,9 +1544,9 @@ export default function App() {
 
     const newSession: InProgressExam = {
       id: 'active',
-      sessionId: `SES-${paper.testId}-${now}`,
-      testId: paper.testId,
-      paperTitle: paper.title,
+      sessionId: `SES-${activePaper.testId}-${now}`,
+      testId: activePaper.testId,
+      paperTitle: activePaper.title,
       startedAt: now,
       lastSavedAt: now,
       remainingSeconds: durationSeconds,
@@ -1521,20 +1563,25 @@ export default function App() {
       currentQuestionIndex: 0,
       activeSubject,
       strictMode,
-      includeInAnalysis: timerConfig?.includeInAnalysis ?? true,
+      isPartialSubjectAttempt,
+      attemptedSubjects,
+      attemptCategory,
+      includeInAnalysis: includeInSubjectAnalysis,
+      includeInSubjectAnalysis,
+      includeInOverallAnalysis,
       strictExitStartedAt: null,
       focusExitCount: 0,
       focusExitEvents: [],
       questionStates,
       telemetrySession,
-      paperSnapshot: paper,
+      paperSnapshot: activePaper,
     };
     await saveInProgressExam(newSession);
     await refreshAllFromDB();
     setSplashDone(true);
     pwaUpdateController.setExamState('exam');
     syncHistory('replace', 'exam');
-    setView({ name: 'exam', paper, session: newSession });
+    setView({ name: 'exam', paper: activePaper, session: newSession });
   };
 
   const handleResumeExam = () => {
@@ -1626,10 +1673,18 @@ export default function App() {
     async (attemptId: string) => {
       const target = attempts.find((a) => a.attemptId === attemptId);
       if (!target) return;
-      const nextIncluded = target.includeInAnalysis === false;
+      const currentlyIncluded =
+        target.includeInSubjectAnalysis !== false && target.includeInAnalysis !== false;
+      const nextIncluded = !currentlyIncluded;
+      const nextOverall =
+        nextIncluded &&
+        !target.isPartialSubjectAttempt &&
+        isStandard300MarkExam(target);
       const updated: ExamAttempt = {
         ...target,
         includeInAnalysis: nextIncluded,
+        includeInSubjectAnalysis: nextIncluded,
+        includeInOverallAnalysis: nextOverall,
         updatedAt: Date.now(),
       };
       await saveAttempt(updated);
@@ -1638,7 +1693,9 @@ export default function App() {
       setFeedback({
         type: 'success',
         text: nextIncluded
-          ? `"${target.paperTitle}" is now included in analysis & charts.`
+          ? target.isPartialSubjectAttempt || !isStandard300MarkExam(target)
+            ? `"${target.paperTitle}" is now included in Subject-wise & Topic-wise analysis.`
+            : `"${target.paperTitle}" is now included in analysis & charts.`
           : `"${target.paperTitle}" excluded from analysis & charts.`,
       });
     },

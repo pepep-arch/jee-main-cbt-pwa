@@ -31,6 +31,7 @@ import {
   SubjectName,
 } from '../types/exam';
 import {
+  ATTEMPT_CATEGORY_LABELS,
   MISC_TEST_CATEGORY_LABEL,
   type ResultExportOptions,
   computeChapterStats,
@@ -38,9 +39,11 @@ import {
   computeTimewiseAnalysis,
   computeTopicStats,
   formatDurationShort,
+  formatPartialAttemptBadge,
   formatSectionLabel,
   getPaperSubjects,
   isStandard300MarkExam,
+  resolveAttemptCategory,
 } from '../utils/scoring';
 import { resolveAttemptBehaviorSummary } from '../utils/telemetry';
 import { resolveQuestionMetaTarget } from '../utils/mistakeNotebook';
@@ -727,11 +730,38 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     <p className="text-xs font-medium text-slate-500">
                       Submitted {new Date(attempt.submittedAt).toLocaleString()}
                     </p>
-                    {!isStandard300MarkExam(attempt) && (
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-[#92400E]">
-                        {MISC_TEST_CATEGORY_LABEL}
-                      </span>
-                    )}
+                    {(() => {
+                      const attemptCat = resolveAttemptCategory(attempt);
+                      const partialBadge = formatPartialAttemptBadge(attempt);
+                      return (
+                        <>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              attemptCat === 'misc'
+                                ? 'border border-amber-200 bg-amber-50 text-[#92400E]'
+                                : 'border border-slate-200 bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            {ATTEMPT_CATEGORY_LABELS[attemptCat]}
+                          </span>
+                          {partialBadge && (
+                            <>
+                              <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[10px] font-bold text-[#1E3A8A]">
+                                {partialBadge}
+                              </span>
+                              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                Subject-wise Only
+                              </span>
+                            </>
+                          )}
+                          {!partialBadge && !isStandard300MarkExam(attempt) && attemptCat !== 'misc' && (
+                            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                              {MISC_TEST_CATEGORY_LABEL}
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                   <div className="mt-1.5 flex items-baseline gap-2">
                     <span className="font-mono text-4xl font-bold text-[#1E3A8A] tabular-nums">
@@ -790,7 +820,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 );
               })()}
 
-              {percentileResult && (
+              {percentileResult && !attempt.isPartialSubjectAttempt && isStandard300MarkExam(attempt) && (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] px-4 py-3">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563EB]/10 text-[#2563EB]">
@@ -841,7 +871,15 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
-                      {attempt.subjectStats.map((s) => (
+                      {attempt.subjectStats
+                        .filter((s) =>
+                          attempt.isPartialSubjectAttempt && attempt.attemptedSubjects?.length
+                            ? attempt.attemptedSubjects.some(
+                                (sub) => sub.trim().toLowerCase() === s.subject.trim().toLowerCase()
+                              )
+                            : true
+                        )
+                        .map((s) => (
                         <tr key={s.subject}>
                           <td className="px-3.5 py-2.5 font-sans font-semibold text-slate-900">
                             {s.subject}

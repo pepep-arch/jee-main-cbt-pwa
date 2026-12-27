@@ -1,4 +1,5 @@
 import type {
+  AttemptCategory,
   AutoSubmitReason,
   ChapterStats,
   DashboardKPIs,
@@ -60,6 +61,21 @@ export const STRICT_EXIT_LIMIT_SECONDS = 30;
 export const STANDARD_JEE_MAIN_MAX_MARKS = 300;
 export const MISC_TEST_CATEGORY_LABEL = 'Miscellaneous / Chapterwise Test';
 
+export const ATTEMPT_CATEGORY_LABELS: Record<AttemptCategory, string> = {
+  gtm_official: 'GTM · Official',
+  gtm_igtm: 'GTM · IGTM',
+  pyq: 'PYQ',
+  misc: 'Miscellaneous / Subject-wise',
+};
+
+export function canonicalSubjectNameForMatch(raw: string): string {
+  const low = raw.trim().toLowerCase();
+  if (low === 'phy' || low === 'physics') return 'physics';
+  if (low === 'chem' || low === 'chemistry') return 'chemistry';
+  if (low === 'math' || low === 'maths' || low === 'mathematics') return 'mathematics';
+  return low;
+}
+
 export function isStandard300MarkExam(item: {
   maxMarks?: number | null;
   totalMarks?: number | null;
@@ -85,6 +101,119 @@ export function getEffectiveExamCategory(item: {
   }
   const raw = item.examType?.trim();
   return raw || 'Full Mock';
+}
+
+export function inferDefaultAttemptCategory(item: {
+  title?: string | null;
+  paperTitle?: string | null;
+  examType?: string | null;
+  tags?: string[] | null;
+  maxMarks?: number | null;
+  totalMarks?: number | null;
+  isPartialSubjectAttempt?: boolean;
+}): AttemptCategory {
+  if (item.isPartialSubjectAttempt || !isStandard300MarkExam(item)) {
+    return 'misc';
+  }
+  const hay = [
+    item.title ?? '',
+    item.paperTitle ?? '',
+    item.examType ?? '',
+    ...(item.tags ?? []),
+  ].join(' ');
+  if (/\bigtm\b/i.test(hay) || /igtm/i.test(hay)) return 'gtm_igtm';
+  if (/\bgtm\b/i.test(hay) || /gtm/i.test(hay)) return 'gtm_official';
+  if (/\bpyq\b/i.test(hay) || /previous\s*year/i.test(hay) || /\bshift\s*[12]\b/i.test(hay)) return 'pyq';
+  return 'gtm_official';
+}
+
+export function resolveAttemptCategory(
+  attempt: Pick<
+    ExamAttempt,
+    | 'attemptCategory'
+    | 'isPartialSubjectAttempt'
+    | 'maxMarks'
+    | 'paperTitle'
+    | 'examType'
+    | 'tags'
+  >
+): AttemptCategory {
+  if (attempt.isPartialSubjectAttempt || !isStandard300MarkExam(attempt)) {
+    return 'misc';
+  }
+  if (attempt.attemptCategory && attempt.attemptCategory in ATTEMPT_CATEGORY_LABELS) {
+    return attempt.attemptCategory;
+  }
+  return inferDefaultAttemptCategory(attempt);
+}
+
+export function formatPartialAttemptBadge(
+  attempt: Pick<ExamAttempt, 'isPartialSubjectAttempt' | 'attemptedSubjects' | 'subjects' | 'maxMarks'>
+): string | null {
+  if (!attempt.isPartialSubjectAttempt) return null;
+  const list =
+    attempt.attemptedSubjects && attempt.attemptedSubjects.length > 0
+      ? attempt.attemptedSubjects
+      : attempt.subjects ?? [];
+  const label =
+    list.length === 1
+      ? `${list[0]} Only`
+      : list.length > 1
+        ? list.join(' + ')
+        : 'Partial Subject';
+  return `${label} · ${attempt.maxMarks} Marks`;
+}
+
+/**
+ * Builds a filtered TestPaper containing only the selected subjects.
+ * Strips per-section timers so partial-subject attempts always run on one scaled shared countdown.
+ */
+export function buildPartialSubjectPaper(
+  paper: TestPaper,
+  selectedSubjects: string[],
+  scaledDurationMinutes: number | null
+): TestPaper {
+  const allowedKeys = new Set(selectedSubjects.map(canonicalSubjectNameForMatch));
+  const filteredQuestions = paper.questions.filter((q) =>
+    allowedKeys.has(canonicalSubjectNameForMatch(q.subject || 'General'))
+  );
+  const filteredSubjects = getPaperSubjects(paper).filter((s) =>
+    allowedKeys.has(canonicalSubjectNameForMatch(s))
+  );
+  const resolvedSubjects =
+    filteredSubjects.length > 0 ? filteredSubjects : selectedSubjects;
+
+  const filteredSections = paper.sections
+    ? paper.sections
+        .filter((sec) =>
+          sec.subject ? allowedKeys.has(canonicalSubjectNameForMatch(sec.subject)) : true
+        )
+        .map(({ durationMinutes: _stripped, ...rest }) => rest)
+    : undefined;
+
+  const maxMarks = computePaperMaxMarks(
+    filteredQuestions,
+    filteredSections,
+    paper.markingScheme
+  );
+
+  return {
+    ...paper,
+    durationMinutes:
+      scaledDurationMinutes !== null && Number.isFinite(scaledDurationMinutes) && scaledDurationMinutes > 0
+        ? Math.round(scaledDurationMinutes)
+        : null,
+    subjects: resolvedSubjects,
+    hasSubjects: resolvedSubjects.length > 0,
+    ...(filteredSections && filteredSections.length > 0 ? { sections: filteredSections } : { sections: undefined }),
+    questions: filteredQuestions,
+    totalMarks: maxMarks,
+    maxMarks,
+    mcqCount: filteredQuestions.filter((q) => q.type === 'MCQ').length,
+    msqCount: filteredQuestions.filter((q) => q.type === 'MSQ').length,
+    numericalCount: filteredQuestions.filter((q) => q.type === 'NUMERICAL').length,
+    textCount: filteredQuestions.filter((q) => q.type === 'TEXT').length,
+  };
 }
 
 export function filterStandard300MarkAttempts<T extends { maxMarks?: number | null }>(
@@ -497,7 +626,26 @@ export function evaluateExamAttempt(params: {
       ? { pauseCount: session.pauseCount }
       : {}),
     ...(pausedTotalMs > 0 ? { totalPausedMs: pausedTotalMs } : {}),
-    includeInAnalysis: session.includeInAnalysis ?? true,
+    ...(session.isPartialSubjectAttempt ? { isPartialSubjectAttempt: true } : {}),
+    ...(session.attemptedSubjects && session.attemptedSubjects.length > 0
+      ? { attemptedSubjects: session.attemptedSubjects }
+      : {}),
+    ...(session.attemptCategory ? { attemptCategory: session.attemptCategory } : {}),
+    ...(() => {
+      const isPartial = Boolean(session.isPartialSubjectAttempt);
+      const isStd300 = isStandard300MarkExam({ maxMarks: computedPaperMaxMarks });
+      const subjFlag =
+        session.includeInSubjectAnalysis ?? session.includeInAnalysis ?? true;
+      const overallFlag =
+        !isPartial &&
+        isStd300 &&
+        (session.includeInOverallAnalysis ?? session.includeInAnalysis ?? true);
+      return {
+        includeInAnalysis: subjFlag,
+        includeInSubjectAnalysis: subjFlag,
+        includeInOverallAnalysis: overallFlag,
+      };
+    })(),
     autoSubmitted,
     autoSubmitReason,
     focusExitCount,
@@ -884,6 +1032,18 @@ export function buildResultExportPayload(
     actualMode: timerMode,
     maxMarks: attempt.maxMarks,
     subjects: paperSubjects,
+    isPartialSubjectAttempt: Boolean(attempt.isPartialSubjectAttempt),
+    attemptedSubjects:
+      attempt.attemptedSubjects && attempt.attemptedSubjects.length > 0
+        ? attempt.attemptedSubjects
+        : paperSubjects,
+    attemptCategory: resolveAttemptCategory(attempt),
+    includeInOverallAnalysis:
+      !attempt.isPartialSubjectAttempt &&
+      isStandard300MarkExam(attempt) &&
+      (attempt.includeInOverallAnalysis ?? attempt.includeInAnalysis ?? true),
+    includeInSubjectAnalysis:
+      attempt.includeInSubjectAnalysis ?? attempt.includeInAnalysis ?? true,
     startedAt: new Date(attempt.startedAt).toISOString(),
     submittedAt: new Date(attempt.submittedAt).toISOString(),
     testMeta: {

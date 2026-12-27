@@ -12,11 +12,12 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { TestPaper, TimerMode } from '../types/exam';
+import type { AttemptCategory, TestPaper, TimerMode } from '../types/exam';
 import {
   MISC_TEST_CATEGORY_LABEL,
   getPaperSubjects,
   getSectionRule,
+  inferDefaultAttemptCategory,
   isStandard300MarkExam,
   isUntimedDuration,
   resolveQuestionMarkingScheme,
@@ -34,6 +35,11 @@ export interface LaunchTimerConfig {
   allowScratchpad?: boolean;
   softPacingAlert?: boolean;
   includeInAnalysis?: boolean;
+  includeInOverallAnalysis?: boolean;
+  includeInSubjectAnalysis?: boolean;
+  selectedSubjects?: string[];
+  isPartialSubjectAttempt?: boolean;
+  attemptCategory?: AttemptCategory;
 }
 
 interface InstructionsScreenProps {
@@ -89,8 +95,65 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
   const hasSubjects = paperSubjects.length > 0;
-  const maxMarks = paper.maxMarks ?? paper.totalMarks;
-  const isMiscTest = !isStandard300MarkExam(paper);
+  const isMultiSubject = paperSubjects.length >= 2;
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>(() =>
+    getPaperSubjects(paper)
+  );
+  const [lastSubjectHint, setLastSubjectHint] = useState<string | null>(null);
+  const [attemptCategory, setAttemptCategory] = useState<AttemptCategory>(() =>
+    inferDefaultAttemptCategory(paper)
+  );
+  const [gtmSubType, setGtmSubType] = useState<'gtm_official' | 'gtm_igtm'>(() => {
+    const inferred = inferDefaultAttemptCategory(paper);
+    return inferred === 'gtm_igtm' ? 'gtm_igtm' : 'gtm_official';
+  });
+
+  useEffect(() => {
+    setSelectedSubjects(paperSubjects);
+    const inferred = inferDefaultAttemptCategory(paper);
+    setAttemptCategory(inferred);
+    if (inferred === 'gtm_igtm' || inferred === 'gtm_official') {
+      setGtmSubType(inferred);
+    }
+  }, [paper, paperSubjects]);
+
+  const selectedSubjectSet = useMemo(
+    () => new Set(selectedSubjects.map((s) => s.toLowerCase())),
+    [selectedSubjects]
+  );
+
+  const isPartialSubjectAttempt =
+    isMultiSubject &&
+    selectedSubjects.length > 0 &&
+    selectedSubjects.length < paperSubjects.length;
+
+  useEffect(() => {
+    if (isPartialSubjectAttempt && attemptCategory !== 'misc') {
+      setAttemptCategory('misc');
+    }
+  }, [isPartialSubjectAttempt, attemptCategory]);
+
+  const toggleSubjectSelection = (subject: string) => {
+    setSelectedSubjects((prev) => {
+      const exists = prev.some((s) => s.toLowerCase() === subject.toLowerCase());
+      if (exists) {
+        if (prev.length <= 1) {
+          setLastSubjectHint('At least 1 subject must stay selected.');
+          window.setTimeout(() => setLastSubjectHint(null), 2500);
+          return prev;
+        }
+        setLastSubjectHint(null);
+        return prev.filter((s) => s.toLowerCase() !== subject.toLowerCase());
+      }
+      setLastSubjectHint(null);
+      return paperSubjects.filter(
+        (s) =>
+          s.toLowerCase() === subject.toLowerCase() ||
+          prev.some((p) => p.toLowerCase() === s.toLowerCase())
+      );
+    });
+  };
+
   const isEffectivelyUntimed =
     timerMode === 'untimed' || (timerMode === 'default' && defaultIsUntimed);
 
@@ -168,6 +231,40 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     });
   }, [hasSubjects, paper]);
 
+  const activeStructureRows = useMemo(
+    () =>
+      !hasSubjects || !isPartialSubjectAttempt
+        ? structureRows
+        : structureRows.filter(
+            (r) => r.subject && selectedSubjectSet.has(r.subject.toLowerCase())
+          ),
+    [hasSubjects, isPartialSubjectAttempt, selectedSubjectSet, structureRows]
+  );
+
+  const activeQuestionCount = useMemo(
+    () => activeStructureRows.reduce((sum, r) => sum + r.questionCount, 0),
+    [activeStructureRows]
+  );
+
+  const maxMarks = useMemo(
+    () =>
+      isPartialSubjectAttempt
+        ? Number(activeStructureRows.reduce((sum, r) => sum + r.maxMarks, 0).toFixed(2))
+        : paper.maxMarks ?? paper.totalMarks,
+    [activeStructureRows, isPartialSubjectAttempt, paper.maxMarks, paper.totalMarks]
+  );
+
+  const isMiscTest = isPartialSubjectAttempt || !isStandard300MarkExam(paper);
+
+  const scaledDefaultMinutes = useMemo(() => {
+    if (defaultIsUntimed || !paper.durationMinutes || paper.durationMinutes <= 0) return null;
+    if (!isPartialSubjectAttempt || paper.questions.length <= 0) return paper.durationMinutes;
+    return Math.max(
+      1,
+      Math.round((paper.durationMinutes * activeQuestionCount) / paper.questions.length)
+    );
+  }, [activeQuestionCount, defaultIsUntimed, isPartialSubjectAttempt, paper.durationMinutes, paper.questions.length]);
+
   const parsedCustomMinutes = Number(customMinutesInput);
   const customMinutesValid =
     Number.isFinite(parsedCustomMinutes) && parsedCustomMinutes >= 1 && parsedCustomMinutes <= 600;
@@ -177,9 +274,12 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     if (timerMode === 'custom') {
       return customMinutesValid ? `${Math.round(parsedCustomMinutes)} min (Custom)` : 'Invalid timer';
     }
-    if (defaultIsUntimed) return 'Untimed';
+    if (defaultIsUntimed || scaledDefaultMinutes === null) return 'Untimed';
+    if (isPartialSubjectAttempt) {
+      return `${scaledDefaultMinutes} min (Scaled)`;
+    }
     return `${paper.durationMinutes} min${hasSectionTimers ? ' (Sectional)' : ''}`;
-  }, [customMinutesValid, defaultIsUntimed, hasSectionTimers, paper.durationMinutes, parsedCustomMinutes, timerMode]);
+  }, [customMinutesValid, defaultIsUntimed, hasSectionTimers, isPartialSubjectAttempt, paper.durationMinutes, parsedCustomMinutes, scaledDefaultMinutes, timerMode]);
 
   const checkOfflineStatus = async () => {
     setConnectivityStatus('checking');
@@ -211,33 +311,37 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   }, [strictChoice]);
 
   const buildLaunchConfig = (): LaunchTimerConfig => {
-    if (timerMode === 'untimed') {
-      return {
-        timerMode: 'untimed',
-        durationMinutes: null,
-        allowCalculator,
-        allowScratchpad,
-        softPacingAlert,
-        includeInAnalysis,
-      };
-    }
-    if (timerMode === 'custom') {
-      return {
-        timerMode: 'custom',
-        durationMinutes: Math.max(1, Math.min(600, Math.round(parsedCustomMinutes))),
-        allowCalculator,
-        allowScratchpad,
-        softPacingAlert,
-        includeInAnalysis,
-      };
-    }
-    return {
-      timerMode: defaultIsUntimed ? 'untimed' : 'default',
-      durationMinutes: defaultIsUntimed ? null : paper.durationMinutes,
+    const resolvedOverallFlag =
+      !isPartialSubjectAttempt && isStandard300MarkExam(paper) && includeInAnalysis;
+    const shared = {
       allowCalculator,
       allowScratchpad,
       softPacingAlert,
       includeInAnalysis,
+      includeInSubjectAnalysis: includeInAnalysis,
+      includeInOverallAnalysis: resolvedOverallFlag,
+      selectedSubjects: hasSubjects ? selectedSubjects : [],
+      isPartialSubjectAttempt,
+      attemptCategory: isPartialSubjectAttempt ? 'misc' : attemptCategory,
+    };
+    if (timerMode === 'untimed') {
+      return {
+        ...shared,
+        timerMode: 'untimed',
+        durationMinutes: null,
+      };
+    }
+    if (timerMode === 'custom') {
+      return {
+        ...shared,
+        timerMode: 'custom',
+        durationMinutes: Math.max(1, Math.min(600, Math.round(parsedCustomMinutes))),
+      };
+    }
+    return {
+      ...shared,
+      timerMode: defaultIsUntimed ? 'untimed' : 'default',
+      durationMinutes: defaultIsUntimed ? null : scaledDefaultMinutes,
     };
   };
 
@@ -312,9 +416,18 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             <p className="mt-1 text-xs font-medium text-slate-500">{paper.subtitle}</p>
           )}
           <p className="mt-1.5 text-sm text-slate-600">
-            This test contains <strong>{paper.questions.length} questions</strong>
-            {hasSubjects ? ` across ${paperSubjects.join(', ')}` : ''} for a maximum of{' '}
-            <strong className="font-mono">{maxMarks} marks</strong>.{' '}
+            This test contains <strong>{activeQuestionCount} questions</strong>
+            {isPartialSubjectAttempt ? (
+              <>
+                {' '}(of {paper.questions.length}) across{' '}
+                <strong>{selectedSubjects.join(', ')}</strong>
+              </>
+            ) : hasSubjects ? (
+              ` across ${paperSubjects.join(', ')}`
+            ) : (
+              ''
+            )}{' '}
+            for a maximum of <strong className="font-mono">{maxMarks} marks</strong>.{' '}
             {isEffectivelyUntimed ? (
               <>You are running in <strong>Untimed Practice Mode</strong> (count-up stopwatch).</>
             ) : timerMode === 'custom' && !customMinutesValid ? (
@@ -323,9 +436,14 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               <>
                 Duration:{' '}
                 <strong className="font-mono">
-                  {timerMode === 'custom' ? Math.round(parsedCustomMinutes) : paper.durationMinutes}{' '}
+                  {timerMode === 'custom'
+                    ? Math.round(parsedCustomMinutes)
+                    : scaledDefaultMinutes}{' '}
                   minutes
                 </strong>
+                {timerMode === 'default' && isPartialSubjectAttempt && paper.durationMinutes ? (
+                  <span className="text-slate-500"> (scaled from {paper.durationMinutes} min)</span>
+                ) : null}
                 . The test auto-submits when the countdown reaches{' '}
                 <span className="font-mono">00:00:00</span>.
               </>
@@ -358,48 +476,68 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-slate-800">
-                {structureRows.map((row) => (
-                  <tr key={row.key}>
-                    {hasSubjects && (
-                      <td className="px-2 py-2 font-semibold sm:px-3.5 sm:py-2.5">
-                        {row.subject}
-                      </td>
-                    )}
-                    <td className="px-2 py-2 font-medium sm:px-3.5 sm:py-2.5">{row.section}</td>
-                    <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                      {row.questionCount} Qs{' '}
-                      <span className="block font-sans text-[10px] leading-tight text-slate-500 sm:inline sm:text-xs">
-                        {row.maxAttempt && row.maxAttempt < row.questionCount
-                          ? `(Attempt any ${row.maxAttempt})`
-                          : '(All)'}
-                      </span>
-                    </td>
-                    {hasSectionTimers && (
+                {structureRows.map((row) => {
+                  const rowIncluded =
+                    !hasSubjects ||
+                    !isPartialSubjectAttempt ||
+                    Boolean(row.subject && selectedSubjectSet.has(row.subject.toLowerCase()));
+                  return (
+                    <tr
+                      key={row.key}
+                      className={rowIncluded ? '' : 'opacity-40 line-through'}
+                    >
+                      {hasSubjects && (
+                        <td className="px-2 py-2 font-semibold sm:px-3.5 sm:py-2.5">
+                          {row.subject}
+                          {!rowIncluded && (
+                            <span className="ml-1.5 inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-600 no-underline">
+                              Excluded
+                            </span>
+                          )}
+                        </td>
+                      )}
+                      <td className="px-2 py-2 font-medium sm:px-3.5 sm:py-2.5">{row.section}</td>
                       <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                        {timerMode === 'custom'
-                          ? '— (Custom)'
-                          : isEffectivelyUntimed
-                            ? '— (Untimed)'
-                            : row.durationMinutes
-                              ? `${row.durationMinutes} min`
-                              : '—'}
+                        {row.questionCount} Qs{' '}
+                        <span className="block font-sans text-[10px] leading-tight text-slate-500 sm:inline sm:text-xs">
+                          {row.maxAttempt && row.maxAttempt < row.questionCount
+                            ? `(Attempt any ${row.maxAttempt})`
+                            : '(All)'}
+                        </span>
                       </td>
-                    )}
-                    <td className="px-2 py-2 font-mono whitespace-nowrap tabular-nums sm:px-3.5 sm:py-2.5">
-                      {row.markingSummary}
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums sm:px-3.5 sm:py-2.5">
-                      {row.maxMarks}
-                    </td>
-                  </tr>
-                ))}
+                      {hasSectionTimers && (
+                        <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
+                          {timerMode === 'custom'
+                            ? '— (Custom)'
+                            : isEffectivelyUntimed
+                              ? '— (Untimed)'
+                              : isPartialSubjectAttempt
+                                ? '— (Scaled shared)'
+                                : row.durationMinutes
+                                  ? `${row.durationMinutes} min`
+                                  : '—'}
+                        </td>
+                      )}
+                      <td className="px-2 py-2 font-mono whitespace-nowrap tabular-nums sm:px-3.5 sm:py-2.5">
+                        {row.markingSummary}
+                      </td>
+                      <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums sm:px-3.5 sm:py-2.5">
+                        {row.maxMarks}
+                      </td>
+                    </tr>
+                  );
+                })}
                 <tr className="bg-slate-50 font-bold text-slate-900">
                   {hasSubjects && <td className="px-2 py-2 sm:px-3.5 sm:py-2.5">Total</td>}
                   <td className="px-2 py-2 sm:px-3.5 sm:py-2.5">
-                    {hasSubjects ? 'All Sections' : 'Total'}
+                    {isPartialSubjectAttempt
+                      ? 'Selected Subjects'
+                      : hasSubjects
+                        ? 'All Sections'
+                        : 'Total'}
                   </td>
                   <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                    {paper.questions.length} Qs
+                    {activeQuestionCount} Qs
                   </td>
                   {hasSectionTimers && (
                     <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
@@ -409,8 +547,8 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                           : '—'
                         : isEffectivelyUntimed
                           ? 'Untimed'
-                          : paper.durationMinutes
-                            ? `${paper.durationMinutes} min`
+                          : scaledDefaultMinutes
+                            ? `${scaledDefaultMinutes} min`
                             : '—'}
                     </td>
                   )}
@@ -433,8 +571,177 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             <h2 className="text-base font-bold text-slate-900">2. Timer &amp; Practice Options</h2>
           </div>
           <p className="mt-1.5 text-sm text-slate-600">
-            Use the duration set in the paper or override it for focused practice.
+            Choose subjects, exam category, and timer settings before starting.
           </p>
+
+          {/* Subjects to Attempt Selector (shown when paper has 2+ subjects) */}
+          {isMultiSubject && (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">Subjects to Attempt</p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Pick 1, 2, or all {paperSubjects.length} subjects. Unselected subjects are excluded from the exam and timer.
+                  </p>
+                </div>
+                {isPartialSubjectAttempt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSubjects(paperSubjects);
+                      setLastSubjectHint(null);
+                    }}
+                    className="rounded-lg border border-[#BFDBFE] bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-[#EFF6FF]"
+                  >
+                    Select All
+                  </button>
+                )}
+              </div>
+              <div
+                className="mt-3 flex flex-wrap gap-2"
+                role="group"
+                aria-label="Subjects to attempt"
+              >
+                {paperSubjects.map((subj) => {
+                  const selected = selectedSubjectSet.has(subj.toLowerCase());
+                  const subjQCount = structureRows
+                    .filter((r) => r.subject?.toLowerCase() === subj.toLowerCase())
+                    .reduce((sum, r) => sum + r.questionCount, 0);
+                  return (
+                    <button
+                      key={subj}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleSubjectSelection(subj)}
+                      className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+                        selected
+                          ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-2xs'
+                          : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'
+                      }`}
+                    >
+                      <span>{subj}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                          selected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {subjQCount} Qs
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {lastSubjectHint && (
+                <p className="mt-2 text-xs font-semibold text-amber-700" role="status">
+                  {lastSubjectHint}
+                </p>
+              )}
+              {isPartialSubjectAttempt && (
+                <p className="mt-2 text-xs font-medium text-[#1E3A8A]">
+                  Selected: <strong>{selectedSubjects.join(' + ')}</strong> · {activeQuestionCount} Qs · {maxMarks} Marks (Subject-wise Only)
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Manual Attempt Category Picker */}
+          <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <p className="text-sm font-bold text-slate-900">Attempt Category</p>
+            <p className="mt-0.5 text-xs text-slate-600">
+              {isPartialSubjectAttempt
+                ? 'Partial-subject attempts are automatically grouped under Miscellaneous / Subject-wise.'
+                : 'Choose how this attempt should be categorized inside Exam History.'}
+            </p>
+            <div
+              className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3"
+              role="radiogroup"
+              aria-label="Attempt category"
+            >
+              {(
+                [
+                  {
+                    id: 'gtm',
+                    label: 'GTMs',
+                    active: !isPartialSubjectAttempt && (attemptCategory === 'gtm_official' || attemptCategory === 'gtm_igtm'),
+                  },
+                  {
+                    id: 'pyq',
+                    label: 'PYQs',
+                    active: !isPartialSubjectAttempt && attemptCategory === 'pyq',
+                  },
+                  {
+                    id: 'misc',
+                    label: 'Miscellaneous / Subject-wise',
+                    active: isPartialSubjectAttempt || attemptCategory === 'misc',
+                  },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="radio"
+                  disabled={isPartialSubjectAttempt && cat.id !== 'misc'}
+                  aria-checked={cat.active}
+                  onClick={() => {
+                    if (isPartialSubjectAttempt) return;
+                    if (cat.id === 'gtm') {
+                      setAttemptCategory(gtmSubType);
+                    } else if (cat.id === 'pyq') {
+                      setAttemptCategory('pyq');
+                    } else {
+                      setAttemptCategory('misc');
+                    }
+                  }}
+                  className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                    cat.active
+                      ? 'border-[#1E3A8A] bg-blue-50/70 text-[#1E3A8A] ring-1 ring-[#1E3A8A]'
+                      : isPartialSubjectAttempt
+                        ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-60'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            {!isPartialSubjectAttempt &&
+              (attemptCategory === 'gtm_official' || attemptCategory === 'gtm_igtm') && (
+                <div
+                  className="mt-2.5 flex flex-wrap items-center gap-2"
+                  role="radiogroup"
+                  aria-label="GTM sub-category"
+                >
+                  <span className="text-xs font-semibold text-slate-600">GTM type:</span>
+                  {(
+                    [
+                      { id: 'gtm_official', label: 'Official' },
+                      { id: 'gtm_igtm', label: 'IGTMs' },
+                    ] as const
+                  ).map((sub) => {
+                    const active = attemptCategory === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setGtmSubType(sub.id);
+                          setAttemptCategory(sub.id);
+                        }}
+                        className={`min-h-[34px] rounded-lg border px-3 py-1 text-xs font-bold transition-colors ${
+                          active
+                            ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                        }`}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+          </div>
 
           <div
             className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
@@ -456,7 +763,9 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               <span className="mt-1 text-xs text-slate-600">
                 {defaultIsUntimed
                   ? 'Untimed stopwatch mode from test file.'
-                  : `${paper.durationMinutes} minute countdown${hasSectionTimers ? ' with sectional timers' : ''}.`}
+                  : isPartialSubjectAttempt && scaledDefaultMinutes
+                    ? `${scaledDefaultMinutes} minute countdown (scaled from ${paper.durationMinutes} min).`
+                    : `${paper.durationMinutes} minute countdown${hasSectionTimers ? ' with sectional timers' : ''}.`}
               </span>
             </button>
 
@@ -643,7 +952,9 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                 Include in Overall &amp; Topic-wise Analysis
               </p>
               <p className="mt-0.5 text-xs text-[#475569]">
-                Turn off for casual practice or demo runs so this attempt doesn&apos;t affect your stats or charts.
+                {isPartialSubjectAttempt
+                  ? 'Partial-subject mode: automatically excluded from Overall 300-mark stats & percentile; included in Subject-wise, Topic-wise, Syllabus & Mistake Notebook analytics when ON.'
+                  : "Turn off for casual practice or demo runs so this attempt doesn't affect your stats or charts."}
               </p>
             </div>
             <button

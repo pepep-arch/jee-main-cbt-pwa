@@ -397,6 +397,8 @@ export interface InProgressTelemetrySession {
   };
 }
 
+export type AttemptCategory = 'gtm_official' | 'gtm_igtm' | 'pyq' | 'misc';
+
 export interface InProgressExam {
   id: 'active';
   sessionId: string;
@@ -419,7 +421,12 @@ export interface InProgressExam {
   currentQuestionIndex: number;
   activeSubject: SubjectName;
   strictMode: boolean;
+  isPartialSubjectAttempt?: boolean;
+  attemptedSubjects?: string[];
+  attemptCategory?: AttemptCategory;
   includeInAnalysis?: boolean;
+  includeInOverallAnalysis?: boolean;
+  includeInSubjectAnalysis?: boolean;
   strictExitStartedAt: number | null;
   focusExitCount: number;
   focusExitEvents: FocusExitEvent[];
@@ -540,7 +547,12 @@ export interface ExamAttempt {
   strictPauseUsed?: boolean;
   pauseCount?: number;
   totalPausedMs?: number;
+  isPartialSubjectAttempt?: boolean;
+  attemptedSubjects?: string[];
+  attemptCategory?: AttemptCategory;
   includeInAnalysis?: boolean;
+  includeInOverallAnalysis?: boolean;
+  includeInSubjectAnalysis?: boolean;
   autoSubmitted: boolean;
   autoSubmitReason: AutoSubmitReason;
   focusExitCount: number;

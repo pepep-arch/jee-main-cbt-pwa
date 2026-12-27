@@ -5,6 +5,7 @@ import {
   STANDARD_JEE_MAIN_MAX_MARKS,
   advanceSectionTimersByElapsed,
   applyActiveTimeSnapshot,
+  buildPartialSubjectPaper,
   buildResultExportPayload,
   computeDashboardKPIs,
   computeNextPaletteStatus,
@@ -17,9 +18,12 @@ import {
   filterStandard300MarkAttempts,
   filterStandard300MarkOffline,
   formatCountdown,
+  formatPartialAttemptBadge,
   getEffectiveExamCategory,
+  inferDefaultAttemptCategory,
   isAnswerCorrect,
   isStandard300MarkExam,
+  resolveAttemptCategory,
   resolveQuestionCommit,
   shouldRecordFocusExit,
   validateAndNormalizePaper,
@@ -933,4 +937,114 @@ test('300-mark exam categorization helpers classify non-300 papers as Miscellane
     ['o1']
   );
 });
+
+test('buildPartialSubjectPaper filters questions, recomputes counts/marks, and strips section timers', () => {
+  const fullPaper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const sectionTimedPaper = {
+    ...fullPaper,
+    sections: fullPaper.subjects.map((subj) => ({
+      name: `${subj} Section`,
+      subject: subj,
+      durationMinutes: 60,
+    })),
+  };
+
+  // Single-subject attempt: Physics only (25 Qs, 100 marks, 60 min scaled)
+  const phyPaper = buildPartialSubjectPaper(sectionTimedPaper, ['Physics'], 60);
+  assert.equal(phyPaper.questions.length, 25);
+  assert.equal(phyPaper.totalMarks, 100);
+  assert.equal(phyPaper.durationMinutes, 60);
+  assert.deepEqual(phyPaper.subjects, ['Physics']);
+  assert.equal(phyPaper.sections?.length, 1);
+  assert.equal(phyPaper.sections?.[0].durationMinutes, undefined);
+
+  // Double-subject attempt: Physics + Chemistry (50 Qs, 200 marks, 120 min scaled)
+  const pcPaper = buildPartialSubjectPaper(sectionTimedPaper, ['Physics', 'Chemistry'], 120);
+  assert.equal(pcPaper.questions.length, 50);
+  assert.equal(pcPaper.totalMarks, 200);
+  assert.equal(pcPaper.durationMinutes, 120);
+  assert.deepEqual(pcPaper.subjects, ['Physics', 'Chemistry']);
+  assert.equal(
+    pcPaper.sections?.every((s) => s.durationMinutes === undefined),
+    true
+  );
+});
+
+test('evaluateExamAttempt and buildResultExportPayload preserve partial-subject metadata and split analysis flags', () => {
+  const fullPaper = validateAndNormalizePaper(SAMPLE_TEST_01_RAW);
+  const partialPaper = buildPartialSubjectPaper(fullPaper, ['Physics', 'Chemistry'], 120);
+  const qStates = createInitialQuestionStates(partialPaper.questions);
+  const now = Date.now();
+
+  const attempt = evaluateExamAttempt({
+    paper: partialPaper,
+    session: {
+      id: 'active',
+      sessionId: 'SES-PARTIAL-1',
+      testId: partialPaper.testId,
+      paperTitle: partialPaper.title,
+      startedAt: now - 600_000,
+      lastSavedAt: now,
+      remainingSeconds: 6600,
+      durationSeconds: 7200,
+      timerMode: 'default',
+      currentQuestionIndex: 0,
+      activeSubject: 'Physics',
+      strictMode: false,
+      isPartialSubjectAttempt: true,
+      attemptedSubjects: ['Physics', 'Chemistry'],
+      attemptCategory: 'misc',
+      includeInAnalysis: true,
+      includeInSubjectAnalysis: true,
+      includeInOverallAnalysis: false,
+      strictExitStartedAt: null,
+      focusExitCount: 0,
+      focusExitEvents: [],
+      questionStates: qStates,
+    },
+    submittedAt: now,
+    autoSubmitted: false,
+    autoSubmitReason: null,
+  });
+
+  assert.equal(attempt.isPartialSubjectAttempt, true);
+  assert.deepEqual(attempt.attemptedSubjects, ['Physics', 'Chemistry']);
+  assert.equal(attempt.attemptCategory, 'misc');
+  assert.equal(attempt.maxMarks, 200);
+  assert.equal(attempt.includeInOverallAnalysis, false);
+  assert.equal(attempt.includeInSubjectAnalysis, true);
+  assert.equal(attempt.subjectStats.length, 2);
+  assert.equal(
+    attempt.subjectStats.some((s) => s.subject.toLowerCase().includes('math')),
+    false
+  );
+
+  const exported = buildResultExportPayload(attempt);
+  assert.equal(exported.isPartialSubjectAttempt, true);
+  assert.deepEqual(exported.attemptedSubjects, ['Physics', 'Chemistry']);
+  assert.equal(exported.attemptCategory, 'misc');
+  assert.equal(exported.includeInOverallAnalysis, false);
+  assert.equal(exported.includeInSubjectAnalysis, true);
+  assert.equal(exported.maxMarks, 200);
+});
+
+test('inferDefaultAttemptCategory and resolveAttemptCategory map GTMs, PYQs, and Misc correctly', () => {
+  assert.equal(inferDefaultAttemptCategory({ title: 'IGTM 04 Full Test', maxMarks: 300 }), 'gtm_igtm');
+  assert.equal(inferDefaultAttemptCategory({ title: 'Official GTM 02', maxMarks: 300 }), 'gtm_official');
+  assert.equal(inferDefaultAttemptCategory({ title: 'JEE Main 2026 Jan 24 Shift 1', maxMarks: 300 }), 'pyq');
+  assert.equal(inferDefaultAttemptCategory({ title: 'Electrostatics Chapter Test', maxMarks: 100 }), 'misc');
+  assert.equal(
+    resolveAttemptCategory({
+      paperTitle: 'Official GTM 01',
+      maxMarks: 300,
+      isPartialSubjectAttempt: true,
+      attemptCategory: 'gtm_official',
+    }),
+    'misc'
+  );
+  assert.equal(formatPartialAttemptBadge({ isPartialSubjectAttempt: true, attemptedSubjects: ['Physics'], maxMarks: 100 }), 'Physics Only · 100 Marks');
+  assert.equal(formatPartialAttemptBadge({ isPartialSubjectAttempt: true, attemptedSubjects: ['Physics', 'Chemistry'], maxMarks: 200 }), 'Physics + Chemistry · 200 Marks');
+  assert.equal(formatPartialAttemptBadge({ isPartialSubjectAttempt: false, attemptedSubjects: ['Physics', 'Chemistry', 'Mathematics'], maxMarks: 300 }), null);
+});
+
 

@@ -671,6 +671,8 @@ export function buildCombinedSubjectBreakdown(
   const normalizeSubjectDisplay = (raw: string): string => {
     const clean = raw.trim() || 'General';
     const lower = clean.toLowerCase();
+    if (lower === 'phy' || lower === 'physics') return 'Physics';
+    if (lower === 'chem' || lower === 'chemistry') return 'Chemistry';
     if (lower === 'maths' || lower === 'math' || lower === 'mathematics') return 'Mathematics';
     return clean;
   };
