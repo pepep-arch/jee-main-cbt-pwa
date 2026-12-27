@@ -18,7 +18,13 @@ import {
 } from 'lucide-react';
 import type { ExamAttempt, PassageItem, PublicPaperEntry, PyqCatalogEntry, Question, TestPaper } from '../types/exam';
 import { buildMistakeMetaId } from '../utils/mistakeNotebook';
-import { computePaperMaxMarks, getPaperSubjects } from '../utils/scoring';
+import {
+  MISC_TEST_CATEGORY_LABEL,
+  computePaperMaxMarks,
+  getEffectiveExamCategory,
+  getPaperSubjects,
+  isStandard300MarkExam,
+} from '../utils/scoring';
 import { resolveQuestionMarkingScheme } from '../utils/testParser';
 
 export type TestsSubView = 'local' | 'cloud' | 'pyqs';
@@ -34,6 +40,7 @@ interface TestsViewProps {
   pyqYears: readonly number[];
   cloudSignedIn: boolean;
   cloudEmail?: string | null;
+  storageMode?: 'local' | 'cloud';
   syncingCloud?: boolean;
   pyqCatalogIsLive?: boolean;
   onStartPaper: (paper: TestPaper) => void;
@@ -113,6 +120,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
   pyqYears,
   cloudSignedIn,
   cloudEmail,
+  storageMode = 'local',
   syncingCloud = false,
   pyqCatalogIsLive = false,
   onStartPaper,
@@ -192,6 +200,42 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const [chapterFilter, setChapterFilter] = useState<string>('All');
   const [chapSubject, setChapSubject] = useState<string>('Physics');
   const [chapTimed, setChapTimed] = useState(false);
+  const [chapSearch, setChapSearch] = useState('');
+  const [showCachedCatalog, setShowCachedCatalog] = useState(false);
+  const cloudSyncActive = cloudSignedIn && storageMode === 'cloud';
+
+  const cachedCatalogPaperIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of staticPyqCatalog) {
+      if (item.id) ids.add(item.id.toLowerCase());
+      if (item.paper?.testId) ids.add(item.paper.testId.toLowerCase());
+    }
+    for (const item of pyqCatalog) {
+      if (item.id) ids.add(item.id.toLowerCase());
+      if (item.paper?.testId) ids.add(item.paper.testId.toLowerCase());
+    }
+    for (const item of publicPapers) {
+      if (item.id) ids.add(item.id.toLowerCase());
+      if (item.paper?.testId) ids.add(item.paper.testId.toLowerCase());
+    }
+    return ids;
+  }, [staticPyqCatalog, pyqCatalog, publicPapers]);
+
+  const isCachedCatalogPaper = (p: TestPaper): boolean =>
+    cachedCatalogPaperIdSet.has(p.testId.toLowerCase());
+
+  const cachedLocalCount = useMemo(
+    () => papers.filter((p) => cachedCatalogPaperIdSet.has(p.testId.toLowerCase())).length,
+    [papers, cachedCatalogPaperIdSet]
+  );
+
+  const localBasePapers = useMemo(
+    () =>
+      showCachedCatalog
+        ? papers
+        : papers.filter((p) => !cachedCatalogPaperIdSet.has(p.testId.toLowerCase())),
+    [papers, showCachedCatalog, cachedCatalogPaperIdSet]
+  );
 
   const searchQuery = filtersBySubView[subView].searchQuery;
   const notAttemptedOnly = filtersBySubView[subView].notAttemptedOnly;
@@ -380,19 +424,20 @@ export const TestsView: React.FC<TestsViewProps> = ({
   const categories = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const p of papers) {
-      if (p.examType?.trim() && !seen.has(p.examType.trim())) {
-        seen.add(p.examType.trim());
-        out.push(p.examType.trim());
+    for (const p of localBasePapers) {
+      const cat = getEffectiveExamCategory(p);
+      if (cat && !seen.has(cat)) {
+        seen.add(cat);
+        out.push(cat);
       }
     }
     return out;
-  }, [papers]);
+  }, [localBasePapers]);
 
   const availableLocalSubjects = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const p of papers) {
+    for (const p of localBasePapers) {
       for (const s of getPaperSubjects(p)) {
         const clean = s.trim();
         if (clean && !seen.has(clean.toLowerCase())) {
@@ -402,14 +447,14 @@ export const TestsView: React.FC<TestsViewProps> = ({
       }
     }
     return out;
-  }, [papers]);
+  }, [localBasePapers]);
 
   const availableLocalChapters = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
     const targetSubj = subjectFilter.toLowerCase();
-    for (const p of papers) {
-      if (categoryFilter !== 'All' && p.examType?.trim() !== categoryFilter) continue;
+    for (const p of localBasePapers) {
+      if (categoryFilter !== 'All' && getEffectiveExamCategory(p) !== categoryFilter) continue;
       if (notAttemptedOnly && fullAttemptLookup.isAttempted([p.testId], p.title)) continue;
       for (const q of p.questions) {
         if (subjectFilter !== 'All' && (q.subject ?? '').trim().toLowerCase() !== targetSubj) {
@@ -423,14 +468,15 @@ export const TestsView: React.FC<TestsViewProps> = ({
       }
     }
     return out.sort((a, b) => a.localeCompare(b));
-  }, [papers, subjectFilter, categoryFilter, notAttemptedOnly, fullAttemptLookup]);
+  }, [localBasePapers, subjectFilter, categoryFilter, notAttemptedOnly, fullAttemptLookup]);
 
   const filteredLocalPapers = useMemo(() => {
     const qLower = searchQuery.trim().toLowerCase();
     const subjLower = subjectFilter.toLowerCase();
     const chapLower = chapterFilter.toLowerCase();
-    return papers.filter((p) => {
-      if (categoryFilter !== 'All' && p.examType?.trim() !== categoryFilter) return false;
+    return localBasePapers.filter((p) => {
+      const effectiveCat = getEffectiveExamCategory(p);
+      if (categoryFilter !== 'All' && effectiveCat !== categoryFilter) return false;
       if (notAttemptedOnly && fullAttemptLookup.isAttempted([p.testId], p.title)) return false;
       if (subjectFilter !== 'All') {
         const hasSubj = getPaperSubjects(p).some((s) => s.trim().toLowerCase() === subjLower);
@@ -448,6 +494,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
         const haystack = [
           p.title,
           p.examType ?? '',
+          effectiveCat,
           ...(p.tags ?? []),
           ...getPaperSubjects(p),
           ...p.questions.map((q) => q.chapter ?? ''),
@@ -458,7 +505,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       }
       return true;
     });
-  }, [papers, categoryFilter, searchQuery, subjectFilter, chapterFilter, notAttemptedOnly, fullAttemptLookup]);
+  }, [localBasePapers, categoryFilter, searchQuery, subjectFilter, chapterFilter, notAttemptedOnly, fullAttemptLookup]);
 
   const filteredPublicMocks = useMemo(() => {
     const qLower = searchQuery.trim().toLowerCase();
@@ -812,32 +859,81 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   </label>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {activeChapterEntries.map(({ chapter, rows }) => (
-                    <article
-                      key={chapter}
-                      className="app-card flex items-center justify-between gap-3 rounded-3xl p-4 sm:px-5"
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={chapSearch}
+                    onChange={(e) => setChapSearch(e.target.value)}
+                    placeholder={`Search ${activeChapSubject} chapters...`}
+                    aria-label={`Search ${activeChapSubject} chapters`}
+                    className="w-full rounded-2xl border border-[#DCE5F2] bg-white py-2.5 pl-10 pr-9 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                  />
+                  {chapSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setChapSearch('')}
+                      aria-label="Clear chapter search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#475569]"
                     >
-                      <div className="min-w-0">
-                        <h3 className="truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
-                          {chapter}
-                        </h3>
-                        <p className="mt-0.5 font-mono text-xs text-[#64748B] tabular-nums">
-                          {rows.length} Q{rows.length === 1 ? '' : 's'} ·{' '}
-                          {chapTimed ? `${Math.max(5, rows.length * 2)}m timed` : 'Untimed'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => launchChapterwisePyq(chapter, rows)}
-                        className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-full bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
-                      >
-                        <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                        Practice
-                      </button>
-                    </article>
-                  ))}
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
+
+                {(() => {
+                  const q = chapSearch.trim().toLowerCase();
+                  const visibleChapters = q
+                    ? activeChapterEntries.filter((c) => c.chapter.toLowerCase().includes(q))
+                    : activeChapterEntries;
+                  if (visibleChapters.length === 0) {
+                    return (
+                      <div className="app-card rounded-3xl p-6 text-center">
+                        <p className="text-sm font-semibold text-[#0F172A]">
+                          No {activeChapSubject} chapters match &ldquo;{chapSearch}&rdquo;
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setChapSearch('')}
+                          className="mt-2.5 rounded-full bg-[#EFF6FF] px-4 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#DBEAFE]"
+                        >
+                          Clear search
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {visibleChapters.map(({ chapter, rows }) => (
+                        <article
+                          key={chapter}
+                          className="app-card flex items-center justify-between gap-3 rounded-3xl p-4 sm:px-5"
+                        >
+                          <div className="min-w-0">
+                            <h3 className="truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
+                              {chapter}
+                            </h3>
+                            <p className="mt-0.5 font-mono text-xs text-[#64748B] tabular-nums">
+                              {rows.length} Q{rows.length === 1 ? '' : 's'} ·{' '}
+                              {chapTimed ? `${Math.max(5, rows.length * 2)}m timed` : 'Untimed'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => launchChapterwisePyq(chapter, rows)}
+                            className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-full bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
+                          >
+                            <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                            Practice
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  );
+                })()}
               </>
             )}
           </div>
@@ -1260,15 +1356,21 @@ export const TestsView: React.FC<TestsViewProps> = ({
             <Cloud className="h-6 w-6" aria-hidden="true" />
           </div>
           <h2 className="mt-3 font-display text-base font-bold text-[#0F172A]">
-            {cloudSignedIn ? 'Personal Cloud Sync Active' : 'Sync Your Own Papers & History'}
+            {cloudSyncActive
+              ? 'Personal Cloud Sync Active'
+              : cloudSignedIn
+                ? 'Signed In — Local Mode'
+                : 'Sync Your Own Papers & History'}
           </h2>
           <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[#64748B]">
-            {cloudSignedIn
+            {cloudSyncActive
               ? `Synced as ${cloudEmail ?? 'your account'}. Your papers, attempts, starred notes, and offline analyses stay backed up in cloud backup.`
-              : 'Optional: sign in inside Profile with Email & Password or Google to back up your personal papers and attempts across devices.'}
+              : cloudSignedIn
+                ? `Signed in as ${cloudEmail ?? 'your account'}, but saving on this device only. Switch to Cloud Sync in Profile to back up across devices.`
+                : 'Optional: sign in inside Profile with Email & Password or Google to back up your personal papers and attempts across devices.'}
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-            {cloudSignedIn && onSyncCloudNow && (
+            {cloudSyncActive && onSyncCloudNow && (
               <button
                 type="button"
                 disabled={syncingCloud}
@@ -1309,7 +1411,8 @@ export const TestsView: React.FC<TestsViewProps> = ({
             Local Papers
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
-            Saved offline on this device ({papers.length})
+            Saved offline on this device ({localBasePapers.length}
+            {!showCachedCatalog && cachedLocalCount > 0 ? ` · ${cachedLocalCount} cached PYQ/Cloud hidden` : ''})
           </p>
         </div>
         <button
@@ -1394,6 +1497,27 @@ export const TestsView: React.FC<TestsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter local papers">
+            {cachedLocalCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={showCachedCatalog}
+                onClick={() => {
+                  setShowCachedCatalog((v) => !v);
+                  setCategoryFilter('All');
+                }}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  showCachedCatalog
+                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                    : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                {showCachedCatalog
+                  ? `Showing cached (${cachedLocalCount})`
+                  : `Show cached PYQs & Cloud (${cachedLocalCount})`}
+              </button>
+            )}
+
             <button
               type="button"
               aria-pressed={notAttemptedOnly}
@@ -1450,13 +1574,28 @@ export const TestsView: React.FC<TestsViewProps> = ({
       {filteredLocalPapers.length === 0 ? (
         <div className="app-card rounded-3xl p-8 text-center">
           <p className="text-sm font-semibold text-[#0F172A]">
-            {papers.length === 0 ? 'No local papers imported yet' : 'No papers match your filters'}
+            {localBasePapers.length === 0
+              ? cachedLocalCount > 0 && !showCachedCatalog
+                ? 'No custom local papers imported yet'
+                : 'No local papers imported yet'
+              : 'No papers match your filters'}
           </p>
           <p className="mt-1 text-xs text-[#64748B]">
-            {papers.length === 0
-              ? 'Tap Import in the top bar to upload a Test Paper (.json) file.'
+            {localBasePapers.length === 0
+              ? cachedLocalCount > 0 && !showCachedCatalog
+                ? `You have ${cachedLocalCount} cached PYQ/Cloud paper${cachedLocalCount === 1 ? '' : 's'} hidden here — import your own .json or toggle them on.`
+                : 'Tap Import in the top bar to upload a Test Paper (.json) file.'
               : 'Clear your search or filter chips to see all imported papers.'}
           </p>
+          {localBasePapers.length === 0 && cachedLocalCount > 0 && !showCachedCatalog && (
+            <button
+              type="button"
+              onClick={() => setShowCachedCatalog(true)}
+              className="mt-3 rounded-full bg-[#EFF6FF] px-4 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#DBEAFE]"
+            >
+              Show cached PYQs &amp; Cloud ({cachedLocalCount})
+            </button>
+          )}
           {(searchQuery ||
             subjectFilter !== 'All' ||
             chapterFilter !== 'All' ||
@@ -1486,6 +1625,11 @@ export const TestsView: React.FC<TestsViewProps> = ({
                 ? `${paper.durationMinutes} min`
                 : 'Untimed';
             const attempted = fullAttemptLookup.isAttempted([paper.testId], paper.title);
+            const isStd300 = isStandard300MarkExam(paper);
+            const effectiveCategory = isStd300
+              ? getEffectiveExamCategory(paper)
+              : MISC_TEST_CATEGORY_LABEL;
+            const isCached = isCachedCatalogPaper(paper);
             return (
               <article
                 key={paper.testId}
@@ -1493,9 +1637,20 @@ export const TestsView: React.FC<TestsViewProps> = ({
               >
                 <div className="min-w-0 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-[#2563EB]">
-                      {paper.examType || 'LOCAL PAPER'}
+                    <span
+                      className={
+                        isStd300
+                          ? 'text-xs font-bold text-[#2563EB]'
+                          : 'inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-bold text-[#B45309]'
+                      }
+                    >
+                      {effectiveCategory}
                     </span>
+                    {isCached && (
+                      <span className="inline-flex items-center rounded-full bg-[#EEF2F8] px-2 py-0.5 text-[10px] font-bold text-[#475569]">
+                        Cached
+                      </span>
+                    )}
                     {attempted && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-bold text-[#059669]">
                         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />

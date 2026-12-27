@@ -100,7 +100,9 @@ export const DeveloperUpdatesDrawer: React.FC<DeveloperUpdatesDrawerProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onMarkOneRead(item.id)}
+                  onClick={() => {
+                    if (isUnread) onMarkOneRead(item.id);
+                  }}
                   className={`app-card w-full rounded-3xl p-5 text-left transition-all hover:border-[#CBD5E1] ${
                     isUnread ? 'ring-1 ring-[#BFDBFE]/80' : 'opacity-90'
                   }`}

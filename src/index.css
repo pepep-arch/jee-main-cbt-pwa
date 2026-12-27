@@ -822,7 +822,8 @@ html[data-theme="dark"] .hover\:bg-\[\#E2E8F0\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#F4F8FF\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#F8FBFF\]:hover,
 html[data-theme="dark"] .hover\:bg-\[\#DBEAFE\]:hover,
-html[data-theme="dark"] .hover\:bg-\[\#D1FAE5\]:hover {
+html[data-theme="dark"] .hover\:bg-\[\#D1FAE5\]:hover,
+html[data-theme="dark"] .hover\:bg-blue-50:hover {
   background-color: #24324B !important;
 }
 

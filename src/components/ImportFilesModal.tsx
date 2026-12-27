@@ -455,11 +455,15 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
                   className={`flex items-start gap-2.5 rounded-2xl border p-4 ${
                     batchSummary.failed > 0 && batchSummary.imported === 0
                       ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
-                      : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+                      : batchSummary.failed > 0
+                        ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                        : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
                   }`}
                 >
                   {batchSummary.failed > 0 && batchSummary.imported === 0 ? (
                     <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" aria-hidden="true" />
+                  ) : batchSummary.failed > 0 ? (
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" aria-hidden="true" />
                   ) : (
                     <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#059669]" aria-hidden="true" />
                   )}

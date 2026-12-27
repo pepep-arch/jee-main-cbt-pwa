@@ -30,6 +30,7 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
   onClearAllReports,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useBodyScrollLock(true);
@@ -130,14 +131,39 @@ export const BugReportsDrawer: React.FC<BugReportsDrawerProps> = ({
                 <Download className="h-3.5 w-3.5" />
                 Export All
               </button>
-              <button
-                type="button"
-                onClick={onClearAllReports}
-                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-red-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Clear All
-              </button>
+              {confirmClearAll ? (
+                <div className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-1.5 py-1">
+                  <span className="px-1 text-[11px] font-semibold text-[#DC2626]">
+                    Clear all?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmClearAll(false);
+                      onClearAllReports();
+                    }}
+                    className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#B91C1C]"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(false)}
+                    className="rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-red-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Clear All
+                </button>
+              )}
             </div>
           )}
         </div>

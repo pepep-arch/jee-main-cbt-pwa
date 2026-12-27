@@ -200,6 +200,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [authResetMessage, setAuthResetMessage] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
   const [draftTargetExam, setDraftTargetExam] = useState<TargetExamType>(prefs.targetExam);
   const [draftTargetYear, setDraftTargetYear] = useState(prefs.targetYear);
   const [draftTargetYearText, setDraftTargetYearText] = useState(String(prefs.targetYear));
@@ -225,6 +227,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     storageSummary.analysisCount + (storageSummary.offlineAnalysisCount ?? 0);
 
   useBodyScrollLock(Boolean(sheet));
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setVerifyCooldown((c) => Math.max(0, c - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [verifyCooldown]);
 
   useEffect(() => {
     if (!sheet) return;
@@ -469,10 +479,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {isSignedIn && !authUser?.emailVerified && (
               <button
                 type="button"
-                onClick={() => void onResendVerification()}
-                className="rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309] hover:underline"
+                disabled={verifyBusy || verifyCooldown > 0}
+                onClick={() => {
+                  if (verifyBusy || verifyCooldown > 0) return;
+                  setVerifyBusy(true);
+                  void onResendVerification()
+                    .then(() => {
+                      setVerifyCooldown(60);
+                    })
+                    .catch(() => {
+                      // Parent toast handles error feedback.
+                    })
+                    .finally(() => {
+                      setVerifyBusy(false);
+                    });
+                }}
+                className="rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309] hover:underline disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Verify email
+                {verifyBusy
+                  ? 'Sending...'
+                  : verifyCooldown > 0
+                    ? `Resend in ${verifyCooldown}s`
+                    : 'Verify email'}
               </button>
             )}
           </div>
@@ -739,7 +767,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="min-w-0">
             <p className="text-sm font-medium text-[#0F172A]">Soft Pacing Alert</p>
             <p className="text-xs text-[#64748B]">
-              Gentle time badge after 2m 30s on one question during practice (off in Strict Mode).
+              Gentle subject-aware time cue (1m 30s Chem, 2m 30s Phy, 3m 30s Math) during practice (off in Strict Mode).
             </p>
           </div>
           <button
@@ -919,6 +947,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onChange={(e) => onUpdatePrefs({ targetExamDate: e.target.value })}
               className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
             />
+            {(() => {
+              if (!prefs.targetExamDate || !/^\d{4}-\d{2}-\d{2}$/.test(prefs.targetExamDate)) return null;
+              const [y, m, d] = prefs.targetExamDate.split('-').map(Number);
+              const targetMs = new Date(y, m - 1, d).getTime();
+              const today = new Date();
+              const todayMs = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+              if (targetMs >= todayMs) return null;
+              return (
+                <p role="status" className="text-[11px] font-medium text-[#B45309]">
+                  This date has passed — Smart Retry date capping is inactive until you pick an upcoming date.
+                </p>
+              );
+            })()}
             <p className="text-[11px] text-[#64748B]">
               Caps Smart Retry reviews so every question comes back at least 3 days before exam day.
             </p>

@@ -391,7 +391,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     const total = queueSnapshot.length;
     setBulkSummary({ published: publishedCount, total, failed: failedCount });
     setStatus({
-      type: failedCount > 0 ? 'error' : 'success',
+      type: failedCount > 0 ? (publishedCount === 0 ? 'error' : 'warning') : 'success',
       text:
         failedCount > 0
           ? `Published ${publishedCount} of ${total} papers (${failedCount} failed). ${lastError}`
@@ -873,14 +873,34 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                       {bulkQueue.filter((i) => i.status === 'error').length} error
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={clearBulkQueue}
-                    className="shrink-0 rounded-lg border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-50"
-                  >
-                    Clear Queue
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!busy && bulkQueue.some((i) => i.status === 'error' && i.paper) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkSummary(null);
+                          setBulkQueue((prev) =>
+                            prev.map((row) =>
+                              row.status === 'error' && row.paper
+                                ? { ...row, status: 'ready', error: undefined }
+                                : row
+                            )
+                          );
+                        }}
+                        className="shrink-0 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                      >
+                        Retry Failed
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={clearBulkQueue}
+                      className="shrink-0 rounded-lg border border-[#DCE5F2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-50"
+                    >
+                      Clear Queue
+                    </button>
+                  </div>
                 </div>
 
                 {/* Live Sequential Progress Bar */}
@@ -922,13 +942,33 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
                       Published {bulkSummary.published} of {bulkSummary.total} papers
                       {bulkSummary.failed > 0 ? ` · ${bulkSummary.failed} failed` : ''}
                     </span>
-                    <button
-                      type="button"
-                      onClick={clearBulkQueue}
-                      className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] shadow-2xs hover:bg-[#F8FAFC]"
-                    >
-                      Clear Queue
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {bulkQueue.some((i) => i.status === 'error' && i.paper) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBulkSummary(null);
+                            setBulkQueue((prev) =>
+                              prev.map((row) =>
+                                row.status === 'error' && row.paper
+                                  ? { ...row, status: 'ready', error: undefined }
+                                  : row
+                              )
+                            );
+                          }}
+                          className="rounded-lg border border-[#FDE68A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                        >
+                          Retry Failed
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={clearBulkQueue}
+                        className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] shadow-2xs hover:bg-[#F8FAFC]"
+                      >
+                        Clear Queue
+                      </button>
+                    </div>
                   </div>
                 )}
 
