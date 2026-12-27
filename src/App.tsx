@@ -367,10 +367,10 @@ export default function App() {
   }, [syncHistory]);
 
   useEffect(() => {
-    const handlePopState = () => {
+    const handleBackAction = (): boolean => {
       const overlayOutcome = consumeOverlayPopstate();
       if (overlayOutcome === 'ignored' || overlayOutcome === 'overlay_closed') {
-        return;
+        return true;
       }
       const currentView = viewRef.current;
       const histState =
@@ -389,7 +389,7 @@ export default function App() {
             // Ignore history restrictions
           }
         }
-        return;
+        return true;
       }
       if (currentView.name === 'exam') {
         try {
@@ -398,10 +398,22 @@ export default function App() {
           // Ignore history restrictions
         }
         setExamBackBlockedTick((n) => n + 1);
+        return true;
       }
+      return false;
     };
+
+    const handlePopState = () => {
+      handleBackAction();
+    };
+
+    (window as unknown as { __jeeCbtHandleBack?: () => boolean }).__jeeCbtHandleBack =
+      handleBackAction;
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      delete (window as unknown as { __jeeCbtHandleBack?: () => boolean }).__jeeCbtHandleBack;
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
 
   const activeReviewId = view.name === 'review' ? view.attemptId : '';

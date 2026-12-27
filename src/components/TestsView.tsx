@@ -950,17 +950,17 @@ export const TestsView: React.FC<TestsViewProps> = ({
                     );
                   }
                   return (
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 min-w-0 gap-3 sm:grid-cols-2">
                       {visibleChapters.map(({ chapter, rows }) => (
                         <article
                           key={chapter}
-                          className="app-card flex items-center justify-between gap-3 rounded-3xl p-4 sm:px-5"
+                          className="app-card flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-2xl p-4 sm:px-5"
                         >
-                          <div className="min-w-0">
-                            <h3 className="truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="truncate font-display text-sm font-bold text-[var(--text-primary)] sm:text-base">
                               {chapter}
                             </h3>
-                            <p className="mt-0.5 font-mono text-xs text-[#64748B] tabular-nums">
+                            <p className="mt-0.5 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
                               {rows.length} Q{rows.length === 1 ? '' : 's'} ·{' '}
                               {chapTimed ? `${Math.max(5, rows.length * 2)}m timed` : 'Untimed'}
                             </p>
@@ -968,7 +968,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => launchChapterwisePyq(chapter, rows)}
-                            className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-full bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
+                            className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-full bg-[var(--accent-indigo)] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
                           >
                             <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                             Practice

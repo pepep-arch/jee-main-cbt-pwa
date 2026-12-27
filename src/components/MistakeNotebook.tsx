@@ -1325,7 +1325,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             </p>
           </section>
         ) : (
-          <section className="grid gap-3 md:grid-cols-2">
+          <section className="grid grid-cols-1 min-w-0 gap-3 md:grid-cols-2">
             {filteredItems.map((item) => (
               <article
                 key={item.metaId}
@@ -1892,7 +1892,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                               .filter(Boolean)
                                           );
                                           return (
-                                            <div className="grid gap-1.5 sm:grid-cols-2">
+                                            <div className="grid grid-cols-1 min-w-0 gap-1.5 sm:grid-cols-2">
                                               {item.question.options.map((opt) => {
                                                 const optKey = (opt.id || opt.key || '').trim();
                                                 const optUpper = optKey.toUpperCase();
