@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
+  ArrowLeft,
   Bookmark,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Eye,
   FileDown,
@@ -183,6 +185,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [hideMastered, setHideMastered] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
+  const [activeChapter, setActiveChapter] = useState<{ subject: string; chapter: string } | null>(
+    null
+  );
+  const [activeChapterTab, setActiveChapterTab] = useState<
+    'all' | 'wrong' | 'left' | 'starred' | 'notes'
+  >('all');
+  useBodyScrollLock(Boolean(activeChapter));
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({});
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
   const [savedToastId, setSavedToastId] = useState<string | null>(null);
@@ -460,6 +469,50 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!activeChapter) return;
+    const unregister = registerOverlayBackHandler('mistake-chapter-window', () =>
+      setActiveChapter(null)
+    );
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !srsSession && !miniOpen) {
+        setActiveChapter(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [activeChapter, srsSession, miniOpen]);
+
+  const openChapterWindow = (
+    subject: string,
+    chapter: string,
+    initialTab: 'all' | 'wrong' | 'left' | 'starred' | 'notes' = 'all'
+  ) => {
+    setActiveChapter({ subject, chapter });
+    setActiveChapterTab(initialTab);
+  };
+
+  const activeChapterData = useMemo(() => {
+    if (!activeChapter) return null;
+    const normSubj = activeChapter.subject.trim().toLowerCase();
+    const normChap = activeChapter.chapter.trim().toLowerCase();
+    const items = allItems.filter(
+      (item) =>
+        (item.subject || 'General').trim().toLowerCase() === normSubj &&
+        (item.chapter || 'General').trim().toLowerCase() === normChap
+    );
+    const wrong = items.filter(
+      (item) => item.latestStatus === 'wrong' || item.latestStatus === 'partial'
+    );
+    const left = items.filter((item) => item.latestStatus === 'unattempted');
+    const starred = items.filter((item) => item.bookmarked);
+    const notes = items.filter((item) => Boolean(item.remark && item.remark.trim().length > 0));
+    return { items, wrong, left, starred, notes };
+  }, [activeChapter, allItems]);
 
   // Mini-test pool calculation
   const miniAvailableChapters = useMemo(() => {
@@ -759,89 +812,106 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   return (
     <div className="space-y-4 ui-fade-in">
       {/* Header Card with Mode Tabs (Mistakes vs Marked) + Optional Spaced Repetition Toggle */}
-      <section className="app-card rounded-3xl p-5 space-y-4">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="space-y-0.5">
-            <h1 className="font-display text-xl font-bold text-[#0F172A] sm:text-2xl">
-              Mistake Notebook
-            </h1>
-            <p className="text-xs text-[#64748B] font-mono tabular-nums">
-              {summary.wrongCount} wrong · {summary.skippedCount} left
-              {summary.partialCount > 0 ? ` · ${summary.partialCount} partial` : ''} ·{' '}
-              {summary.bookmarkedCount} starred
-              {srsEnabled ? ` · ${summary.dueCount} due today` : ''}
-            </p>
-          </div>
+      {/* Top Title Row (UI-05) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+          Mistake Notebook
+        </h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={exportingPdf || filteredItems.length === 0}
+            onClick={() => void handleExportFilteredPdf()}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+          >
+            {exportingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+            )}
+            <span>{pdfNotice || (exportingPdf ? 'Exporting...' : 'PDF')}</span>
+          </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Optional Smart Retry (Spaced Repetition) Toggle + Info Button */}
-            {onToggleSrs && (
-              <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={srsEnabled}
-                  onClick={handleSrsToggleClick}
-                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    srsEnabled
-                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
-                      : 'border-[#DCE5F2] bg-white text-[#475569] hover:bg-[#F8FAFC]'
+          {onToggleSrs && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={srsEnabled}
+                onClick={handleSrsToggleClick}
+                className={`inline-flex min-h-[38px] items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
+                  srsEnabled
+                    ? 'border-[var(--accent-indigo-bd)] bg-[var(--accent-indigo-bg)] text-[var(--accent-indigo)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <span>Smart Retry</span>
+                <span
+                  className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
+                    srsEnabled ? 'bg-[var(--accent-indigo)] justify-end' : 'bg-[var(--border-strong)] justify-start'
                   }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Smart Retry</span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                      srsEnabled ? 'bg-[#2563EB] text-white' : 'bg-[#EEF2F8] text-[#64748B]'
-                    }`}
-                  >
-                    {srsEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenSrsInfo}
-                  aria-label="Learn how Smart Retry (Spaced Repetition) works"
-                  title="About Smart Retry (Spaced Repetition)"
-                  className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-2xl border border-[#DCE5F2] bg-white text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#2563EB]"
-                >
-                  <HelpCircle className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={exportingPdf || filteredItems.length === 0}
-              onClick={() => void handleExportFilteredPdf()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl border border-[#DCE5F2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-            >
-              {exportingPdf ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <FileDown className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
-              )}
-              <span>{pdfNotice || (exportingPdf ? 'Exporting...' : 'Export PDF')}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMiniSubject(subjectFilter);
-                setMiniChapter(chapterFilter);
-                setMiniOpen(true);
-              }}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-2xl bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              Mini-Test
-            </button>
-          </div>
+                  <span className="h-4 w-4 rounded-full bg-white" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenSrsInfo}
+                aria-label="Learn how Smart Retry works"
+                title="About Smart Retry"
+                className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent-indigo)]"
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
+      </div>
 
-        {/* Dedicated View Switch: Mistakes | Starred | Notes & Formulas */}
+      {/* Obsidian Summary Hero Card (UI-05) */}
+      <section className="card-hero-dark rounded-[20px] px-4 py-4 sm:px-6 sm:py-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="grid grid-cols-3 gap-5 sm:gap-8">
+            <div>
+              <p className="font-display text-2xl font-bold text-white tabular-nums sm:text-3xl">
+                {summary.wrongCount}
+              </p>
+              <p className="mt-0.5 text-[11px] font-semibold text-[#A0A6B3]">Wrong</p>
+            </div>
+            <div>
+              <p className="font-display text-2xl font-bold text-white tabular-nums sm:text-3xl">
+                {summary.skippedCount}
+              </p>
+              <p className="mt-0.5 text-[11px] font-semibold text-[#A0A6B3]">Left</p>
+            </div>
+            <div>
+              <p className="font-display text-2xl font-bold text-white tabular-nums sm:text-3xl">
+                {summary.bookmarkedCount}
+              </p>
+              <p className="mt-0.5 text-[11px] font-semibold text-[#A0A6B3]">Starred</p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMiniSubject(subjectFilter);
+              setMiniChapter(chapterFilter);
+              setMiniOpen(true);
+            }}
+            className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent-indigo)] px-5 py-2 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap sm:text-sm"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            Mini-Test →
+          </button>
+        </div>
+      </section>
+
+      {/* Main Filter & Section Card */}
+      <section className="app-card rounded-2xl p-4 space-y-3.5 sm:p-5">
+        {/* Dedicated View Switch: Errors | Starred | Notes */}
         <div
-          className="grid grid-cols-3 gap-1 rounded-2xl bg-[#EEF2F8] p-1"
+          className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1"
           role="tablist"
           aria-label="Mistake Notebook sections"
         >
@@ -850,10 +920,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             role="tab"
             aria-selected={viewMode === 'mistakes'}
             onClick={() => setViewMode('mistakes')}
-            className={`min-h-[40px] rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all sm:px-3 sm:text-sm whitespace-nowrap ${
+            className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[11px] font-bold sm:px-3 sm:text-sm whitespace-nowrap ${
               viewMode === 'mistakes'
-                ? 'bg-white text-[#2563EB] shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
+                ? 'bg-[var(--accent-indigo)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             Errors ({summary.totalActive})
@@ -863,18 +933,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             role="tab"
             aria-selected={viewMode === 'marked'}
             onClick={() => setViewMode('marked')}
-            className={`inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all sm:px-3 sm:text-sm whitespace-nowrap ${
+            className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold sm:px-3 sm:text-sm whitespace-nowrap ${
               viewMode === 'marked'
-                ? 'bg-white text-[#B45309] shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
+                ? 'bg-[var(--accent-indigo)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Bookmark
-              className={`h-3.5 w-3.5 ${
-                viewMode === 'marked' ? 'fill-amber-400 text-amber-600' : ''
-              }`}
-              aria-hidden="true"
-            />
             Starred ({summary.bookmarkedCount})
           </button>
           <button
@@ -882,13 +946,12 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             role="tab"
             aria-selected={viewMode === 'notes'}
             onClick={() => setViewMode('notes')}
-            className={`inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all sm:px-3 sm:text-sm whitespace-nowrap ${
+            className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold sm:px-3 sm:text-sm whitespace-nowrap ${
               viewMode === 'notes'
-                ? 'bg-white text-[#059669] shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
+                ? 'bg-[var(--accent-indigo)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <NotebookPen className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="truncate">Notes ({notesItems.length})</span>
           </button>
         </div>
@@ -1332,17 +1395,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                           }
                         }
                       }
-                      setSubjectFilter('All');
-                      setChapterFilter('All');
-                      setStatusFilter('all');
-                      setReasonFilter('All');
-                      setDueOnly(false);
-                      setViewMode(nextMode);
-                      setExpandedChapters((prev) => {
-                        const next = new Set(prev);
-                        next.add(resolvedKey);
-                        return next;
-                      });
+                      openChapterWindow(
+                        item.subject.trim() || 'General',
+                        item.chapter.trim() || 'Uncategorized',
+                        'notes'
+                      );
                       setExpandedId(item.metaId);
                     }}
                     className="inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-[#DCE5F2] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] transition-colors hover:bg-[#EFF6FF]"
@@ -1371,127 +1428,253 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         <div className="space-y-6">
           {subjectGroups.map((subjGroup) => (
             <section key={subjGroup.subject} className="space-y-3">
-              {/* Subject Section Header */}
+              {/* Subject Section Header (UI-05 uppercase kicker) */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <h2 className="font-display text-base font-bold tracking-tight text-[#0F172A] sm:text-lg">
+                <h2 className="section-kicker !text-xs">
                   {subjGroup.subject}
                 </h2>
-                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                  <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#DC2626]">
-                    {subjGroup.wrongCount} Wrong
-                  </span>
-                  <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 font-semibold text-[#475569]">
-                    {subjGroup.leftCount} Left
-                  </span>
-                  {srsEnabled && (
-                    <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 font-semibold text-[#2563EB]">
-                      {subjGroup.dueCount} Due
-                    </span>
-                  )}
-                </div>
+                <p className="font-mono text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                  {subjGroup.wrongCount}W · {subjGroup.leftCount}L
+                  {srsEnabled ? ` · ${subjGroup.dueCount} Due` : ''}
+                </p>
               </div>
 
-              {/* Chapters inside Subject */}
-              <div className="space-y-3">
+              {/* Chapters inside Subject — clicking any row opens its dedicated window */}
+              <div className="app-card cv-auto-row divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl">
                 {subjGroup.chapters.map((chapGroup) => {
                   const key = `${subjGroup.subject}::${chapGroup.chapter}`;
-                  const isOpen = expandedChapters.has(key);
+                  const drillableChapterItems = chapGroup.items.filter(isDrillableMistakeItem);
                   return (
-                    <div key={key} className="app-card cv-auto-row overflow-hidden rounded-2xl">
-                      <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                        <button
-                          type="button"
-                          aria-expanded={isOpen}
-                          onClick={() => toggleChapter(key)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        >
-                          <span className="min-w-0 flex-1 space-y-1">
-                            <span className="block truncate font-display text-sm font-bold text-[#0F172A] sm:text-base">
-                              {chapGroup.chapter}
-                            </span>
-                            <span className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                              <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 font-semibold text-[#DC2626]">
-                                {chapGroup.wrongCount} Wrong
-                              </span>
-                              <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 font-semibold text-[#475569]">
-                                {chapGroup.leftCount} Left
-                              </span>
-                              {srsEnabled && (
-                                <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-semibold text-[#2563EB]">
-                                  {chapGroup.dueCount} Due
-                                </span>
-                              )}
-                              {chapGroup.bookmarkedCount > 0 && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFFBEB] px-2 py-0.5 font-semibold text-[#B45309]">
-                                  <Bookmark
-                                    className="h-2.5 w-2.5 fill-amber-400 text-amber-600"
-                                    aria-hidden="true"
-                                  />
-                                  {chapGroup.bookmarkedCount}
-                                </span>
-                              )}
-                            </span>
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openChapterWindow(
+                            subjGroup.subject,
+                            chapGroup.chapter,
+                            viewMode === 'marked' ? 'starred' : 'all'
+                          )
+                        }
+                        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-display text-sm font-bold text-[var(--text-primary)] sm:text-base">
+                            {chapGroup.chapter}
                           </span>
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569]">
-                            {isOpen ? (
-                              <ChevronUp className="h-4 w-4" aria-hidden="true" />
-                            ) : (
-                              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] tabular-nums">
+                            <span>{chapGroup.wrongCount}W</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{chapGroup.leftCount}L</span>
+                            {chapGroup.bookmarkedCount > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-0.5 text-[#D97706]">
+                                  {chapGroup.bookmarkedCount}★
+                                </span>
+                              </>
+                            )}
+                            {srsEnabled && chapGroup.dueCount > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[var(--accent-indigo)] font-bold">
+                                  {chapGroup.dueCount} due
+                                </span>
+                              </>
                             )}
                           </span>
+                        </span>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        {drillableChapterItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              startDrill(
+                                drillableChapterItems,
+                                `Chapter Practice: ${chapGroup.chapter} (${drillableChapterItems.length} Qs)`
+                              )
+                            }
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--accent-indigo)] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
+                          >
+                            Practice ({drillableChapterItems.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Open ${chapGroup.chapter}`}
+                          onClick={() =>
+                            openChapterWindow(
+                              subjGroup.subject,
+                              chapGroup.chapter,
+                              viewMode === 'marked' ? 'starred' : 'all'
+                            )
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
                         </button>
-
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          {srsEnabled && (() => {
-                            const retryableItems = chapGroup.items.filter((i) => !i.mastered);
-                            const hasRetryable = retryableItems.length > 0;
-                            return (
-                              <button
-                                type="button"
-                                disabled={!hasRetryable}
-                                title={
-                                  hasRetryable
-                                    ? `Retry ${retryableItems.length} unmastered question${retryableItems.length === 1 ? '' : 's'}`
-                                    : 'All questions in this chapter are already mastered'
-                                }
-                                onClick={() =>
-                                  startSrsFlow(
-                                    retryableItems,
-                                    `Retry Chapter: ${chapGroup.chapter}`
-                                  )
-                                }
-                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#DBEAFE] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-                              >
-                                <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                                Retry Chapter
-                              </button>
-                            );
-                          })()}
-                          {(() => {
-                            const drillableChapterItems = chapGroup.items.filter(isDrillableMistakeItem);
-                            if (drillableChapterItems.length === 0) return null;
-                            return (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  startDrill(
-                                    drillableChapterItems,
-                                    `Chapter Practice: ${chapGroup.chapter} (${drillableChapterItems.length} Qs)`
-                                  )
-                                }
-                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] whitespace-nowrap"
-                              >
-                                <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                                Practice ({drillableChapterItems.length})
-                              </button>
-                            );
-                          })()}
-                        </div>
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
 
-                      {isOpen && (
-                        <div className="divide-y divide-[#EEF2F8] border-t border-[#EEF2F8]">
-                          {chapGroup.items.map((item) => {
+      {/* Dedicated Full-Screen Chapter Window (replaces inline dropdown) */}
+      {activeChapter &&
+        activeChapterData &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activeChapter.chapter} questions`}
+            className="fixed inset-0 z-[75] flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+          >
+            {/* Sticky Chapter Header */}
+            <header className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] pt-[var(--safe-top)]">
+              <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveChapter(null)}
+                    aria-label="Back to Mistake Notebook"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <div className="min-w-0">
+                    <p className="section-kicker truncate">{activeChapter.subject}</p>
+                    <h2 className="truncate font-display text-base font-bold text-[var(--text-primary)] sm:text-lg">
+                      {activeChapter.chapter}
+                    </h2>
+                  </div>
+                </div>
+
+                {(() => {
+                  const pool =
+                    activeChapterTab === 'wrong'
+                      ? activeChapterData.wrong
+                      : activeChapterTab === 'left'
+                        ? activeChapterData.left
+                        : activeChapterTab === 'starred'
+                          ? activeChapterData.starred
+                          : activeChapterTab === 'notes'
+                            ? activeChapterData.notes
+                            : activeChapterData.items;
+                  const drillable = pool.filter(isDrillableMistakeItem);
+                  return (
+                    <div className="flex shrink-0 items-center gap-2">
+                      {drillable.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveChapter(null);
+                            startDrill(
+                              drillable,
+                              `Chapter Practice: ${activeChapter.chapter} (${drillable.length} Qs)`
+                            );
+                          }}
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-[var(--accent-indigo)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
+                        >
+                          <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                          Practice ({drillable.length})
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Separated Tabs: All | Wrong | Left | Starred | Notes */}
+              <div className="mx-auto max-w-4xl px-4 pb-3 sm:px-6">
+                <div
+                  role="tablist"
+                  aria-label="Filter questions in this chapter"
+                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                >
+                  {(
+                    [
+                      { id: 'all' as const, label: 'All', count: activeChapterData.items.length },
+                      { id: 'wrong' as const, label: 'Wrong', count: activeChapterData.wrong.length },
+                      { id: 'left' as const, label: 'Left', count: activeChapterData.left.length },
+                      {
+                        id: 'starred' as const,
+                        label: 'Starred',
+                        count: activeChapterData.starred.length,
+                      },
+                      { id: 'notes' as const, label: 'Notes', count: activeChapterData.notes.length },
+                    ] as const
+                  ).map((t) => {
+                    const active = activeChapterTab === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveChapterTab(t.id)}
+                        className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--accent-indigo)] text-white'
+                            : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <span>{t.label}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {t.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </header>
+
+            {/* Scrollable Question List */}
+            <div className="exam-scroll-container flex-1 overflow-y-auto px-4 py-4 pb-[calc(2rem+var(--safe-bottom))] sm:px-6">
+              <div className="mx-auto max-w-4xl space-y-3">
+                {(() => {
+                  const list =
+                    activeChapterTab === 'wrong'
+                      ? activeChapterData.wrong
+                      : activeChapterTab === 'left'
+                        ? activeChapterData.left
+                        : activeChapterTab === 'starred'
+                          ? activeChapterData.starred
+                          : activeChapterTab === 'notes'
+                            ? activeChapterData.notes
+                            : activeChapterData.items;
+
+                  if (list.length === 0) {
+                    return (
+                      <div className="app-card rounded-2xl p-8 text-center">
+                        <p className="text-sm font-bold text-[var(--text-primary)]">
+                          No {activeChapterTab === 'all' ? '' : activeChapterTab} questions in this chapter
+                        </p>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                          Switch tabs above to inspect other saved questions from {activeChapter.chapter}.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="app-card divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl">
+                      {list.map((item) => {
                             const isExpanded = expandedId === item.metaId;
                             const dueText = srsEnabled ? formatDueLabel(item, nowMs) : null;
                             const draftVal =
@@ -1820,17 +2003,15 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                 })()}
                               </article>
                             );
-                          })}
-                        </div>
-                      )}
+                      })}
                     </div>
                   );
-                })}
+                })()}
               </div>
-            </section>
-          ))}
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Interactive Spaced Repetition Retry Modal */}
       {srsSession &&
