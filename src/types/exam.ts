@@ -537,6 +537,9 @@ export interface ExamAttempt {
   totalActiveQuestionTimeSeconds?: number;
   totalAwayTimeSeconds?: number;
   strictMode: boolean;
+  strictPauseUsed?: boolean;
+  pauseCount?: number;
+  totalPausedMs?: number;
   includeInAnalysis?: boolean;
   autoSubmitted: boolean;
   autoSubmitReason: AutoSubmitReason;

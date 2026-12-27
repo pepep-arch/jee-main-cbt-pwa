@@ -57,6 +57,47 @@ export {
 };
 
 export const STRICT_EXIT_LIMIT_SECONDS = 30;
+export const STANDARD_JEE_MAIN_MAX_MARKS = 300;
+export const MISC_TEST_CATEGORY_LABEL = 'Miscellaneous / Chapterwise Test';
+
+export function isStandard300MarkExam(item: {
+  maxMarks?: number | null;
+  totalMarks?: number | null;
+}): boolean {
+  const resolved =
+    typeof item.maxMarks === 'number' && Number.isFinite(item.maxMarks) && item.maxMarks > 0
+      ? item.maxMarks
+      : typeof item.totalMarks === 'number' &&
+          Number.isFinite(item.totalMarks) &&
+          item.totalMarks > 0
+        ? item.totalMarks
+        : null;
+  return resolved !== null && Math.round(resolved) === STANDARD_JEE_MAIN_MAX_MARKS;
+}
+
+export function getEffectiveExamCategory(item: {
+  maxMarks?: number | null;
+  totalMarks?: number | null;
+  examType?: string | null;
+}): string {
+  if (!isStandard300MarkExam(item)) {
+    return MISC_TEST_CATEGORY_LABEL;
+  }
+  const raw = item.examType?.trim();
+  return raw || 'Full Mock';
+}
+
+export function filterStandard300MarkAttempts<T extends { maxMarks?: number | null }>(
+  attempts: T[]
+): T[] {
+  return attempts.filter((a) => isStandard300MarkExam(a));
+}
+
+export function filterStandard300MarkOffline<T extends { maxMarks?: number | null }>(
+  offline: T[]
+): T[] {
+  return offline.filter((o) => isStandard300MarkExam(o));
+}
 
 export function computeTotalPausedMs(
   session: Pick<InProgressExam, 'pausedAt' | 'totalPausedMs'>,
@@ -451,6 +492,11 @@ export function evaluateExamAttempt(params: {
     totalActiveQuestionTimeSeconds,
     totalAwayTimeSeconds,
     strictMode: session.strictMode,
+    ...(session.strictPauseUsed ? { strictPauseUsed: true } : {}),
+    ...(typeof session.pauseCount === 'number' && session.pauseCount > 0
+      ? { pauseCount: session.pauseCount }
+      : {}),
+    ...(pausedTotalMs > 0 ? { totalPausedMs: pausedTotalMs } : {}),
     includeInAnalysis: session.includeInAnalysis ?? true,
     autoSubmitted,
     autoSubmitReason,

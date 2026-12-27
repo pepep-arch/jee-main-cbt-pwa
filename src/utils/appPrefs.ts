@@ -208,7 +208,7 @@ export function loadUserPreferences(): UserPreferences {
         typeof parsed.dailyRetryGoal === 'number' &&
         Number.isFinite(parsed.dailyRetryGoal) &&
         parsed.dailyRetryGoal >= 5 &&
-        parsed.dailyRetryGoal <= 50
+        parsed.dailyRetryGoal <= 30
           ? Math.round(parsed.dailyRetryGoal)
           : 10,
       ...(typeof parsed.prefsUpdatedAt === 'number' &&
@@ -244,14 +244,24 @@ export interface DeletedRecordTombstones {
 }
 
 const TOMBSTONES_STORAGE_KEY = 'jee_cbt_deleted_tombstones_v1';
-const MAX_TOMBSTONES_PER_BUCKET = 150;
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_TOMBSTONES_SAFETY_CAP = 2000;
+
+function getTombstonesStorageKey(uid?: string | null): string {
+  const clean = typeof uid === 'string' ? uid.trim() : '';
+  return clean ? `${TOMBSTONES_STORAGE_KEY}:${clean}` : TOMBSTONES_STORAGE_KEY;
+}
 
 export function createEmptyTombstones(): DeletedRecordTombstones {
   return { papers: {}, attempts: {}, analyses: {}, offlineAnalyses: {} };
 }
 
-function sanitizeTombstoneBucket(raw: unknown): Record<string, number> {
+function sanitizeTombstoneBucket(
+  raw: unknown,
+  nowMs: number = Date.now()
+): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const minTs = nowMs - TOMBSTONE_TTL_MS;
   const entries: Array<[string, number]> = [];
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (
@@ -259,35 +269,40 @@ function sanitizeTombstoneBucket(raw: unknown): Record<string, number> {
       k.length <= 200 &&
       typeof v === 'number' &&
       Number.isFinite(v) &&
-      v > 0
+      v > 0 &&
+      v >= minTs
     ) {
       entries.push([k, Math.round(v)]);
     }
   }
   entries.sort((a, b) => b[1] - a[1]);
   const out: Record<string, number> = {};
-  for (const [k, v] of entries.slice(0, MAX_TOMBSTONES_PER_BUCKET)) {
+  for (const [k, v] of entries.slice(0, MAX_TOMBSTONES_SAFETY_CAP)) {
     out[k] = v;
   }
   return out;
 }
 
-export function sanitizeDeletedTombstones(raw: unknown): DeletedRecordTombstones {
+export function sanitizeDeletedTombstones(
+  raw: unknown,
+  nowMs: number = Date.now()
+): DeletedRecordTombstones {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return createEmptyTombstones();
   }
   const obj = raw as Record<string, unknown>;
   return {
-    papers: sanitizeTombstoneBucket(obj.papers),
-    attempts: sanitizeTombstoneBucket(obj.attempts),
-    analyses: sanitizeTombstoneBucket(obj.analyses),
-    offlineAnalyses: sanitizeTombstoneBucket(obj.offlineAnalyses),
+    papers: sanitizeTombstoneBucket(obj.papers, nowMs),
+    attempts: sanitizeTombstoneBucket(obj.attempts, nowMs),
+    analyses: sanitizeTombstoneBucket(obj.analyses, nowMs),
+    offlineAnalyses: sanitizeTombstoneBucket(obj.offlineAnalyses, nowMs),
   };
 }
 
 export function mergeDeletedTombstones(
   local: DeletedRecordTombstones,
-  remote?: Partial<DeletedRecordTombstones> | null
+  remote?: Partial<DeletedRecordTombstones> | null,
+  nowMs: number = Date.now()
 ): DeletedRecordTombstones {
   const mergeBucket = (
     a: Record<string, number>,
@@ -301,7 +316,7 @@ export function mergeDeletedTombstones(
         }
       }
     }
-    return sanitizeTombstoneBucket(merged);
+    return sanitizeTombstoneBucket(merged, nowMs);
   };
   return {
     papers: mergeBucket(local.papers, remote?.papers),
@@ -311,10 +326,10 @@ export function mergeDeletedTombstones(
   };
 }
 
-export function loadDeletedTombstones(): DeletedRecordTombstones {
+export function loadDeletedTombstones(uid?: string | null): DeletedRecordTombstones {
   if (typeof window === 'undefined') return createEmptyTombstones();
   try {
-    const raw = window.localStorage.getItem(TOMBSTONES_STORAGE_KEY);
+    const raw = window.localStorage.getItem(getTombstonesStorageKey(uid));
     if (!raw) return createEmptyTombstones();
     return sanitizeDeletedTombstones(JSON.parse(raw));
   } catch {
@@ -322,13 +337,28 @@ export function loadDeletedTombstones(): DeletedRecordTombstones {
   }
 }
 
-export function saveDeletedTombstones(tombstones: DeletedRecordTombstones): void {
+export function saveDeletedTombstones(
+  tombstones: DeletedRecordTombstones,
+  uid?: string | null
+): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
-      TOMBSTONES_STORAGE_KEY,
+      getTombstonesStorageKey(uid),
       JSON.stringify(sanitizeDeletedTombstones(tombstones))
     );
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+export function clearDeletedTombstones(uid?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(getTombstonesStorageKey(uid));
+    if (uid) {
+      window.localStorage.removeItem(TOMBSTONES_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage quota / private mode errors
   }
@@ -351,6 +381,7 @@ export function mergePreferencesNewestWins(
       : 0;
 
   const cloudWins = cloudTs > localTs;
+  const localWins = localTs > cloudTs;
   const mergedChapterStatusMap: Record<string, 'not_started' | 'revising' | 'confident'> = {};
   const addStatuses = (src?: Record<string, unknown>) => {
     if (!src || typeof src !== 'object') return;
@@ -362,9 +393,11 @@ export function mergePreferencesNewestWins(
       }
     }
   };
-  if (cloudWins) {
-    addStatuses(localPrefs.chapterStatusMap);
+  if (cloudWins && cloudPrefs.chapterStatusMap !== undefined) {
+    // Authoritative replacement prevents resetting a chapter to To Do from ping-ponging back
     addStatuses(cloudPrefs.chapterStatusMap);
+  } else if (localWins && localPrefs.chapterStatusMap !== undefined) {
+    addStatuses(localPrefs.chapterStatusMap);
   } else {
     addStatuses(cloudPrefs.chapterStatusMap);
     addStatuses(localPrefs.chapterStatusMap);

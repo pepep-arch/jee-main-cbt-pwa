@@ -223,7 +223,7 @@ function compactPreferencesForCloud(
     typeof prefs.dailyRetryGoal === 'number' &&
     Number.isFinite(prefs.dailyRetryGoal) &&
     prefs.dailyRetryGoal >= 5 &&
-    prefs.dailyRetryGoal <= 50
+    prefs.dailyRetryGoal <= 30
   ) {
     out.dailyRetryGoal = Math.round(prefs.dailyRetryGoal);
   }
@@ -410,14 +410,42 @@ export async function fetchCloudBackupSummary(userId: string): Promise<CloudBack
   };
 }
 
+function buildAtomicPrefsDotPatch(
+  preferences?: Partial<UserPreferences>,
+  deletedRecords?: DeletedRecordTombstones
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  const compactedPrefs = preferences
+    ? compactPreferencesForCloud(preferences, deletedRecords)
+    : undefined;
+  if (compactedPrefs) {
+    for (const [k, v] of Object.entries(compactedPrefs)) {
+      patch[`preferences.${k}`] = v;
+    }
+    if (deletedRecords !== undefined && !('deletedRecords' in compactedPrefs)) {
+      patch['preferences.deletedRecords'] = deleteField();
+    }
+  } else if (deletedRecords !== undefined) {
+    const cleanDel = sanitizeDeletedTombstones(deletedRecords);
+    const hasAnyDel =
+      Object.keys(cleanDel.papers).length > 0 ||
+      Object.keys(cleanDel.attempts).length > 0 ||
+      Object.keys(cleanDel.analyses).length > 0 ||
+      Object.keys(cleanDel.offlineAnalyses).length > 0;
+    patch['preferences.deletedRecords'] = hasAnyDel ? cleanDel : deleteField();
+  }
+  return patch;
+}
+
 export async function saveUserProfileToCloud(params: {
   user: User;
   displayName?: string;
   username?: string;
   storageMode?: StorageMode;
   preferences?: Partial<UserPreferences>;
+  deletedRecords?: DeletedRecordTombstones;
 }): Promise<void> {
-  const { user, displayName, username, storageMode, preferences } = params;
+  const { user, displayName, username, storageMode, preferences, deletedRecords } = params;
   const uid = user.uid;
   const path = `users/${uid}`;
   try {
@@ -425,28 +453,18 @@ export async function saveUserProfileToCloud(params: {
     const snap = await getDoc(ref);
     const safeDisplayName = (displayName ?? user.displayName ?? '').trim().slice(0, 120);
     const safeEmail = (user.email ?? '').trim().slice(0, 200);
-    const patch: Record<string, unknown> = {
-      ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
-      ...(username ? { username: toSafeUsername(username) } : {}),
-      ...(safeEmail ? { email: safeEmail } : {}),
-      ...(storageMode ? { storageMode } : {}),
-      ...(preferences ? { preferences: compactPreferencesForCloud(preferences) } : {}),
-      updatedAt: serverTimestamp(),
-    };
+    const compactedPrefs = preferences
+      ? compactPreferencesForCloud(preferences, deletedRecords)
+      : undefined;
     if (snap.exists()) {
       const updatePatch: Record<string, unknown> = {
         ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
         ...(username ? { username: toSafeUsername(username) } : {}),
         ...(safeEmail ? { email: safeEmail } : {}),
         ...(storageMode ? { storageMode } : {}),
+        ...buildAtomicPrefsDotPatch(preferences, deletedRecords),
         updatedAt: serverTimestamp(),
       };
-      if (preferences) {
-        const compacted = compactPreferencesForCloud(preferences);
-        for (const [k, v] of Object.entries(compacted)) {
-          updatePatch[`preferences.${k}`] = v;
-        }
-      }
       await updateDoc(ref, updatePatch);
     } else {
       await setDoc(ref, {
@@ -456,8 +474,13 @@ export async function saveUserProfileToCloud(params: {
         mistakeMetaCount: 0,
         analysisCount: 0,
         offlineAnalysisCount: 0,
-        ...patch,
+        ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
+        ...(username ? { username: toSafeUsername(username) } : {}),
+        ...(safeEmail ? { email: safeEmail } : {}),
+        ...(storageMode ? { storageMode } : {}),
+        ...(compactedPrefs ? { preferences: compactedPrefs } : {}),
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
     }
   } catch (error) {
@@ -803,23 +826,10 @@ export async function pushLocalBackupToCloud(params: {
       ? compactPreferencesForCloud(profile.preferences, profile.deletedRecords)
       : undefined;
     if (profileSnap.exists()) {
-      const atomicPatch: Record<string, unknown> = { ...profileBase };
-      if (compactedPrefs) {
-        for (const [k, v] of Object.entries(compactedPrefs)) {
-          atomicPatch[`preferences.${k}`] = v;
-        }
-        if (profile?.deletedRecords !== undefined && !('deletedRecords' in compactedPrefs)) {
-          atomicPatch['preferences.deletedRecords'] = deleteField();
-        }
-      } else if (profile?.deletedRecords !== undefined) {
-        const cleanDel = sanitizeDeletedTombstones(profile.deletedRecords);
-        const hasAnyDel =
-          Object.keys(cleanDel.papers).length > 0 ||
-          Object.keys(cleanDel.attempts).length > 0 ||
-          Object.keys(cleanDel.analyses).length > 0 ||
-          Object.keys(cleanDel.offlineAnalyses).length > 0;
-        atomicPatch['preferences.deletedRecords'] = hasAnyDel ? cleanDel : deleteField();
-      }
+      const atomicPatch: Record<string, unknown> = {
+        ...profileBase,
+        ...buildAtomicPrefsDotPatch(profile?.preferences, profile?.deletedRecords),
+      };
       await updateDoc(profileRef, atomicPatch);
     } else {
       await setDoc(profileRef, {

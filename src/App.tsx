@@ -94,6 +94,8 @@ import {
 import { createInitialTelemetrySession } from './utils/telemetry';
 import {
   type DeletedRecordTombstones,
+  clearDeletedTombstones,
+  createEmptyTombstones,
   loadDeletedTombstones,
   loadUserPreferences,
   mergeDeletedTombstones,
@@ -248,7 +250,7 @@ export default function App() {
       deletedTombstonesRef.current = mergeDeletedTombstones(deletedTombstonesRef.current, {
         [kind]: { [id]: now },
       });
-      saveDeletedTombstones(deletedTombstonesRef.current);
+      saveDeletedTombstones(deletedTombstonesRef.current, authUserRef.current?.uid);
     },
     []
   );
@@ -262,7 +264,7 @@ export default function App() {
         ...deletedTombstonesRef.current,
         [kind]: nextBucket,
       };
-      saveDeletedTombstones(deletedTombstonesRef.current);
+      saveDeletedTombstones(deletedTombstonesRef.current, authUserRef.current?.uid);
     }
   }, []);
 
@@ -510,6 +512,20 @@ export default function App() {
   // Listen for Firebase Auth session changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      const prevUid = authUserRef.current?.uid ?? null;
+      const nextUid = user?.uid ?? null;
+      if (prevUid !== nextUid) {
+        deletedTombstonesRef.current = nextUid
+          ? loadDeletedTombstones(nextUid)
+          : createEmptyTombstones();
+        deletedDuringSyncRef.current = {
+          papers: new Set(),
+          attempts: new Set(),
+          analyses: new Set(),
+          offlineAnalyses: new Set(),
+        };
+        oversizedWarnedKeysRef.current.clear();
+      }
       setAuthUser(user);
       if (user) {
         updatePrefs(
@@ -627,7 +643,7 @@ export default function App() {
         cloudProfile?.deletedRecords
       );
       deletedTombstonesRef.current = tombstones;
-      saveDeletedTombstones(tombstones);
+      saveDeletedTombstones(tombstones, targetUser.uid);
 
       // Pull cloud records FIRST so another device's newer edits are never overwritten
       const pulled = await pullCloudBackupRecords(targetUser.uid);
@@ -724,17 +740,27 @@ export default function App() {
       const analysesToPush = safeLocalAnalyses.filter((an) => !cloudAnalysisIds.has(an.analysisId));
       const offlineToPush = safeLocalOffline.filter((o) => !cloudOfflineIds.has(o.id));
 
+      const localPrefsTs =
+        typeof curPrefs.prefsUpdatedAt === 'number' && Number.isFinite(curPrefs.prefsUpdatedAt)
+          ? curPrefs.prefsUpdatedAt
+          : 0;
+      const cloudPrefsTs =
+        typeof cloudProfile?.preferences?.prefsUpdatedAt === 'number' &&
+        Number.isFinite(cloudProfile.preferences.prefsUpdatedAt)
+          ? cloudProfile.preferences.prefsUpdatedAt
+          : 0;
+      const cloudWins = cloudPrefsTs > localPrefsTs;
       const mergedPrefsBase = mergePreferencesNewestWins(curPrefs, cloudProfile?.preferences);
       const mergedPrefs: UserPreferences = {
         ...mergedPrefsBase,
         ...(overrideProfile?.displayName
           ? { displayName: overrideProfile.displayName }
-          : cloudProfile?.displayName && !curPrefs.hasCompletedOnboarding
+          : cloudProfile?.displayName && (cloudWins || !curPrefs.hasCompletedOnboarding)
             ? { displayName: cloudProfile.displayName }
             : {}),
         ...(overrideProfile?.username
           ? { username: overrideProfile.username }
-          : cloudProfile?.username && !curPrefs.hasCompletedOnboarding
+          : cloudProfile?.username && (cloudWins || !curPrefs.hasCompletedOnboarding)
             ? { username: cloudProfile.username }
             : {}),
       };
@@ -1019,7 +1045,17 @@ export default function App() {
 
   const handleCloudSignOut = useCallback(async () => {
     try {
+      const prevUid = authUserRef.current?.uid ?? null;
       await signOutFromBackup();
+      deletedTombstonesRef.current = createEmptyTombstones();
+      deletedDuringSyncRef.current = {
+        papers: new Set(),
+        attempts: new Set(),
+        analyses: new Set(),
+        offlineAnalyses: new Set(),
+      };
+      oversizedWarnedKeysRef.current.clear();
+      clearDeletedTombstones(prevUid);
       updatePrefs({ cloudSignedIn: false, storageMode: 'local' }, { skipSync: true });
       setFeedback({
         type: 'success',
@@ -1783,14 +1819,19 @@ export default function App() {
 
   const handleSplashComplete = useCallback(
     (chosenMode: StorageMode) => {
-      updatePrefs({ hasCompletedOnboarding: true, storageMode: chosenMode });
+      const effectiveMode: StorageMode =
+        chosenMode === 'cloud' && !authUserRef.current ? 'local' : chosenMode;
+      updatePrefs(
+        { hasCompletedOnboarding: true, storageMode: effectiveMode },
+        { skipSync: true }
+      );
       setSplashDone(true);
     },
     [updatePrefs]
   );
 
   const handleSkipDemo = useCallback(() => {
-    updatePrefs({ hasCompletedOnboarding: true });
+    updatePrefs({ hasCompletedOnboarding: true }, { skipSync: true });
     setSplashDone(true);
   }, [updatePrefs]);
 

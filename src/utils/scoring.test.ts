@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MISC_TEST_CATEGORY_LABEL,
+  STANDARD_JEE_MAIN_MAX_MARKS,
   advanceSectionTimersByElapsed,
   applyActiveTimeSnapshot,
   buildResultExportPayload,
@@ -12,8 +14,12 @@ import {
   createInitialQuestionStates,
   evaluateExamAttempt,
   evaluateStrictExitTimeout,
+  filterStandard300MarkAttempts,
+  filterStandard300MarkOffline,
   formatCountdown,
+  getEffectiveExamCategory,
   isAnswerCorrect,
+  isStandard300MarkExam,
   resolveQuestionCommit,
   shouldRecordFocusExit,
   validateAndNormalizePaper,
@@ -857,6 +863,9 @@ test('timed and strict exam pause freezes remainingSeconds, section timers, and 
     autoSubmitReason: null,
   });
   assert.equal(attemptWhilePaused.totalTimeSeconds, 600);
+  assert.equal(attemptWhilePaused.strictPauseUsed, true);
+  assert.equal(attemptWhilePaused.pauseCount, 1);
+  assert.equal(attemptWhilePaused.totalPausedMs, 1_200_000);
 
   // Resuming at reloadNow (totalPausedMs = 1_200_000, pausedAt = null) and working 300s more
   const resumedNow = reloadNow + 300_000;
@@ -876,4 +885,52 @@ test('timed and strict exam pause freezes remainingSeconds, section timers, and 
     autoSubmitReason: null,
   });
   assert.equal(attemptAfterResume.totalTimeSeconds, 900);
+  assert.equal(attemptAfterResume.strictPauseUsed, true);
+  assert.equal(attemptAfterResume.pauseCount, 1);
+  assert.equal(attemptAfterResume.totalPausedMs, 1_200_000);
 });
+
+test('300-mark exam categorization helpers classify non-300 papers as Miscellaneous / Chapterwise Test', () => {
+  assert.equal(STANDARD_JEE_MAIN_MAX_MARKS, 300);
+  assert.equal(MISC_TEST_CATEGORY_LABEL, 'Miscellaneous / Chapterwise Test');
+
+  assert.equal(isStandard300MarkExam({ maxMarks: 300 }), true);
+  assert.equal(isStandard300MarkExam({ totalMarks: 300 }), true);
+  assert.equal(isStandard300MarkExam({ maxMarks: 100 }), false);
+  assert.equal(isStandard300MarkExam({ maxMarks: 360 }), false);
+  assert.equal(isStandard300MarkExam({ maxMarks: null, totalMarks: undefined }), false);
+
+  assert.equal(
+    getEffectiveExamCategory({ maxMarks: 300, examType: 'PYQ 2026' }),
+    'PYQ 2026'
+  );
+  assert.equal(getEffectiveExamCategory({ maxMarks: 300 }), 'Full Mock');
+  assert.equal(
+    getEffectiveExamCategory({ maxMarks: 120, examType: 'PYQ 2026' }),
+    MISC_TEST_CATEGORY_LABEL
+  );
+  assert.equal(
+    getEffectiveExamCategory({ maxMarks: 360, examType: 'JEE Advanced' }),
+    MISC_TEST_CATEGORY_LABEL
+  );
+
+  const attempts = [
+    { id: 'a1', maxMarks: 300 },
+    { id: 'a2', maxMarks: 100 },
+    { id: 'a3', maxMarks: 360 },
+  ];
+  assert.deepEqual(
+    filterStandard300MarkAttempts(attempts).map((a) => a.id),
+    ['a1']
+  );
+
+  const offline = [
+    { id: 'o1', maxMarks: 300 },
+    { id: 'o2', maxMarks: 180 },
+  ];
+  assert.deepEqual(
+    filterStandard300MarkOffline(offline).map((o) => o.id),
+    ['o1']
+  );
+});
+
