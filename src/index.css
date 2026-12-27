@@ -305,8 +305,15 @@ html[data-theme="warm"] .app-elevated-card {
 }
 
 html[data-theme="warm"] .bg-\[\#F4F7FC\],
+html[data-theme="warm"] .bg-\[\#F4F7FC\]\/85,
+html[data-theme="warm"] .bg-\[\#F4F7FC\]\/90,
+html[data-theme="warm"] .bg-\[\#F4F7FC\]\/95,
 html[data-theme="warm"] .bg-\[\#F4F6F8\] {
   background-color: #F6EFE2 !important;
+}
+
+html[data-theme="warm"] .border-\[\#E6ECF5\]\/80 {
+  border-color: #E5D7BF !important;
 }
 
 html[data-theme="warm"] .bg-white,

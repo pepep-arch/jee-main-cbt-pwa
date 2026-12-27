@@ -939,14 +939,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span className="text-[11px] font-medium text-[#94A3B8]">Not set</span>
               )}
             </div>
-            <input
-              id="profile-target-exam-date"
-              type="date"
-              value={prefs.targetExamDate ?? ''}
-              onFocus={scrollFieldIntoViewOnFocus}
-              onChange={(e) => onUpdatePrefs({ targetExamDate: e.target.value })}
-              className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
-            />
+            <div className="relative">
+              <input
+                id="profile-target-exam-date"
+                type="date"
+                value={prefs.targetExamDate ?? ''}
+                onFocus={scrollFieldIntoViewOnFocus}
+                onChange={(e) => onUpdatePrefs({ targetExamDate: e.target.value })}
+                aria-label="Target Exam Date"
+                className={`w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-sm focus:border-[#2563EB] focus:outline-none ${
+                  prefs.targetExamDate ? 'text-[#0F172A]' : 'text-transparent'
+                }`}
+              />
+              {!prefs.targetExamDate && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#64748B]"
+                >
+                  Select exam date
+                </span>
+              )}
+            </div>
             {(() => {
               if (!prefs.targetExamDate || !/^\d{4}-\d{2}-\d{2}$/.test(prefs.targetExamDate)) return null;
               const [y, m, d] = prefs.targetExamDate.split('-').map(Number);
@@ -1026,11 +1039,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <Database className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" aria-hidden="true" />
             <span className="font-sans font-semibold text-[#0F172A]">Local Device Storage</span>
             <span aria-hidden="true">·</span>
-            <span>{storageSummary.paperCount} papers</span>
+            <span>
+              {storageSummary.paperCount} {storageSummary.paperCount === 1 ? 'paper' : 'papers'}
+            </span>
             <span aria-hidden="true">·</span>
-            <span>{storageSummary.attemptCount} attempts</span>
+            <span>
+              {storageSummary.attemptCount} {storageSummary.attemptCount === 1 ? 'attempt' : 'attempts'}
+            </span>
             <span aria-hidden="true">·</span>
-            <span>{totalAnalysesCount} analyses</span>
+            <span>
+              {totalAnalysesCount} {totalAnalysesCount === 1 ? 'analysis' : 'analyses'}
+            </span>
           </p>
         </div>
 

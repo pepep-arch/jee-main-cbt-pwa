@@ -80,7 +80,7 @@ export const MarkdownNoteEditor: React.FC<MarkdownNoteEditorProps> = ({
   onChange,
   onSave,
   onCancel,
-  placeholder = 'Add private study notes (supports **bold**, *italic*, lists, `code`, and $LaTeX$)...',
+  placeholder = 'Add private study notes (supports **bold**, *italic*, lists, `code`, and LaTeX)...',
   ariaLabel,
   saving = false,
   saveLabel = 'Save Note',

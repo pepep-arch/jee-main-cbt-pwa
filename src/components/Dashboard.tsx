@@ -660,7 +660,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       />
 
       {/* Persistent Top Header Bar (Ref: Screen 2) */}
-      <header className="sticky top-0 z-30 border-b border-[#E6ECF5]/80 bg-[#F4F7FC]/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#E6ECF5]/80 bg-[#F4F7FC]/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <button
             type="button"
@@ -928,22 +928,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
             {/* 2x2 KPI Stats Grid */}
             <section aria-label="Performance summary metrics" className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+              <div
                 className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] sm:p-5"
               >
                 <p className="text-xs font-medium text-[#64748B] sm:text-sm">Total Attempts</p>
                 <p className="mt-2 font-display text-2xl font-bold text-[#0F172A] tabular-nums sm:text-3xl">
                   {metrics.totalAttempts}
                 </p>
-              </motion.div>
+              </div>
 
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+              <div
                 className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#BFDBFE] hover:shadow-[0_10px_24px_-10px_rgba(37,99,235,0.16)] sm:p-5"
               >
                 <p className="text-xs font-medium text-[#64748B] sm:text-sm">Avg. Score</p>
@@ -957,24 +951,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     '—'
                   )}
                 </p>
-              </motion.div>
+              </div>
 
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              <div
                 className="app-card rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#A7F3D0] hover:shadow-[0_10px_24px_-10px_rgba(16,185,129,0.16)] sm:p-5"
               >
                 <p className="text-xs font-medium text-[#64748B] sm:text-sm">Avg. Accuracy</p>
                 <p className="mt-2 font-display text-2xl font-bold text-[#10B981] tabular-nums sm:text-3xl">
                   {metrics.totalAttempts > 0 ? `${metrics.avgAccuracy.toFixed(1)}%` : '0.0%'}
                 </p>
-              </motion.div>
+              </div>
 
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+              <div
                 className="app-card relative rounded-3xl p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#CBD5E1] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.12)] sm:p-5"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -991,7 +979,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <p className="mt-1.5 font-display text-2xl font-bold text-[#0F172A] tabular-nums sm:text-3xl">
                   {fourthStatValue}
                 </p>
-              </motion.div>
+              </div>
             </section>
 
             {/* Quick Action: Daily Retry + Weekly Marks Gain Plan */}
@@ -2372,7 +2360,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               ref={testsMenuRef}
               role="menu"
               aria-label="Select test source"
-              className="app-elevated-card absolute bottom-[76px] left-3 z-50 w-64 rounded-3xl p-2 ui-fade-in sm:left-6"
+              className="app-elevated-card absolute bottom-[76px] left-3 z-50 w-64 rounded-3xl bg-white p-2 opacity-100 sm:left-6"
             >
               {(
                 [
@@ -2408,7 +2396,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       setBottomTab('tests');
                       setTestsMenuOpen(false);
                     }}
-                    className={`flex min-h-[52px] w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors ${
+                    className={`flex min-h-[52px] w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left ${
                       active ? 'bg-[#EFF6FF] text-[#2563EB]' : 'text-[#0F172A] hover:bg-[#F8FAFC]'
                     }`}
                   >
@@ -2443,7 +2431,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             className="flex h-full items-center justify-center"
           >
             <span
-              className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 transition-colors ${
+              className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 ${
                 bottomTab === 'tests'
                   ? 'bg-[#EAF1FF] text-[#2563EB]'
                   : 'text-[#64748B] hover:text-[#0F172A]'
@@ -2466,7 +2454,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             className="flex h-full items-center justify-center"
           >
             <span
-              className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 transition-colors ${
+              className={`flex min-h-[48px] w-full max-w-[116px] flex-col items-center justify-center rounded-2xl px-3 py-1 ${
                 bottomTab === 'analysis'
                   ? 'bg-[#EAF1FF] text-[#2563EB]'
                   : 'text-[#64748B] hover:text-[#0F172A]'

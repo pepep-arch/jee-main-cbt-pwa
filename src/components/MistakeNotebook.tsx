@@ -449,13 +449,20 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     [filteredItems, nowMs]
   );
 
-  // Auto-open the first chapter group when switching filters so content is immediately visible
+  // Auto-open the first chapter group once on initial load so content is immediately visible
+  // without fighting manual collapse of the last open chapter.
+  const hasAutoExpandedRef = useRef(false);
   useEffect(() => {
-    if (subjectGroups.length > 0 && subjectGroups[0].chapters.length > 0 && expandedChapters.size === 0) {
+    if (
+      !hasAutoExpandedRef.current &&
+      subjectGroups.length > 0 &&
+      subjectGroups[0].chapters.length > 0
+    ) {
+      hasAutoExpandedRef.current = true;
       const firstKey = `${subjectGroups[0].subject}::${subjectGroups[0].chapters[0].chapter}`;
       setExpandedChapters(new Set([firstKey]));
     }
-  }, [subjectGroups, expandedChapters.size]);
+  }, [subjectGroups]);
 
   const toggleChapter = (key: string) => {
     setExpandedChapters((prev) => {
@@ -1236,7 +1243,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search chapter or remark..."
+                placeholder="Search chapter..."
                 aria-label="Search mistakes"
                 className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-base sm:text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
               />
@@ -1653,7 +1660,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                         void handleSaveRemark(item);
                                       }
                                     }}
-                                    placeholder="Add your own remark or formula note (supports multi-line Markdown & $LaTeX$)..."
+                                    placeholder="Add your own remark or formula note (supports multi-line Markdown & LaTeX)..."
                                     aria-label={`Remark for Question ${item.qNo}`}
                                     className="flex-1 resize-y rounded-xl border border-[#DCE5F2] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
                                   />

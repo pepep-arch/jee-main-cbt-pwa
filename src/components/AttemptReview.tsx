@@ -518,7 +518,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               ) : (
                 <p className="text-xs text-[#92400E]/75">
-                  Save key formulas, traps, or shortcuts in Markdown or $LaTeX$. Syncs privately to your library.
+                  Save key formulas, traps, or shortcuts in Markdown or LaTeX. Syncs privately to your library.
                 </p>
               )}
             </div>
