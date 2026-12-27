@@ -9,6 +9,14 @@
 }
 
 @layer base {
+  html {
+    scroll-padding-top: calc(3.5rem + env(safe-area-inset-top, 0px));
+    scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+    @media (prefers-reduced-motion: no-preference) {
+      scroll-behavior: smooth;
+    }
+  }
+
   html,
   body {
     overscroll-behavior-y: none;
@@ -20,6 +28,8 @@
     font-size-adjust: from-font;
     background-color: #F4F7FC;
     color: #0F172A;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, h4 {
@@ -28,13 +38,35 @@
     text-wrap: balance;
   }
 
+  p, li {
+    text-wrap: pretty;
+  }
+
   button,
   a,
   [role="button"],
+  [role="tab"],
   input,
   select,
   textarea {
     touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role="button"],
+  [role="tab"] {
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    button:not(:disabled):active,
+    [role="button"]:not([aria-disabled="true"]):active,
+    [role="tab"]:active {
+      transform: scale(0.97);
+    }
   }
 
   @media (max-width: 639px) {
@@ -65,6 +97,7 @@
 /* Smooth native momentum scrolling on mobile touch containers */
 .exam-scroll-container {
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 /*
