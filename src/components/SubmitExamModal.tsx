@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Question, QuestionRuntimeState, TestPaper } from '../types/exam';
 import { getPaperSubjects } from '../utils/scoring';
@@ -19,6 +19,7 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
   onReturn,
   onConfirmSubmit,
 }) => {
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const subjects = getPaperSubjects(paper);
   const useSubjects = subjects.length > 0;
   useBodyScrollLock(true);
@@ -82,11 +83,44 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
   );
 
   useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const container = modalRef.current;
+    const getFocusable = () =>
+      container
+        ? Array.from(
+            container.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          )
+        : [];
+    const focusables = getFocusable();
+    focusables[0]?.focus();
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onReturn();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onReturn();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const list = getFocusable();
+        if (list.length === 0) return;
+        const first = list[0];
+        const last = list[list.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      previouslyFocused?.focus?.();
+    };
   }, [onReturn]);
 
   if (typeof document === 'undefined') return null;
@@ -98,7 +132,10 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
       aria-modal="true"
       aria-labelledby="submit-exam-modal-title"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-xl">
+      <div
+        ref={modalRef}
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-xl"
+      >
         <div className="shrink-0 border-b border-slate-100 px-5 pt-4 pb-3 sm:px-6">
           <h2 id="submit-exam-modal-title" className="text-lg font-bold text-slate-900">
             Confirm Test Submission

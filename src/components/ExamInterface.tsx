@@ -172,6 +172,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : false
   );
+  const [isWideDesktop, setIsWideDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1400 : false
+  );
   const [, setPacingTick] = useState(0);
   const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -182,15 +185,23 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const softPacingEnabled = Boolean(session.softPacingAlert && !session.strictMode);
   const effectiveScratchpadDocked =
     allowScratchpad && scratchpadOpen && scratchpadDocked && isDesktopViewport;
+  const compactActionBar = effectiveScratchpadDocked && !isWideDesktop;
   const fontMeta = FONT_SCALE_META[fontScale];
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(min-width: 768px)');
+    const mqWide = window.matchMedia('(min-width: 1400px)');
     const sync = () => setIsDesktopViewport(mq.matches);
+    const syncWide = () => setIsWideDesktop(mqWide.matches);
     sync();
+    syncWide();
     mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    mqWide.addEventListener('change', syncWide);
+    return () => {
+      mq.removeEventListener('change', sync);
+      mqWide.removeEventListener('change', syncWide);
+    };
   }, []);
 
   const handleStepFont = useCallback((delta: -1 | 1) => {
@@ -526,13 +537,21 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     const onMqChange = () => {
       if (mq?.matches) setMobileDrawerOpen(false);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileDrawerOpen(false);
+      }
+    };
     if (mq?.matches) setMobileDrawerOpen(false);
     mq?.addEventListener('change', onMqChange);
+    window.addEventListener('keydown', onKeyDown);
     const unregister = registerOverlayBackHandler('mobile-palette-drawer', () => {
       setMobileDrawerOpen(false);
     });
     return () => {
       mq?.removeEventListener('change', onMqChange);
+      window.removeEventListener('keydown', onKeyDown);
       unregister();
     };
   }, [mobileDrawerOpen]);
@@ -545,7 +564,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   }, [showSubmitModal]);
 
   useEffect(() => {
-    if (!backBlockedTick) return;
+    if (!backBlockedTick || sessionRef.current.pausedAt) return;
     setShowBackBlockedBanner(true);
     if (backBannerTimerRef.current !== null) {
       window.clearTimeout(backBannerTimerRef.current);
@@ -733,7 +752,41 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const toggleExamPause = useCallback(() => {
     if (submittedRef.current) return;
     const now = Date.now();
+    const snapBefore = sessionRef.current;
+
+    if (!snapBefore.pausedAt) {
+      if (snapBefore.strictMode && snapBefore.strictPauseUsed) {
+        return;
+      }
+      if (!isUntimed) {
+        const remainingNow = computeRemainingSeconds(
+          snapBefore.startedAt,
+          snapBefore.durationSeconds,
+          now,
+          snapBefore.totalPausedMs ?? 0,
+          null
+        );
+        if (remainingNow <= 0) {
+          return;
+        }
+      }
+    }
+
     lastTickMsRef.current = now;
+
+    // Flush any active focus-exit event before clearing strict timers so pausing never erases an ongoing exit
+    let pendingExitEvent: FocusExitEvent | null = null;
+    if (!snapBefore.pausedAt && exitActiveSinceRef.current !== null) {
+      const startedAt = exitActiveSinceRef.current;
+      const durationSeconds = Number(((now - startedAt) / 1000).toFixed(1));
+      if (shouldRecordFocusExit(durationSeconds, exitWasDocumentHiddenRef.current, false)) {
+        pendingExitEvent = {
+          exitedAt: startedAt,
+          returnedAt: now,
+          durationSeconds,
+        };
+      }
+    }
 
     if (strictTimerRef.current !== null) {
       window.clearInterval(strictTimerRef.current);
@@ -742,6 +795,24 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     exitActiveSinceRef.current = null;
     exitWasDocumentHiddenRef.current = false;
     setIsCurrentlyAway(false);
+
+    if (!snapBefore.pausedAt) {
+      dismissOverlaySilently('submit-exam-modal');
+      dismissOverlaySilently('mobile-palette-drawer');
+      dismissOverlaySilently('exam-shortcuts-modal');
+      dismissOverlaySilently('scratchpad-overlay');
+      setShowSubmitModal(false);
+      setMobileDrawerOpen(false);
+      setShortcutsOpen(false);
+      setScratchpadOpen(false);
+      if (calcOpenRef.current) {
+        calcOpenRef.current = false;
+        setCalcOpen(false);
+        setCalcMinimized(false);
+        recordCalculatorCloseTelemetry(telemetryRef.current, getElapsedSec(now));
+      }
+      setShowBackBlockedBanner(false);
+    }
 
     applySessionUpdate((prev) => {
       if (prev.pausedAt) {
@@ -762,9 +833,11 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           remainingSeconds: isUntimed
             ? 0
             : computeRemainingSeconds(
-                prev.startedAt + nextTotalPausedMs,
+                prev.startedAt,
                 prev.durationSeconds,
-                now
+                now,
+                nextTotalPausedMs,
+                null
               ),
           lastSavedAt: now,
         };
@@ -776,23 +849,30 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       setStrictExitTimestamp(prev.sessionId, null);
       const merged = buildMergedSessionSnapshot(prev, now);
+      const nextExitEvents = pendingExitEvent
+        ? [...prev.focusExitEvents, pendingExitEvent]
+        : prev.focusExitEvents;
       return {
         ...merged,
         pausedAt: now,
         pauseCount: (prev.pauseCount ?? 0) + 1,
         strictPauseUsed: prev.strictMode ? true : prev.strictPauseUsed,
         strictExitStartedAt: null,
+        focusExitEvents: nextExitEvents,
+        focusExitCount: Math.max(prev.focusExitCount, nextExitEvents.length),
         remainingSeconds: isUntimed
           ? 0
           : computeRemainingSeconds(
-              prev.startedAt + (prev.totalPausedMs ?? 0),
+              prev.startedAt,
               prev.durationSeconds,
-              now
+              now,
+              prev.totalPausedMs ?? 0,
+              null
             ),
         lastSavedAt: now,
       };
     }, true);
-  }, [applySessionUpdate, buildMergedSessionSnapshot, isUntimed]);
+  }, [applySessionUpdate, buildMergedSessionSnapshot, getElapsedSec, isUntimed]);
 
   // Strict Mode 30s exit, telemetry reconciliation & wall-clock deadline check on mount
   useEffect(() => {
@@ -1841,7 +1921,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           ) : (
             <>
               <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {session.strictMode ? 'Pause Test (1 left)' : 'Pause Test'}
+              {session.strictMode
+                ? isUntimed
+                  ? 'Pause Practice (1 left)'
+                  : 'Pause Test (1 left)'
+                : isUntimed
+                  ? 'Pause Practice'
+                  : 'Pause Test'}
             </>
           )}
         </button>
@@ -2154,62 +2240,21 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               </span>
             )}
 
-            {!isUntimed && isPaused ? (
-              <div
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400/90 px-2.5 py-1.5 font-mono text-sm font-bold text-slate-950 tabular-nums sm:text-base"
-                aria-label={`Paused at ${formatCountdown(session.remainingSeconds)}`}
-              >
-                <Clock className="h-4 w-4 shrink-0" />
-                <span className="hidden text-[11px] font-sans font-semibold uppercase tracking-wide text-slate-900 sm:inline">
-                  Paused
-                </span>
-                <span>{formatCountdown(session.remainingSeconds)}</span>
-              </div>
-            ) : (
-              <ExamTimer
-                startedAt={isUntimed ? session.startedAt : session.startedAt + (session.totalPausedMs ?? 0)}
-                durationSeconds={session.durationSeconds}
-                untimed={isUntimed}
-                paused={isPaused}
-                pausedAt={session.pausedAt ?? null}
-                totalPausedMs={session.totalPausedMs ?? 0}
-                onExpire={handleTimerExpire}
-              />
-            )}
-
-            {isUntimed && (
-              <button
-                type="button"
-                disabled={session.strictMode && strictPauseUsed && !isPaused}
-                onClick={toggleExamPause}
-                aria-label={isPaused ? 'Resume practice' : 'Pause practice'}
-                aria-pressed={isPaused}
-                title={
-                  session.strictMode && strictPauseUsed && !isPaused
-                    ? 'Pause used (Strict Mode allows 1 pause)'
-                    : isPaused
-                      ? 'Resume practice'
-                      : 'Pause practice'
-                }
-                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 disabled:cursor-not-allowed disabled:opacity-45 ${
-                  isPaused
-                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
-                    : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
-                }`}
-              >
-                {isPaused ? (
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <Pause className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
-            )}
+            <ExamTimer
+              startedAt={session.startedAt}
+              durationSeconds={session.durationSeconds}
+              untimed={isUntimed}
+              paused={isPaused}
+              pausedAt={session.pausedAt ?? null}
+              totalPausedMs={session.totalPausedMs ?? 0}
+              onExpire={handleTimerExpire}
+            />
 
             <button
               type="button"
               onClick={() => {
                 if (window.matchMedia(DOCKED_PALETTE_MEDIA_QUERY).matches) {
-                  if (effectiveScratchpadDocked) {
+                  if (effectiveScratchpadDocked && !isWideDesktop) {
                     setScratchpadOpen(false);
                     setSidebarOpen(true);
                   } else {
@@ -2530,41 +2575,64 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
 
           {/* Sticky Bottom Action Bar */}
-          <div className="exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-2 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-xs sm:px-5 sm:py-3">
-            <div className="mx-auto grid max-w-4xl grid-cols-[auto_auto_auto_minmax(0,1fr)] items-center gap-1.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-2">
+          <div
+            className={`exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-xs ${
+              compactActionBar ? 'px-2 pt-1.5' : 'px-2 pt-1.5 sm:px-5 sm:py-3'
+            }`}
+          >
+            <div
+              className={`mx-auto max-w-4xl items-center gap-1.5 ${
+                compactActionBar
+                  ? 'grid grid-cols-[auto_auto_auto_minmax(0,1fr)]'
+                  : 'grid grid-cols-[auto_auto_auto_minmax(0,1fr)] sm:flex sm:flex-wrap sm:justify-between sm:gap-2'
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => commitQuestionAction('clear', false)}
                 title="Clear Response"
-                className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                className={`rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap ${
+                  compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm'
+                }`}
               >
-                <span className="sm:hidden">Clear</span>
-                <span className="hidden sm:inline">Clear Response</span>
+                <span className={compactActionBar ? '' : 'sm:hidden'}>Clear</span>
+                <span className={compactActionBar ? 'hidden' : 'hidden sm:inline'}>Clear Response</span>
               </button>
 
-              <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+              <div className={compactActionBar ? 'contents' : 'contents sm:flex sm:flex-wrap sm:items-center sm:gap-2'}>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save_and_mark', true)}
                   title="Save & Mark for Review"
-                  className="min-h-[42px] rounded-lg bg-[#D97706] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  aria-label="Save and Mark for Review"
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg bg-[#D97706] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] whitespace-nowrap ${
+                    compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm'
+                  }`}
                 >
-                  <span className="sm:hidden">Save*</span>
-                  <span className="hidden sm:inline">Save &amp; Mark</span>
+                  <span className={`inline-flex items-center gap-1 ${compactActionBar ? '' : 'sm:hidden'}`}>
+                    Save
+                    <Bookmark className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  </span>
+                  <span className={compactActionBar ? 'hidden' : 'hidden sm:inline'}>Save &amp; Mark</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('mark_for_review', true)}
                   title="Mark for Review & Next"
-                  className="min-h-[42px] rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  aria-label="Mark for Review and Next"
+                  className={`rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap ${
+                    compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm'
+                  }`}
                 >
-                  <span className="sm:hidden">Mark</span>
-                  <span className="hidden sm:inline">Mark &amp; Next</span>
+                  <span className={compactActionBar ? '' : 'sm:hidden'}>Mark</span>
+                  <span className={compactActionBar ? 'hidden' : 'hidden sm:inline'}>Mark &amp; Next</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => commitQuestionAction('save', true)}
-                  className="min-h-[42px] rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#15803D] truncate sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
+                  className={`rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#15803D] truncate whitespace-nowrap ${
+                    compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm'
+                  }`}
                 >
                   Save &amp; Next
                 </button>
@@ -2584,7 +2652,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           />
         )}
 
-        {sidebarOpen && !effectiveScratchpadDocked && (
+        {sidebarOpen && (!effectiveScratchpadDocked || isWideDesktop) && (
           <aside
             aria-label="Question Palette"
             className="palette-docked-sidebar w-64 shrink-0 border-l border-slate-200 bg-white md:w-72 xl:w-80"
@@ -2739,7 +2807,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             </p>
             {session.strictMode && (
               <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
-                One-time Strict Mode pause active. Focus-exit tracking is paused until you resume.
+                One-time Strict Mode pause active. Focus-exit tracking is paused until you resume. Keep offline mode on — turning internet on during pause auto-submits.
               </p>
             )}
             <div className="mt-5 flex flex-col gap-2.5">

@@ -163,10 +163,12 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   );
 
   const handleEquals = useCallback(() => {
-    const res = evaluateCalculatorEquals(calcStateRef.current);
+    const prev = calcStateRef.current;
+    const hadPendingOp = prev.accumulator !== null && prev.pendingOperator !== null;
+    const res = evaluateCalculatorEquals(prev);
     calcStateRef.current = res.nextState;
     setCalcState(res.nextState);
-    if (res.didEvaluate) {
+    if (res.didEvaluate && hadPendingOp) {
       onEvaluation();
     }
   }, [onEvaluation]);

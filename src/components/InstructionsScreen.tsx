@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import type { TestPaper, TimerMode } from '../types/exam';
 import {
+  MISC_TEST_CATEGORY_LABEL,
   getPaperSubjects,
   getSectionRule,
+  isStandard300MarkExam,
   isUntimedDuration,
   resolveQuestionMarkingScheme,
 } from '../utils/scoring';
@@ -88,6 +90,15 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
   const hasSubjects = paperSubjects.length > 0;
   const maxMarks = paper.maxMarks ?? paper.totalMarks;
+  const isMiscTest = !isStandard300MarkExam(paper);
+  const isEffectivelyUntimed =
+    timerMode === 'untimed' || (timerMode === 'default' && defaultIsUntimed);
+
+  useEffect(() => {
+    if (isEffectivelyUntimed && strictChoice === 'yes') {
+      setStrictChoice(null);
+    }
+  }, [isEffectivelyUntimed, strictChoice]);
 
   const hasSectionTimers = useMemo(
     () =>
@@ -287,9 +298,16 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
       <main className="mx-auto max-w-4xl space-y-6 px-4 pt-6 sm:px-6">
         {/* 1. Paper Structure & Marking Scheme Table */}
         <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
-          <h2 className="text-base font-bold text-slate-900">
-            1. Paper Structure &amp; Marking Scheme
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-bold text-slate-900">
+              1. Paper Structure &amp; Marking Scheme
+            </h2>
+            {isMiscTest && (
+              <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                {MISC_TEST_CATEGORY_LABEL}
+              </span>
+            )}
+          </div>
           {paper.subtitle && (
             <p className="mt-1 text-xs font-medium text-slate-500">{paper.subtitle}</p>
           )}
@@ -297,7 +315,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             This test contains <strong>{paper.questions.length} questions</strong>
             {hasSubjects ? ` across ${paperSubjects.join(', ')}` : ''} for a maximum of{' '}
             <strong className="font-mono">{maxMarks} marks</strong>.{' '}
-            {timerMode === 'untimed' || (timerMode === 'default' && defaultIsUntimed) ? (
+            {isEffectivelyUntimed ? (
               <>You are running in <strong>Untimed Practice Mode</strong> (count-up stopwatch).</>
             ) : timerMode === 'custom' && !customMinutesValid ? (
               <>Enter a valid custom duration (1–600 minutes) below before starting.</>
@@ -358,7 +376,13 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                     </td>
                     {hasSectionTimers && (
                       <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                        {row.durationMinutes ? `${row.durationMinutes} min` : '—'}
+                        {timerMode === 'custom'
+                          ? '— (Custom)'
+                          : isEffectivelyUntimed
+                            ? '— (Untimed)'
+                            : row.durationMinutes
+                              ? `${row.durationMinutes} min`
+                              : '—'}
                       </td>
                     )}
                     <td className="px-2 py-2 font-mono whitespace-nowrap tabular-nums sm:px-3.5 sm:py-2.5">
@@ -379,7 +403,15 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                   </td>
                   {hasSectionTimers && (
                     <td className="px-2 py-2 font-mono tabular-nums sm:px-3.5 sm:py-2.5">
-                      {paper.durationMinutes ? `${paper.durationMinutes} min` : '—'}
+                      {timerMode === 'custom'
+                        ? customMinutesValid
+                          ? `${Math.round(parsedCustomMinutes)} min`
+                          : '—'
+                        : isEffectivelyUntimed
+                          ? 'Untimed'
+                          : paper.durationMinutes
+                            ? `${paper.durationMinutes} min`
+                            : '—'}
                     </td>
                   )}
                   <td className="px-2 py-2 text-xs font-normal text-slate-500 sm:px-3.5 sm:py-2.5">
@@ -394,11 +426,11 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           </div>
         </section>
 
-        {/* 2. Timer Configuration Override */}
+        {/* 2. Timer & Practice Options */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex items-center gap-2">
             <Clock className="h-5 w-5 text-[#1E3A8A]" />
-            <h2 className="text-base font-bold text-slate-900">2. Timer Mode</h2>
+            <h2 className="text-base font-bold text-slate-900">2. Timer &amp; Practice Options</h2>
           </div>
           <p className="mt-1.5 text-sm text-slate-600">
             Use the duration set in the paper or override it for focused practice.
@@ -562,7 +594,11 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
           </div>
 
           {/* Soft Per-Question Pacing Alert Toggle (Default ON for practice) */}
-          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+          <div
+            className={`mt-3 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 transition-opacity ${
+              strictChoice === 'yes' ? 'opacity-55' : ''
+            }`}
+          >
             <div className="flex min-w-0 items-start gap-3">
               <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
               <div className="min-w-0">
@@ -570,7 +606,9 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
                   Soft Pacing Alert (Practice)
                 </p>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Shows a gentle subject-aware time cue (1m 30s Chem, 2m 30s Phy, 3m 30s Math). Automatically disabled in Strict Mode.
+                  {strictChoice === 'yes'
+                    ? 'Disabled automatically while Strict Mode is selected.'
+                    : 'Shows a gentle subject-aware time cue (1m 30s Chem, 2m 30s Phy, 3m 30s Math). Automatically disabled in Strict Mode.'}
                 </p>
               </div>
             </div>
@@ -578,18 +616,21 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             <button
               type="button"
               role="switch"
-              aria-checked={softPacingAlert}
+              disabled={strictChoice === 'yes'}
+              aria-checked={strictChoice === 'yes' ? false : softPacingAlert}
               aria-labelledby="pacing-toggle-label"
               onClick={() => setSoftPacingAlert((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                softPacingAlert
-                  ? 'border-[#1E3A8A] bg-[#1E3A8A]'
-                  : 'border-slate-300 bg-slate-300'
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                strictChoice === 'yes'
+                  ? 'cursor-not-allowed border-slate-300 bg-slate-300'
+                  : softPacingAlert
+                    ? 'cursor-pointer border-[#1E3A8A] bg-[#1E3A8A]'
+                    : 'cursor-pointer border-slate-300 bg-slate-300'
               }`}
             >
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  softPacingAlert ? 'translate-x-6' : 'translate-x-1'
+                  strictChoice !== 'yes' && softPacingAlert ? 'translate-x-6' : 'translate-x-1'
                 }`}
               />
             </button>
@@ -682,18 +723,31 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             <button
               type="button"
               role="radio"
+              disabled={isEffectivelyUntimed}
               aria-checked={strictChoice === 'yes'}
-              onClick={() => setStrictChoice('yes')}
+              onClick={() => {
+                if (!isEffectivelyUntimed) setStrictChoice('yes');
+              }}
               className={`flex flex-col rounded-xl border p-4 text-left transition-colors ${
-                strictChoice === 'yes'
-                  ? 'border-[#1E3A8A] bg-blue-50/70 ring-1 ring-[#1E3A8A]'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                isEffectivelyUntimed
+                  ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+                  : strictChoice === 'yes'
+                    ? 'border-[#1E3A8A] bg-blue-50/70 ring-1 ring-[#1E3A8A]'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
               <span className="text-sm font-bold text-slate-900">Yes (Strict Mode)</span>
               <span className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                Requires device to be <strong>completely offline</strong> (Wi-Fi &amp; mobile data off / Airplane Mode). Includes a <strong>1-time optional pause inside the Question Palette</strong>. Restoring internet mid-exam or leaving the app for more than{' '}
-                <strong className="text-[#DC2626]">30 consecutive seconds</strong> automatically submits and terminates the exam.
+                {isEffectivelyUntimed ? (
+                  <>
+                    <strong>Unavailable in Untimed Practice.</strong> Choose a timed mode above (Use Paper Default or Custom Timer) to enable Strict Mode.
+                  </>
+                ) : (
+                  <>
+                    Requires device to be <strong>completely offline</strong> (Wi-Fi &amp; mobile data off / Airplane Mode). Includes a <strong>1-time optional pause inside the Question Palette</strong>. Restoring internet mid-exam or leaving the app for more than{' '}
+                    <strong className="text-[#DC2626]">30 consecutive seconds</strong> automatically submits and terminates the exam.
+                  </>
+                )}
               </span>
             </button>
 

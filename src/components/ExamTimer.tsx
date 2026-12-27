@@ -36,10 +36,15 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
       return Math.max(0, Math.floor((effectiveNow - startedAt - totalPausedMs) / 1000));
     };
 
+    const computeTimedRemaining = (nowMs: number) => {
+      const effectiveNow = paused && pausedAt ? pausedAt : nowMs;
+      return computeRemainingSeconds(startedAt, durationSeconds, effectiveNow, totalPausedMs, paused ? pausedAt : null);
+    };
+
     const [displaySeconds, setDisplaySeconds] = useState<number>(() =>
       isUntimed
         ? computeUntimedElapsed(Date.now())
-        : computeRemainingSeconds(startedAt, durationSeconds)
+        : computeTimedRemaining(Date.now())
     );
     const expiredRef = useRef(false);
     const onExpireRef = useRef(onExpire);
@@ -55,16 +60,17 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
           setDisplaySeconds((prev) => (prev === elapsed ? prev : elapsed));
           return;
         }
-        const next = computeRemainingSeconds(startedAt, durationSeconds, Date.now());
+        const effectiveNow = paused && pausedAt ? pausedAt : Date.now();
+        const next = computeRemainingSeconds(startedAt, durationSeconds, effectiveNow, totalPausedMs, paused ? pausedAt : null);
         setDisplaySeconds((prev) => (prev === next ? prev : next));
-        if (next <= 0 && !expiredRef.current) {
+        if (!paused && next <= 0 && !expiredRef.current) {
           expiredRef.current = true;
           onExpireRef.current();
         }
       };
 
       sync();
-      if (isUntimed && paused) {
+      if (paused) {
         return;
       }
       const interval = window.setInterval(sync, 1000);
@@ -85,10 +91,10 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
     return (
       <div
         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
-          isLowTime
-            ? 'bg-[#DC2626] text-white'
-            : paused && isUntimed
-              ? 'bg-amber-400/90 text-slate-950'
+          paused
+            ? 'bg-amber-400/90 text-slate-950'
+            : isLowTime
+              ? 'bg-[#DC2626] text-white'
               : 'bg-white/15 text-white'
         }`}
         aria-label={
