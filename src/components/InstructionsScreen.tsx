@@ -23,7 +23,7 @@ import {
   resolveQuestionMarkingScheme,
 } from '../utils/scoring';
 import {
-  verifyActiveInternetConnectivity,
+  isOfflineProbePassing,
   verifyDeviceCompletelyOffline,
 } from '../hooks/usePWA';
 import { PaletteSymbol } from './PaletteSymbol';
@@ -283,9 +283,8 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
   const checkOfflineStatus = async () => {
     setConnectivityStatus('checking');
-    const navigatorOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    const isOnlineNow = await verifyActiveInternetConnectivity(3500);
-    const completelyOffline = navigatorOffline && !isOnlineNow;
+    const probe = await verifyDeviceCompletelyOffline(3500);
+    const completelyOffline = isOfflineProbePassing(probe);
     setConnectivityStatus(completelyOffline ? 'offline' : 'online');
     return completelyOffline;
   };
@@ -353,10 +352,11 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
 
     if (strictChoice === 'yes') {
       setStarting(true);
-      const isCompletelyOffline = await verifyDeviceCompletelyOffline(2500);
-      setConnectivityStatus(isCompletelyOffline ? 'offline' : 'online');
+      const probe = await verifyDeviceCompletelyOffline(2500);
+      const completelyOffline = isOfflineProbePassing(probe);
+      setConnectivityStatus(completelyOffline ? 'offline' : 'online');
       setStarting(false);
-      if (!isCompletelyOffline) {
+      if (!completelyOffline) {
         return;
       }
       onStartExam(true, timerConfig);

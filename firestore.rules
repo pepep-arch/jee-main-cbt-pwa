@@ -46,7 +46,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'username', 'email', 'storageMode', 'preferences',
-          'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'offlineAnalysisCount',
+          'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'offlineAnalysisCount', 'customFolderCount',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
@@ -60,6 +60,7 @@ service cloud.firestore {
         && data.mistakeMetaCount is number && data.mistakeMetaCount >= 0 && data.mistakeMetaCount <= 100000
         && data.analysisCount is number && data.analysisCount >= 0 && data.analysisCount <= 50000
         && (!('offlineAnalysisCount' in data) || (data.offlineAnalysisCount is number && data.offlineAnalysisCount >= 0 && data.offlineAnalysisCount <= 50000))
+        && (!('customFolderCount' in data) || (data.customFolderCount is number && data.customFolderCount >= 0 && data.customFolderCount <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -181,6 +182,29 @@ service cloud.firestore {
         && data.totalScore is number
         && data.maxMarks is number && data.maxMarks >= 0
         && data.payload is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFolderColor(color) {
+      return color is string && color in ['indigo', 'amber', 'rose', 'emerald', 'slate'];
+    }
+
+    function isValidCustomFolder(data, userId, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'folderId', 'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'folderId', 'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.folderId is string && isValidId(data.folderId) && data.folderId == docId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidFolderColor(data.color)
+        && data.items is list && data.items.size() <= 500
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.createdAtMs is number && data.createdAtMs >= 0
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -369,7 +393,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'username', 'email', 'storageMode', 'preferences',
-          'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'offlineAnalysisCount', 'updatedAt'
+          'paperCount', 'attemptCount', 'mistakeMetaCount', 'analysisCount', 'offlineAnalysisCount', 'customFolderCount', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 
@@ -486,6 +510,29 @@ service cloud.firestore {
             'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(offlineDocId) && isOwner(userId);
+      }
+
+      match /customFolders/{folderId} {
+        allow get: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(folderId)
+          && isOwner(userId)
+          && isValidCustomFolder(incoming(), userId, folderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(folderId)
+          && isOwner(userId)
+          && isValidCustomFolder(incoming(), userId, folderId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().folderId == existing().folderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
       }
     }
   }

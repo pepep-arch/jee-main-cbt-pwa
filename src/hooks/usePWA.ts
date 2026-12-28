@@ -76,42 +76,86 @@ export function useOnlineStatus() {
   return isOnline;
 }
 
+export interface OfflineProbeResult {
+  browserOnline: boolean;
+  probeSucceeded: boolean;
+  probeTimedOut: boolean;
+}
+
+export function isOfflineProbePassing(result: OfflineProbeResult): boolean {
+  return !result.browserOnline && !result.probeSucceeded;
+}
+
 /**
- * Performs a real lightweight live connectivity check with a short timeout
- * (in addition to navigator.onLine) for the Strict Mode Online-Only Entry Gate.
- * Uses Google's lightweight 204 endpoint directly so static hosts (which rewrite
- * unknown /api/* paths to index.html with 200 OK) do not produce false positives.
+ * Runs a live abort-timed connectivity probe regardless of navigator.onLine so
+ * spoofed or stale navigator.onLine=false states cannot bypass Strict Mode checks.
  */
-export async function verifyActiveInternetConnectivity(timeoutMs = 3500): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return false;
+export async function probeDeviceConnectivity(
+  timeoutMs = 3500,
+  deps?: {
+    getBrowserOnline?: () => boolean;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<OfflineProbeResult> {
+  const browserOnline = deps?.getBrowserOnline
+    ? deps.getBrowserOnline()
+    : typeof navigator !== 'undefined'
+      ? navigator.onLine !== false
+      : true;
+  const fetchFn = deps?.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : undefined);
+
+  if (!fetchFn) {
+    return { browserOnline, probeSucceeded: false, probeTimedOut: false };
   }
 
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
   try {
-    await fetch(`https://clients3.google.com/generate_204?t=${Date.now()}`, {
+    await fetchFn(`https://clients3.google.com/generate_204?t=${Date.now()}`, {
       method: 'GET',
       mode: 'no-cors',
       cache: 'no-store',
       signal: controller.signal,
     });
-    return true;
-  } catch {
-    return false;
+    return { browserOnline, probeSucceeded: true, probeTimedOut: false };
+  } catch (err) {
+    const aborted =
+      timedOut ||
+      controller.signal.aborted ||
+      (err instanceof Error && err.name === 'AbortError');
+    return { browserOnline, probeSucceeded: false, probeTimedOut: aborted };
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
 /**
- * Verifies the device is completely offline for Offline-Only Strict Mode:
- * requires BOTH navigator.onLine === false AND verifyActiveInternetConnectivity() === false.
+ * Performs a real lightweight live connectivity check with a short timeout
+ * even if navigator.onLine is false.
+ * Uses Google's lightweight 204 endpoint directly so static hosts (which rewrite
+ * unknown /api/* paths to index.html with 200 OK) do not produce false positives.
  */
-export async function verifyDeviceCompletelyOffline(timeoutMs = 3500): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
-    return false;
+export async function verifyActiveInternetConnectivity(timeoutMs = 3500): Promise<boolean> {
+  const result = await probeDeviceConnectivity(timeoutMs);
+  return result.probeSucceeded;
+}
+
+/**
+ * Verifies the device is completely offline for Offline-Only Strict Mode.
+ * Always executes the live probe even when navigator.onLine === false and returns
+ * a structured result requiring BOTH !browserOnline && !probeSucceeded to pass.
+ */
+export async function verifyDeviceCompletelyOffline(
+  timeoutMs = 3500,
+  deps?: {
+    getBrowserOnline?: () => boolean;
+    fetchImpl?: typeof fetch;
   }
-  const hasInternet = await verifyActiveInternetConnectivity(timeoutMs);
-  return !hasInternet;
+): Promise<OfflineProbeResult> {
+  return probeDeviceConnectivity(timeoutMs, deps);
 }

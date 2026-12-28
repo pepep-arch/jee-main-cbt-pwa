@@ -180,6 +180,7 @@ export interface TestPaper {
   percentileData?: PaperPercentileData;
   questions: Question[];
   importedAt: number;
+  updatedAt?: number;
   totalMarks: number;
   maxMarks?: number;
   mcqCount: number;
@@ -522,6 +523,7 @@ export type AutoSubmitReason =
 
 export interface ExamAttempt {
   attemptId: string;
+  sessionId?: string;
   testId: string;
   paperTitle: string;
   examType?: string;
@@ -591,6 +593,7 @@ export interface ImportedAnalysis {
   testId?: string;
   title: string;
   importedAt: number;
+  updatedAt?: number;
   summary?: string;
   predictedPercentile?: string;
   strengths?: string[];
@@ -646,6 +649,7 @@ export interface StorageSummary {
   bugReportCount: number;
   mistakeMetaCount?: number;
   offlineAnalysisCount?: number;
+  folderCount?: number;
   hasInProgress: boolean;
 }
 
@@ -905,6 +909,41 @@ export interface RestoreBackupResult extends StorageSummary {
   skippedPapers: SkippedBackupPaper[];
 }
 
+export type FolderColorKey = 'indigo' | 'amber' | 'rose' | 'emerald' | 'slate';
+
+export interface CustomFolderQuestionSnapshot {
+  text: string;
+  options?: Array<{ id?: string; label?: string; text: string }>;
+  correctAnswer?: string | number;
+  solution?: string;
+  images?: string[];
+  type?: QuestionType;
+  section?: string;
+  topic?: string;
+}
+
+export interface CustomFolderItem {
+  metaId: string;
+  testId: string;
+  questionId: string;
+  questionNumber: number;
+  subject: string;
+  chapter?: string;
+  sourceTitle: string;
+  sourceKind: 'cbt' | 'offline';
+  addedAt: number;
+  questionSnapshot?: CustomFolderQuestionSnapshot;
+}
+
+export interface CustomFolder {
+  folderId: string;
+  name: string;
+  color: FolderColorKey;
+  items: CustomFolderItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface BackupArchive {
   schemaVersion: 1;
   app: 'JEE Main CBT';
@@ -915,6 +954,7 @@ export interface BackupArchive {
   bugReports?: BugReport[];
   mistakeMeta?: MistakeMeta[];
   offlineAnalyses?: OfflineTestAnalysis[];
+  customFolders?: CustomFolder[];
   inProgress: InProgressExam | null;
 }
 

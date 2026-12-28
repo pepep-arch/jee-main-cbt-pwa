@@ -596,8 +596,16 @@ export function evaluateExamAttempt(params: {
     usedOnQuestions: {},
   };
 
+  const stableSessionId = typeof session.sessionId === 'string' && session.sessionId.trim()
+    ? session.sessionId.trim()
+    : undefined;
+  const stableAttemptId = stableSessionId
+    ? `ATT-${stableSessionId.replace(/^SES-/i, '')}`
+    : `ATT-${paper.testId}-${submittedAt}`;
+
   return {
-    attemptId: `ATT-${paper.testId}-${submittedAt}`,
+    attemptId: stableAttemptId,
+    ...(stableSessionId ? { sessionId: stableSessionId } : {}),
     testId: paper.testId,
     paperTitle: paper.title,
     ...(paper.examType ? { examType: paper.examType } : {}),

@@ -1,19 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, TrendingDown, TrendingUp, X } from 'lucide-react';
-import type { ExamAttempt } from '../types/exam';
+import type { ExamAttempt, OfflineTestAnalysis } from '../types/exam';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { registerOverlayBackHandler } from '../utils/historyNav';
-import { buildAttemptComparison } from '../utils/compareAttempts';
 import {
-  ATTEMPT_CATEGORY_LABELS,
-  formatDurationShort,
-  isStandard300MarkExam,
-  resolveAttemptCategory,
-} from '../utils/scoring';
+  type ComparableTestRecord,
+  buildUnifiedComparison,
+  toComparableFromAttempt,
+  toComparableFromOffline,
+} from '../utils/compareAttempts';
+import { formatDurationShort } from '../utils/scoring';
 
 interface CompareAttemptsModalProps {
   attempts: ExamAttempt[];
+  offlineAnalyses?: OfflineTestAnalysis[];
   initialBaseId?: string;
   initialTargetId?: string;
   onClose: () => void;
@@ -30,7 +31,14 @@ function DeltaPill({
   invert?: boolean;
   formatAbs?: (abs: number) => string;
 }) {
-  if (delta === null || !Number.isFinite(delta) || Math.abs(delta) < 0.001) {
+  if (delta === null || !Number.isFinite(delta)) {
+    return (
+      <span className="inline-flex items-center rounded-full bg-[#F5F4F0] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#94A3B8] tabular-nums">
+        —
+      </span>
+    );
+  }
+  if (Math.abs(delta) < 0.001) {
     return (
       <span className="inline-flex items-center rounded-full bg-[#F1F5F9] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#64748B] tabular-nums">
         0{suffix}
@@ -58,8 +66,17 @@ function DeltaPill({
   );
 }
 
+function formatNullableInt(value: number | null): string {
+  return value === null ? '—' : String(value);
+}
+
+function formatNullableDuration(seconds: number | null): string {
+  return seconds === null ? '—' : formatDurationShort(seconds);
+}
+
 export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
   attempts,
+  offlineAnalyses = [],
   initialBaseId,
   initialTargetId,
   onClose,
@@ -81,97 +98,92 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
     };
   }, [onClose]);
 
-  const sorted = useMemo(
-    () => [...attempts].sort((x, y) => y.submittedAt - x.submittedAt),
-    [attempts]
-  );
+  const sorted = useMemo<ComparableTestRecord[]>(() => {
+    const items = [
+      ...attempts.map(toComparableFromAttempt),
+      ...offlineAnalyses.map(toComparableFromOffline),
+    ];
+    return items.sort((x, y) => y.dateMs - x.dateMs);
+  }, [attempts, offlineAnalyses]);
+
+  // Match raw ID or namespaced ID for backward compatibility
+  const resolveInitialId = (rawOrNs: string | undefined, fallbackIdx: number): string => {
+    if (rawOrNs) {
+      const exact = sorted.find((r) => r.id === rawOrNs || r.rawId === rawOrNs);
+      if (exact) return exact.id;
+    }
+    return sorted[fallbackIdx]?.id ?? sorted[0]?.id ?? '';
+  };
 
   // Default: A = second most recent (baseline/older), B = most recent (target/newer)
-  const [baseId, setBaseId] = useState<string>(() => {
-    if (initialBaseId && sorted.some((a) => a.attemptId === initialBaseId)) {
-      return initialBaseId;
-    }
-    return sorted[1]?.attemptId ?? sorted[0]?.attemptId ?? '';
-  });
-  const [targetId, setTargetId] = useState<string>(() => {
-    if (initialTargetId && sorted.some((a) => a.attemptId === initialTargetId)) {
-      return initialTargetId;
-    }
-    return sorted[0]?.attemptId ?? '';
-  });
+  const [baseId, setBaseId] = useState<string>(() => resolveInitialId(initialBaseId, 1));
+  const [targetId, setTargetId] = useState<string>(() => resolveInitialId(initialTargetId, 0));
 
-  // Guard against A === B when at least 2 attempts exist
+  // Guard against A === B when at least 2 records exist
   useEffect(() => {
     if (sorted.length < 2 || baseId !== targetId) return;
-    const alt = sorted.find((a) => a.attemptId !== targetId);
-    if (alt) setBaseId(alt.attemptId);
+    const alt = sorted.find((r) => r.id !== targetId);
+    if (alt) setBaseId(alt.id);
   }, [baseId, targetId, sorted]);
 
-  const baseAttempt = useMemo(
-    () => sorted.find((a) => a.attemptId === baseId) ?? sorted[1] ?? sorted[0],
+  const baseRecord = useMemo(
+    () => sorted.find((r) => r.id === baseId) ?? sorted[1] ?? sorted[0],
     [baseId, sorted]
   );
-  const targetAttempt = useMemo(
-    () => sorted.find((a) => a.attemptId === targetId) ?? sorted[0],
+  const targetRecord = useMemo(
+    () => sorted.find((r) => r.id === targetId) ?? sorted[0],
     [targetId, sorted]
   );
 
   const cmp = useMemo(() => {
-    if (!baseAttempt || !targetAttempt) return null;
-    return buildAttemptComparison(baseAttempt, targetAttempt);
-  }, [baseAttempt, targetAttempt]);
+    if (!baseRecord || !targetRecord) return null;
+    return buildUnifiedComparison(baseRecord, targetRecord);
+  }, [baseRecord, targetRecord]);
 
-  const formatOptionLabel = (a: ExamAttempt) => {
-    const dt = new Date(a.submittedAt).toLocaleDateString(undefined, {
+  const formatOptionLabel = (r: ComparableTestRecord) => {
+    const dt = new Date(r.dateMs).toLocaleDateString(undefined, {
       day: 'numeric',
       month: 'short',
     });
-    const title = a.paperTitle.length > 30 ? `${a.paperTitle.slice(0, 28)}…` : a.paperTitle;
-    const tags: string[] = [];
-    if (a.isPartialSubjectAttempt) {
-      tags.push('Partial');
-    } else {
-      const cat = resolveAttemptCategory(a);
-      if (cat === 'misc' || !isStandard300MarkExam(a)) tags.push('Misc');
-      else if (cat !== 'gtm_official') tags.push(ATTEMPT_CATEGORY_LABELS[cat]);
-    }
-    if (a.includeInSubjectAnalysis === false || a.includeInAnalysis === false) {
-      tags.push('Excluded');
-    }
-    const tagSuffix = tags.length > 0 ? ` [${tags.join(' · ')}]` : '';
-    return `${title} (${a.totalScore}/${a.maxMarks} · ${dt})${tagSuffix}`;
+    const srcTag = r.source === 'offline' ? '[Offline]' : '[CBT]';
+    const title = r.title.length > 28 ? `${r.title.slice(0, 26)}…` : r.title;
+    return `${srcTag} ${title} · ${dt} (${r.score}/${r.maxMarks})`;
   };
+
+  const hasOfflineSelection = cmp ? cmp.a.source === 'offline' || cmp.b.source === 'offline' : false;
 
   const modal = (
     <div
       className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Compare Mock Attempts"
+      aria-label="Compare Tests"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-h-[88dvh] sm:rounded-3xl"
+        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-[#E8E6E0] bg-white shadow-2xl sm:max-h-[88dvh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#EEF2F8] px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E8E6E0] px-5 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF6FF] text-[#2563EB]">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5]">
               <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
             </span>
             <div className="min-w-0">
               <h2 className="truncate font-display text-base font-bold text-[#0F172A]">
-                Compare Mock Attempts
+                Compare Tests
               </h2>
-              <p className="text-[11px] text-[#64748B]">Delta shows Attempt B vs Attempt A</p>
+              <p className="text-[11px] text-[#64748B]">
+                CBT &amp; Offline · Delta shows Test B vs Test A
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close comparison"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F5F4F0] text-[#475569] hover:bg-[#E8E6E0]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -183,7 +195,7 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
               <span className="text-[11px] font-bold uppercase tracking-wide text-[#64748B]">
-                Attempt A (Baseline)
+                Test A (Baseline)
               </span>
               <select
                 value={baseId}
@@ -194,23 +206,23 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                   }
                   setBaseId(next);
                 }}
-                className="w-full rounded-xl border border-[#DCE5F2] bg-[#F8FBFF] px-3 py-2.5 text-base font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none sm:text-xs"
+                className="w-full rounded-xl border border-[#E8E6E0] bg-[#F5F4F0]/60 px-3 py-2.5 text-base font-medium text-[#0F172A] focus:border-[#4F46E5] focus:outline-none sm:text-xs"
               >
-                {sorted.map((a) => (
+                {sorted.map((r) => (
                   <option
-                    key={a.attemptId}
-                    value={a.attemptId}
-                    disabled={sorted.length >= 2 && a.attemptId === targetId}
+                    key={r.id}
+                    value={r.id}
+                    disabled={sorted.length >= 2 && r.id === targetId}
                   >
-                    {formatOptionLabel(a)}
+                    {formatOptionLabel(r)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] font-bold uppercase tracking-wide text-[#2563EB]">
-                Attempt B (Compare To)
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#4F46E5]">
+                Test B (Compare To)
               </span>
               <select
                 value={targetId}
@@ -221,15 +233,15 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                   }
                   setTargetId(next);
                 }}
-                className="w-full rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2.5 text-base font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none sm:text-xs"
+                className="w-full rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2.5 text-base font-medium text-[#0F172A] focus:border-[#4F46E5] focus:outline-none sm:text-xs"
               >
-                {sorted.map((a) => (
+                {sorted.map((r) => (
                   <option
-                    key={a.attemptId}
-                    value={a.attemptId}
-                    disabled={sorted.length >= 2 && a.attemptId === baseId}
+                    key={r.id}
+                    value={r.id}
+                    disabled={sorted.length >= 2 && r.id === baseId}
                   >
-                    {formatOptionLabel(a)}
+                    {formatOptionLabel(r)}
                   </option>
                 ))}
               </select>
@@ -238,15 +250,31 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
 
           {cmp && (
             <>
+              {/* Source badges summary */}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                <span className="rounded-full border border-[#E8E6E0] bg-[#F5F4F0] px-2.5 py-0.5 text-[#334155]">
+                  A: {cmp.a.source === 'offline' ? 'Offline' : 'CBT'}
+                </span>
+                <span className="text-[#94A3B8]">vs</span>
+                <span className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2.5 py-0.5 text-[#4F46E5]">
+                  B: {cmp.b.source === 'offline' ? 'Offline' : 'CBT'}
+                </span>
+                {hasOfflineSelection && (
+                  <span className="text-[10px] font-normal text-[#64748B]">
+                    Offline tests show — for unavailable timing metrics
+                  </span>
+                )}
+              </div>
+
               {/* Key Takeaways */}
-              <div className="rounded-2xl border border-[#BFDBFE] bg-[#F2F7FF] p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">
+              <div className="rounded-2xl border border-[#C7D2FE] bg-[#EEF2FF]/70 p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#4338CA]">
                   Key Shifts (B vs A)
                 </p>
                 <ul className="mt-2 space-y-1.5 text-xs text-[#334155]">
                   {cmp.takeaways.map((line, i) => (
                     <li key={i} className="flex items-start gap-2">
-                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" />
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5]" />
                       <span>{line}</span>
                     </li>
                   ))}
@@ -255,7 +283,7 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
 
               {/* Overall Metrics Comparison Grid */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-[#64748B]">Score</span>
                     <DeltaPill delta={cmp.deltas.score} />
@@ -263,12 +291,12 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                   <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
                     A: <strong className="text-[#0F172A]">{cmp.a.score}</strong>/{cmp.a.maxMarks}
                   </p>
-                  <p className="font-mono text-sm font-bold text-[#2563EB] tabular-nums">
+                  <p className="font-mono text-sm font-bold text-[#4F46E5] tabular-nums">
                     B: {cmp.b.score}/{cmp.b.maxMarks}
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-[#64748B]">Accuracy</span>
                     <DeltaPill delta={cmp.deltas.accuracy} suffix="%" />
@@ -281,56 +309,128 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold text-[#64748B]">Neg. Leak</span>
-                    <DeltaPill delta={cmp.deltas.negativeLeak} invert />
+                    <span className="text-[11px] font-semibold text-[#64748B]">Attempted</span>
+                    <DeltaPill delta={cmp.deltas.attempted} />
                   </div>
                   <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
-                    A: <strong className="text-[#0F172A]">{cmp.a.negativeLeak > 0 ? `-${cmp.a.negativeLeak}` : '0'}</strong>
+                    A: <strong className="text-[#0F172A]">{formatNullableInt(cmp.a.attempted)}</strong>
                   </p>
-                  <p className={`font-mono text-sm font-bold tabular-nums ${cmp.b.negativeLeak > 0 ? 'text-[#DC2626]' : 'text-[#059669]'}`}>
-                    B: {cmp.b.negativeLeak > 0 ? `-${cmp.b.negativeLeak}` : '0'}
+                  <p className="font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                    B: {formatNullableInt(cmp.b.attempted)}
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-[#64748B]">Correct</span>
+                    <DeltaPill delta={cmp.deltas.correct} />
+                  </div>
+                  <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
+                    A: <strong className="text-[#0F172A]">{formatNullableInt(cmp.a.correct)}</strong>
+                  </p>
+                  <p className="font-mono text-sm font-bold text-[#059669] tabular-nums">
+                    B: {formatNullableInt(cmp.b.correct)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-[#64748B]">Wrong</span>
+                    <DeltaPill delta={cmp.deltas.wrong} invert />
+                  </div>
+                  <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
+                    A: <strong className="text-[#0F172A]">{formatNullableInt(cmp.a.wrong)}</strong>
+                  </p>
+                  <p className="font-mono text-sm font-bold text-[#DC2626] tabular-nums">
+                    B: {formatNullableInt(cmp.b.wrong)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-[#64748B]">Skipped</span>
+                    <DeltaPill delta={cmp.deltas.unattempted} invert />
+                  </div>
+                  <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
+                    A: <strong className="text-[#0F172A]">{formatNullableInt(cmp.a.unattempted)}</strong>
+                  </p>
+                  <p className="font-mono text-sm font-bold text-[#475569] tabular-nums">
+                    B: {formatNullableInt(cmp.b.unattempted)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-[#64748B]">Avg / Q</span>
                     <DeltaPill delta={cmp.deltas.avgSecPerAttempted} suffix="s" invert />
                   </div>
                   <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
-                    A: <strong className="text-[#0F172A]">{formatDurationShort(cmp.a.avgSecPerAttempted)}</strong>
+                    A: <strong className="text-[#0F172A]">{formatNullableDuration(cmp.a.avgSecPerAttempted)}</strong>
                   </p>
                   <p className="font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                    B: {formatDurationShort(cmp.b.avgSecPerAttempted)}
+                    B: {formatNullableDuration(cmp.b.avgSecPerAttempted)}
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-[#64748B]">Neg. Leak</span>
+                    <DeltaPill delta={cmp.deltas.negativeLeak} invert />
+                  </div>
+                  <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
+                    A:{' '}
+                    <strong className="text-[#0F172A]">
+                      {cmp.a.negativeLeak === null
+                        ? '—'
+                        : cmp.a.negativeLeak > 0
+                          ? `-${cmp.a.negativeLeak}`
+                          : '0'}
+                    </strong>
+                  </p>
+                  <p
+                    className={`font-mono text-sm font-bold tabular-nums ${
+                      cmp.b.negativeLeak === null
+                        ? 'text-[#94A3B8]'
+                        : cmp.b.negativeLeak > 0
+                          ? 'text-[#DC2626]'
+                          : 'text-[#059669]'
+                    }`}
+                  >
+                    B:{' '}
+                    {cmp.b.negativeLeak === null
+                      ? '—'
+                      : cmp.b.negativeLeak > 0
+                        ? `-${cmp.b.negativeLeak}`
+                        : '0'}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-[#64748B]">Focus Exits</span>
                     <DeltaPill delta={cmp.deltas.focusExits} invert />
                   </div>
                   <p className="mt-1.5 font-mono text-xs text-[#64748B] tabular-nums">
-                    A: <strong className="text-[#0F172A]">{cmp.a.focusExits}</strong>
+                    A: <strong className="text-[#0F172A]">{formatNullableInt(cmp.a.focusExits)}</strong>
                   </p>
                   <p className="font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                    B: {cmp.b.focusExits}
+                    B: {formatNullableInt(cmp.b.focusExits)}
                   </p>
                 </div>
               </div>
 
               {/* Subject-wise Comparison */}
               {cmp.subjects.length > 0 && (
-                <div className="rounded-2xl border border-[#DCE5F2] bg-white p-4">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-white p-4">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#475569]">
                     Subject-wise Breakdown
                   </h3>
                   <div className="mt-3 w-full max-w-full overflow-x-auto -mx-1 px-1">
                     <table className="w-full min-w-[440px] border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-[#EEF2F8] text-[11px] font-semibold text-[#64748B]">
+                        <tr className="border-b border-[#E8E6E0] text-[11px] font-semibold text-[#64748B]">
                           <th className="py-2 pr-2">Subject</th>
                           <th className="px-2 py-2 text-right">A Score</th>
                           <th className="px-2 py-2 text-right">B Score</th>
@@ -338,7 +438,7 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                           <th className="pl-2 py-2 text-right">Δ Acc</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#F1F5F9] font-mono tabular-nums">
+                      <tbody className="divide-y divide-[#F5F4F0] font-mono tabular-nums">
                         {cmp.subjects.map((row) => (
                           <tr key={row.subject}>
                             <td className="py-2.5 pr-2 font-sans font-semibold text-[#0F172A]">
@@ -364,24 +464,85 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
                 </div>
               )}
 
-              {/* Behavior Shifts */}
+              {/* Chapter-wise Biggest Improvements & Recurring Weak Chapters */}
+              {(cmp.improvedChapters.length > 0 || cmp.recurringWeakChapters.length > 0) && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {cmp.improvedChapters.length > 0 && (
+                    <div className="rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5]/60 p-3.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#065F46]">
+                        Biggest Chapter Gains
+                      </h3>
+                      <ul className="mt-2 space-y-2 text-xs">
+                        {cmp.improvedChapters.map((ch) => (
+                          <li
+                            key={`${ch.subject}::${ch.chapter}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-[#0F172A]">{ch.chapter}</p>
+                              <p className="font-mono text-[10px] text-[#047857]">
+                                {ch.subject} · {ch.aAccuracy}% → {ch.bAccuracy}%
+                              </p>
+                            </div>
+                            <DeltaPill delta={ch.accuracyDelta} suffix="%" />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {cmp.recurringWeakChapters.length > 0 && (
+                    <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2]/60 p-3.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
+                        Recurring Weak Chapters
+                      </h3>
+                      <ul className="mt-2 space-y-2 text-xs">
+                        {cmp.recurringWeakChapters.map((ch) => (
+                          <li
+                            key={`${ch.subject}::${ch.chapter}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-[#0F172A]">{ch.chapter}</p>
+                              <p className="font-mono text-[10px] text-[#B91C1C]">
+                                {ch.subject} · {ch.aAccuracy}% → {ch.bAccuracy}%
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-[#DC2626] tabular-nums">
+                              {ch.bWrong}W
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Behavior Shifts (shown cleanly with — when Offline) */}
               <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-2xl border border-[#DCE5F2] bg-[#F8FBFF] p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-[#F5F4F0]/50 p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-semibold text-[#475569]">R→W Switches</span>
                     <DeltaPill delta={cmp.deltas.rightToWrong} invert />
                   </div>
                   <p className="mt-1 font-mono text-xs text-[#64748B] tabular-nums">
-                    A: {cmp.a.rightToWrong} → B: <strong className="text-[#0F172A]">{cmp.b.rightToWrong}</strong>
+                    A: {formatNullableInt(cmp.a.rightToWrong)} → B:{' '}
+                    <strong className="text-[#0F172A]">
+                      {formatNullableInt(cmp.b.rightToWrong)}
+                    </strong>
                   </p>
                 </div>
-                <div className="rounded-2xl border border-[#DCE5F2] bg-[#F8FBFF] p-3">
+                <div className="rounded-2xl border border-[#E8E6E0] bg-[#F5F4F0]/50 p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-semibold text-[#475569]">W→R Fixes</span>
                     <DeltaPill delta={cmp.deltas.wrongToRight} />
                   </div>
                   <p className="mt-1 font-mono text-xs text-[#64748B] tabular-nums">
-                    A: {cmp.a.wrongToRight} → B: <strong className="text-[#0F172A]">{cmp.b.wrongToRight}</strong>
+                    A: {formatNullableInt(cmp.a.wrongToRight)} → B:{' '}
+                    <strong className="text-[#0F172A]">
+                      {formatNullableInt(cmp.b.wrongToRight)}
+                    </strong>
                   </p>
                 </div>
               </div>
@@ -390,7 +551,7 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
         </div>
 
         {/* Sticky Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#EEF2F8] bg-white px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#E8E6E0] bg-white px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={() => {
@@ -398,7 +559,7 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
               setBaseId(targetId);
               setTargetId(prevA);
             }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE5F2] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E8E6E0] bg-white px-3.5 py-2 text-xs font-semibold text-[#334155] hover:bg-[#F5F4F0]"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
             Swap A/B
@@ -406,7 +567,7 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] rounded-xl bg-[#2563EB] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A]"
+            className="min-h-[40px] rounded-xl bg-[#4F46E5] px-5 py-2 text-xs font-semibold text-white hover:bg-[#4338CA]"
           >
             Done
           </button>

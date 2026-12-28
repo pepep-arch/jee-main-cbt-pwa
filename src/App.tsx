@@ -5,8 +5,11 @@ import type {
   AttemptErrorTag,
   BugReport,
   BugReportContext,
+  CustomFolder,
+  CustomFolderItem,
   DeveloperNotification,
   ExamAttempt,
+  FolderColorKey,
   ImportedAnalysis,
   InProgressExam,
   MistakeMeta,
@@ -24,37 +27,47 @@ import type {
 } from './types/exam';
 import {
   clearAllBugReports,
+  clearAllUserData,
   clearInProgressExam,
+  commitExamSubmission,
   deleteAttempt,
   deleteBugReport,
+  deleteCustomFolder,
   deleteOfflineAnalysis,
   deletePaper,
   exportFullBackup,
   getAllAnalyses,
   getAllAttempts,
   getAllBugReports,
+  getAllCustomFolders,
   getAllMistakeMeta,
   getAllOfflineAnalyses,
   getAllPapers,
   getInProgressExam,
+  getLocalDataOwner,
   getPaperById,
   getStorageSummary,
   mergeLocalRecords,
   normalizeImportedAnalysis,
+  resolveAccountDataIsolation,
   restoreFullBackup,
   saveAnalysis,
   saveAttempt,
   saveBugReport,
+  saveCustomFolder,
   saveInProgressExam,
   saveMistakeMeta,
   saveOfflineAnalysis,
   savePaper,
   savePapersBatch,
+  setLocalDataOwner,
   setStrictExitTimestamp,
+  toggleQuestionInFolders,
 } from './utils/db';
 import {
   deleteCloudAnalysis,
   deleteCloudAttempt,
+  deleteCloudCustomFolder,
   deleteCloudOfflineAnalysis,
   deleteCloudPaper,
   deleteDeveloperNotification,
@@ -113,6 +126,8 @@ import {
   normalizeOfflineTestAnalysis,
 } from './utils/offlineAnalysis';
 import { mergeImportedMetaEntries } from './utils/mistakeNotebook';
+import { createCustomFolder } from './utils/customFolders';
+import { repairLatexJsonBackslashes } from './utils/paperValidator';
 import {
   DEFAULT_DEVELOPER_NOTIFICATIONS,
   PYQ_YEARS,
@@ -197,6 +212,7 @@ export default function App() {
   const [analyses, setAnalyses] = useState<ImportedAnalysis[]>([]);
   const [bugReports, setBugReports] = useState<BugReport[]>([]);
   const [mistakeMeta, setMistakeMeta] = useState<MistakeMeta[]>([]);
+  const [customFolders, setCustomFolders] = useState<CustomFolder[]>([]);
   const [inProgress, setInProgress] = useState<InProgressExam | null>(null);
   const [downloadingAllPyqs, setDownloadingAllPyqs] = useState(false);
   const [pyqDownloadProgress, setPyqDownloadProgress] = useState<{
@@ -208,6 +224,7 @@ export default function App() {
     attemptCount: 0,
     analysisCount: 0,
     bugReportCount: 0,
+    folderCount: 0,
     hasInProgress: false,
   });
   const [view, setView] = useState<AppView>({ name: 'dashboard' });
@@ -220,6 +237,17 @@ export default function App() {
     type: 'success' | 'warning' | 'error';
     text: string;
   } | null>(null);
+  const [accountConflict, setAccountConflict] = useState<{
+    user: FirebaseUser;
+    previousOwnerUid: string;
+    pendingProfile?: { displayName?: string; username?: string; storageMode?: StorageMode };
+  } | null>(null);
+  const [accountConflictBusy, setAccountConflictBusy] = useState(false);
+  const [pendingFailedAttempt, setPendingFailedAttempt] = useState<{
+    attempt: ExamAttempt;
+    error: string;
+  } | null>(null);
+  const [retryingSaveAttempt, setRetryingSaveAttempt] = useState(false);
 
   const viewRef = useRef<AppView>(view);
   viewRef.current = view;
@@ -229,6 +257,7 @@ export default function App() {
   pyqCatalogRef.current = pyqCatalog;
   const authUserRef = useRef<FirebaseUser | null>(authUser);
   authUserRef.current = authUser;
+  const syncPausedForConflictRef = useRef(false);
   const bgSyncTimerRef = useRef<number | null>(null);
   const bgSyncInFlightRef = useRef(false);
   const bgSyncPromiseRef = useRef<Promise<void> | null>(null);
@@ -241,11 +270,13 @@ export default function App() {
     attempts: Set<string>;
     analyses: Set<string>;
     offlineAnalyses: Set<string>;
+    customFolders: Set<string>;
   }>({
     papers: new Set(),
     attempts: new Set(),
     analyses: new Set(),
     offlineAnalyses: new Set(),
+    customFolders: new Set(),
   });
 
   const recordTombstone = useCallback(
@@ -262,8 +293,9 @@ export default function App() {
 
   const clearTombstone = useCallback((kind: keyof DeletedRecordTombstones, id: string) => {
     deletedDuringSyncRef.current[kind].delete(id);
-    if (deletedTombstonesRef.current[kind][id]) {
-      const nextBucket = { ...deletedTombstonesRef.current[kind] };
+    const bucket = deletedTombstonesRef.current[kind];
+    if (bucket && bucket[id]) {
+      const nextBucket = { ...bucket };
       delete nextBucket[id];
       deletedTombstonesRef.current = {
         ...deletedTombstonesRef.current,
@@ -454,13 +486,14 @@ export default function App() {
   }, [loading, view.name]);
 
   const refreshAllFromDB = useCallback(async () => {
-    const [p, a, off, an, br, mm, active, summary] = await Promise.all([
+    const [p, a, off, an, br, mm, cf, active, summary] = await Promise.all([
       getAllPapers(),
       getAllAttempts(),
       getAllOfflineAnalyses(),
       getAllAnalyses(),
       getAllBugReports(),
       getAllMistakeMeta(),
+      getAllCustomFolders(),
       getInProgressExam(),
       getStorageSummary(),
     ]);
@@ -470,22 +503,53 @@ export default function App() {
     setAnalyses(an);
     setBugReports(br);
     setMistakeMeta(mm);
+    setCustomFolders(cf);
     setInProgress(active);
     setStorageSummary(summary);
-    return { papers: p, attempts: a, offlineAnalyses: off, analyses: an, bugReports: br, mistakeMeta: mm, active };
+    return {
+      papers: p,
+      attempts: a,
+      offlineAnalyses: off,
+      analyses: an,
+      bugReports: br,
+      mistakeMeta: mm,
+      customFolders: cf,
+      active,
+    };
   }, []);
 
   useEffect(() => {
     let mounted = true;
     async function init() {
       try {
+        if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+          void navigator.storage.persist();
+        }
         const seededFlag = localStorage.getItem('jee_cbt_seeded_v1');
-        const initial = await refreshAllFromDB();
+        let initial = await refreshAllFromDB();
+
+        // One-time idempotent cleanup of legacy seeded 209/300 demo attempt
+        const demoCleanupKey = 'jee_cbt_demo_cleanup_v1';
+        if (!localStorage.getItem(demoCleanupKey)) {
+          const legacyDemos = initial.attempts.filter(
+            (a) =>
+              a.testId === SAMPLE_TEST_01_RAW.testId &&
+              a.totalScore === 209 &&
+              a.focusExitEvents?.[0]?.durationSeconds === 8.4
+          );
+          if (legacyDemos.length > 0) {
+            for (const demo of legacyDemos) {
+              recordTombstone('attempts', demo.attemptId);
+              await deleteAttempt(demo.attemptId);
+            }
+            initial = await refreshAllFromDB();
+          }
+          localStorage.setItem(demoCleanupKey, '1');
+        }
 
         if (!seededFlag && initial.papers.length === 0 && initial.attempts.length === 0) {
-          const { paper, demoAttempt } = createSeedData();
+          const { paper } = createSeedData();
           await savePaper(paper);
-          await saveAttempt(demoAttempt);
           localStorage.setItem('jee_cbt_seeded_v1', '1');
           const afterSeed = await refreshAllFromDB();
           if (mounted && afterSeed.active) {
@@ -542,7 +606,7 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [refreshAllFromDB, syncHistory]);
+  }, [recordTombstone, refreshAllFromDB, syncHistory]);
 
   // Listen for Firebase Auth session changes
   useEffect(() => {
@@ -558,11 +622,31 @@ export default function App() {
           attempts: new Set(),
           analyses: new Set(),
           offlineAnalyses: new Set(),
+          customFolders: new Set(),
         };
         oversizedWarnedKeysRef.current.clear();
       }
       setAuthUser(user);
       if (user) {
+        const existingOwner = getLocalDataOwner();
+        if (resolveAccountDataIsolation(existingOwner, user.uid) === 'conflict' && existingOwner) {
+          syncPausedForConflictRef.current = true;
+          setAccountConflict((prev) =>
+            prev?.user.uid === user.uid
+              ? prev
+              : {
+                  user,
+                  previousOwnerUid: existingOwner,
+                  pendingProfile: { storageMode: 'cloud' },
+                }
+          );
+        } else {
+          syncPausedForConflictRef.current = false;
+          setAccountConflict(null);
+          if (!existingOwner) {
+            setLocalDataOwner(user.uid);
+          }
+        }
         updatePrefs(
           {
             cloudSignedIn: true,
@@ -571,6 +655,8 @@ export default function App() {
           { skipSync: true }
         );
       } else {
+        syncPausedForConflictRef.current = false;
+        setAccountConflict(null);
         updatePrefs({ cloudSignedIn: false }, { skipSync: true });
       }
     });
@@ -684,7 +770,7 @@ export default function App() {
       const pulled = await pullCloudBackupRecords(targetUser.uid);
 
       const isTombstoned = (kind: keyof DeletedRecordTombstones, id: string) =>
-        Boolean(tombstones[kind][id] || deletedDuringSyncRef.current[kind].has(id));
+        Boolean(tombstones[kind]?.[id] || deletedDuringSyncRef.current[kind].has(id));
 
       // Propagate tombstones: remove tombstoned records locally & retry failed cloud deletes
       let localTombstoneDeletes = 0;
@@ -705,6 +791,12 @@ export default function App() {
       for (const off of local.offlineAnalyses) {
         if (isTombstoned('offlineAnalyses', off.id)) {
           await deleteOfflineAnalysis(off.id);
+          localTombstoneDeletes += 1;
+        }
+      }
+      for (const cf of local.customFolders) {
+        if (isTombstoned('customFolders', cf.folderId)) {
+          await deleteCustomFolder(cf.folderId);
           localTombstoneDeletes += 1;
         }
       }
@@ -731,6 +823,13 @@ export default function App() {
           );
         }
       }
+      for (const cf of pulled.customFolders) {
+        if (isTombstoned('customFolders', cf.folderId)) {
+          cloudDeletePromises.push(
+            deleteCloudCustomFolder(targetUser.uid, cf.folderId).catch(() => {})
+          );
+        }
+      }
       if (cloudDeletePromises.length > 0) {
         await Promise.all(cloudDeletePromises);
       }
@@ -744,6 +843,9 @@ export default function App() {
       const safeLocalOffline = local.offlineAnalyses.filter(
         (o) => !isTombstoned('offlineAnalyses', o.id)
       );
+      const safeLocalFolders = local.customFolders.filter(
+        (cf) => !isTombstoned('customFolders', cf.folderId)
+      );
 
       const safePulled = {
         papers: pulled.papers.filter((x) => !isTombstoned('papers', x.testId)),
@@ -755,15 +857,23 @@ export default function App() {
         offlineAnalyses: pulled.offlineAnalyses.filter(
           (x) => !isTombstoned('offlineAnalyses', x.id)
         ),
+        customFolders: pulled.customFolders.filter(
+          (x) => !isTombstoned('customFolders', x.folderId)
+        ),
       };
 
-      const cloudPaperIds = new Set(safePulled.papers.map((p) => p.testId));
+      const cloudPaperMap = new Map(safePulled.papers.map((p) => [p.testId, p]));
       const cloudAttemptMap = new Map(safePulled.attempts.map((a) => [a.attemptId, a]));
       const cloudMetaMap = new Map(safePulled.mistakeMeta.map((m) => [m.metaId, m]));
-      const cloudAnalysisIds = new Set(safePulled.analyses.map((an) => an.analysisId));
+      const cloudAnalysisMap = new Map(safePulled.analyses.map((an) => [an.analysisId, an]));
       const cloudOfflineIds = new Set(safePulled.offlineAnalyses.map((o) => o.id));
+      const cloudFolderMap = new Map(safePulled.customFolders.map((cf) => [cf.folderId, cf]));
 
-      const papersToPush = safeLocalPapers.filter((p) => !cloudPaperIds.has(p.testId));
+      const papersToPush = safeLocalPapers.filter((p) => {
+        const c = cloudPaperMap.get(p.testId);
+        if (!c) return true;
+        return (p.updatedAt ?? p.importedAt ?? 0) > (c.updatedAt ?? c.importedAt ?? 0);
+      });
       const attemptsToPush = safeLocalAttempts.filter((a) => {
         const c = cloudAttemptMap.get(a.attemptId);
         return !c || (a.updatedAt ?? 0) > (c.updatedAt ?? 0);
@@ -772,8 +882,16 @@ export default function App() {
         const c = cloudMetaMap.get(m.metaId);
         return !c || m.updatedAt > c.updatedAt;
       });
-      const analysesToPush = safeLocalAnalyses.filter((an) => !cloudAnalysisIds.has(an.analysisId));
+      const analysesToPush = safeLocalAnalyses.filter((an) => {
+        const c = cloudAnalysisMap.get(an.analysisId);
+        if (!c) return true;
+        return (an.updatedAt ?? an.importedAt ?? 0) > (c.updatedAt ?? c.importedAt ?? 0);
+      });
       const offlineToPush = safeLocalOffline.filter((o) => !cloudOfflineIds.has(o.id));
+      const foldersToPush = safeLocalFolders.filter((cf) => {
+        const c = cloudFolderMap.get(cf.folderId);
+        return !c || cf.updatedAt > c.updatedAt;
+      });
 
       const localPrefsTs =
         typeof curPrefs.prefsUpdatedAt === 'number' && Number.isFinite(curPrefs.prefsUpdatedAt)
@@ -828,6 +946,10 @@ export default function App() {
           ...safeLocalOffline.map((x) => x.id),
           ...safePulled.offlineAnalyses.map((x) => x.id),
         ]).size,
+        customFolderCount: new Set([
+          ...safeLocalFolders.map((x) => x.folderId),
+          ...safePulled.customFolders.map((x) => x.folderId),
+        ]).size,
       };
 
       // Re-merge any tombstones created while awaiting cloud pulls
@@ -842,6 +964,7 @@ export default function App() {
         mistakeMeta: metaToPush,
         analyses: analysesToPush,
         offlineAnalyses: offlineToPush,
+        customFolders: foldersToPush,
         profile: {
           displayName: resolvedDisplayName,
           username: resolvedUsername,
@@ -850,6 +973,7 @@ export default function App() {
           deletedRecords: tombstones,
         },
         profileCounts: mergedCounts,
+        knownExistingIds: pulled.existingDocIds,
       });
 
       // Re-filter against any deletions made while uploading
@@ -862,6 +986,9 @@ export default function App() {
         ),
         offlineAnalyses: safePulled.offlineAnalyses.filter(
           (x) => !isTombstoned('offlineAnalyses', x.id)
+        ),
+        customFolders: safePulled.customFolders.filter(
+          (x) => !isTombstoned('customFolders', x.folderId)
         ),
       };
 
@@ -888,7 +1015,8 @@ export default function App() {
         merged.attemptsAdded +
         merged.analysesAdded +
         merged.mistakeMetaMerged +
-        merged.offlineAnalysesAdded;
+        merged.offlineAnalysesAdded +
+        merged.customFoldersMerged;
 
       if (!silent || pulledTotal > 0 || localTombstoneDeletes > 0) {
         await refreshAllFromDB();
@@ -911,7 +1039,8 @@ export default function App() {
           pushRes.attemptsSynced +
           pushRes.mistakeMetaSynced +
           pushRes.analysesSynced +
-          pushRes.offlineAnalysesSynced;
+          pushRes.offlineAnalysesSynced +
+          pushRes.customFoldersSynced;
         const skippedNote =
           pushRes.skippedOversized.length > 0
             ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
@@ -933,6 +1062,20 @@ export default function App() {
       targetUser: FirebaseUser,
       overrideProfile?: { displayName?: string; username?: string; storageMode?: StorageMode }
     ) => {
+      const existingOwner = getLocalDataOwner();
+      if (resolveAccountDataIsolation(existingOwner, targetUser.uid) === 'conflict' && existingOwner) {
+        syncPausedForConflictRef.current = true;
+        setAccountConflict({
+          user: targetUser,
+          previousOwnerUid: existingOwner,
+          pendingProfile: overrideProfile,
+        });
+        return;
+      }
+      if (!existingOwner) {
+        setLocalDataOwner(targetUser.uid);
+      }
+      syncPausedForConflictRef.current = false;
       setSyncingCloud(true);
       try {
         while (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
@@ -970,6 +1113,12 @@ export default function App() {
       const targetUser = authUserRef.current;
       const curPrefs = userPrefsRef.current;
       if (!targetUser || curPrefs.storageMode !== 'cloud') return;
+      if (syncPausedForConflictRef.current) return;
+      const existingOwner = getLocalDataOwner();
+      if (resolveAccountDataIsolation(existingOwner, targetUser.uid) === 'conflict') {
+        syncPausedForConflictRef.current = true;
+        return;
+      }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
       if (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
@@ -1011,6 +1160,7 @@ export default function App() {
     (delayMs = 1800) => {
       const targetUser = authUserRef.current;
       if (!targetUser || userPrefsRef.current.storageMode !== 'cloud') return;
+      if (syncPausedForConflictRef.current) return;
       if (bgSyncTimerRef.current !== null) {
         window.clearTimeout(bgSyncTimerRef.current);
       }
@@ -1056,11 +1206,20 @@ export default function App() {
         },
         { skipSync: true }
       );
-      await syncWithFirebase(user, {
+      const prevOwner = getLocalDataOwner();
+      const pendingProfile = {
         displayName: params.displayName,
         username: params.username,
-        storageMode: 'cloud',
-      });
+        storageMode: 'cloud' as StorageMode,
+      };
+      if (resolveAccountDataIsolation(prevOwner, user.uid) === 'conflict' && prevOwner) {
+        syncPausedForConflictRef.current = true;
+        setAccountConflict({ user, previousOwnerUid: prevOwner, pendingProfile });
+        return;
+      }
+      setLocalDataOwner(user.uid);
+      syncPausedForConflictRef.current = false;
+      await syncWithFirebase(user, pendingProfile);
     },
     [syncWithFirebase, updatePrefs]
   );
@@ -1068,6 +1227,18 @@ export default function App() {
   const handleEmailSignIn = useCallback(
     async (params: { email: string; password: string }) => {
       const user = await signInWithEmailPassword(params);
+      const prevOwner = getLocalDataOwner();
+      if (resolveAccountDataIsolation(prevOwner, user.uid) === 'conflict' && prevOwner) {
+        syncPausedForConflictRef.current = true;
+        setAccountConflict({
+          user,
+          previousOwnerUid: prevOwner,
+          pendingProfile: { storageMode: 'cloud' },
+        });
+        return;
+      }
+      setLocalDataOwner(user.uid);
+      syncPausedForConflictRef.current = false;
       await syncWithFirebase(user, { storageMode: 'cloud' });
     },
     [syncWithFirebase]
@@ -1075,6 +1246,18 @@ export default function App() {
 
   const handleGoogleSignIn = useCallback(async () => {
     const user = await signInWithGoogleForBackup();
+    const prevOwner = getLocalDataOwner();
+    if (resolveAccountDataIsolation(prevOwner, user.uid) === 'conflict' && prevOwner) {
+      syncPausedForConflictRef.current = true;
+      setAccountConflict({
+        user,
+        previousOwnerUid: prevOwner,
+        pendingProfile: { storageMode: 'cloud' },
+      });
+      return;
+    }
+    setLocalDataOwner(user.uid);
+    syncPausedForConflictRef.current = false;
     await syncWithFirebase(user, { storageMode: 'cloud' });
   }, [syncWithFirebase]);
 
@@ -1082,15 +1265,19 @@ export default function App() {
     try {
       const prevUid = authUserRef.current?.uid ?? null;
       await signOutFromBackup();
+      syncPausedForConflictRef.current = false;
+      setAccountConflict(null);
       deletedTombstonesRef.current = createEmptyTombstones();
       deletedDuringSyncRef.current = {
         papers: new Set(),
         attempts: new Set(),
         analyses: new Set(),
         offlineAnalyses: new Set(),
+        customFolders: new Set(),
       };
       oversizedWarnedKeysRef.current.clear();
       clearDeletedTombstones(prevUid);
+      // Keep jee_cbt_data_owner stamped so a different account signing in later triggers isolation check
       updatePrefs({ cloudSignedIn: false, storageMode: 'local' }, { skipSync: true });
       setFeedback({
         type: 'success',
@@ -1104,6 +1291,37 @@ export default function App() {
       throw err;
     }
   }, [updatePrefs]);
+
+  const handleResolveAccountConflict = useCallback(
+    async (action: 'export_and_clear' | 'merge') => {
+      if (!accountConflict) return;
+      const { user, previousOwnerUid, pendingProfile } = accountConflict;
+      setAccountConflictBusy(true);
+      try {
+        if (action === 'export_and_clear') {
+          const archive = await exportFullBackup();
+          const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          downloadJsonFile(`JEE_Main_CBT_AccountBackup_${ts}.json`, archive);
+          await clearAllUserData();
+          clearDeletedTombstones(previousOwnerUid);
+          deletedTombstonesRef.current = loadDeletedTombstones(user.uid);
+          await refreshAllFromDB();
+        }
+        setLocalDataOwner(user.uid);
+        syncPausedForConflictRef.current = false;
+        setAccountConflict(null);
+        await syncWithFirebase(user, { storageMode: 'cloud', ...pendingProfile });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: `Could not complete account switch: ${friendlyAuthError(err)}`,
+        });
+      } finally {
+        setAccountConflictBusy(false);
+      }
+    },
+    [accountConflict, refreshAllFromDB, syncWithFirebase]
+  );
 
   const handleSyncCloudNow = useCallback(async () => {
     if (!authUser) {
@@ -1254,8 +1472,10 @@ export default function App() {
   const handleImportTestJson = async (file: File): Promise<ImportActionResult> => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      const paper = validateAndNormalizePaper(parsed);
+      const { repaired } = repairLatexJsonBackslashes(text);
+      const parsed = JSON.parse(repaired);
+      const now = Date.now();
+      const paper: TestPaper = { ...validateAndNormalizePaper(parsed), updatedAt: now };
       clearTombstone('papers', paper.testId);
       await savePaper(paper);
       await refreshAllFromDB();
@@ -1278,7 +1498,8 @@ export default function App() {
   const handleImportOfflineAnalysis = async (file: File): Promise<ImportActionResult> => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
+      const { repaired } = repairLatexJsonBackslashes(text);
+      const parsed = JSON.parse(repaired);
       const normalized = normalizeOfflineTestAnalysis(parsed);
       clearTombstone('offlineAnalyses', normalized.id);
       await saveOfflineAnalysis(normalized);
@@ -1645,17 +1866,32 @@ export default function App() {
     setFeedback({ type: 'success', text: 'Discarded unfinished exam session.' });
   };
 
-  const handleExamSubmitted = async (attempt: ExamAttempt) => {
+  const handleExamSubmitted = async (attempt: ExamAttempt): Promise<void> => {
     setBugReportContext(null);
     const stampedAttempt: ExamAttempt = { ...attempt, updatedAt: Date.now() };
-    await saveAttempt(stampedAttempt);
-    await clearInProgressExam();
+    let committed: ExamAttempt;
+    try {
+      committed = await commitExamSubmission(stampedAttempt);
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : 'Could not save your attempt to device storage.';
+      setPendingFailedAttempt({ attempt: stampedAttempt, error: errMsg });
+      setFeedback({
+        type: 'error',
+        text: `Submission save failed: ${errMsg}`,
+      });
+      return;
+    }
+    setPendingFailedAttempt(null);
     await refreshAllFromDB();
-    syncHistory('replace', 'review', stampedAttempt.attemptId);
-    setView({ name: 'review', attemptId: stampedAttempt.attemptId });
+    syncHistory('replace', 'review', committed.attemptId);
+    setView({ name: 'review', attemptId: committed.attemptId });
     const shouldSyncBeforeReload =
       Boolean(authUserRef.current) &&
       userPrefsRef.current.storageMode === 'cloud' &&
+      !syncPausedForConflictRef.current &&
       (typeof navigator === 'undefined' || navigator.onLine !== false);
     if (shouldSyncBeforeReload) {
       await Promise.race([
@@ -1666,6 +1902,16 @@ export default function App() {
       scheduleBackgroundSync(1000);
     }
     void pwaUpdateController.applyDeferredUpdateAfterExam();
+  };
+
+  const handleRetrySavePendingAttempt = async () => {
+    if (!pendingFailedAttempt || retryingSaveAttempt) return;
+    setRetryingSaveAttempt(true);
+    try {
+      await handleExamSubmitted(pendingFailedAttempt.attempt);
+    } finally {
+      setRetryingSaveAttempt(false);
+    }
   };
 
   const handleDeletePaper = async (testId: string) => {
@@ -1774,8 +2020,13 @@ export default function App() {
   const handleImportAnalysis = async (attemptId: string, file: File): Promise<boolean> => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      const analysis = normalizeImportedAnalysis(parsed, attemptId);
+      const { repaired } = repairLatexJsonBackslashes(text);
+      const parsed = JSON.parse(repaired);
+      const now = Date.now();
+      const analysis: ImportedAnalysis = {
+        ...normalizeImportedAnalysis(parsed, attemptId),
+        updatedAt: now,
+      };
       await saveAnalysis(analysis);
       const attempt = attempts.find((a) => a.attemptId === attemptId);
       let syncedRemarksCount = 0;
@@ -1891,6 +2142,79 @@ export default function App() {
     [refreshAllFromDB, scheduleBackgroundSync]
   );
 
+  const handleCreateCustomFolder = useCallback(
+    async (params: { name: string; color: FolderColorKey }): Promise<CustomFolder> => {
+      const folder = createCustomFolder(params);
+      await saveCustomFolder(folder);
+      await refreshAllFromDB();
+      scheduleBackgroundSync(2000);
+      return folder;
+    },
+    [refreshAllFromDB, scheduleBackgroundSync]
+  );
+
+  const handleUpdateCustomFolder = useCallback(
+    async (folder: CustomFolder): Promise<void> => {
+      const next: CustomFolder = {
+        ...folder,
+        name: folder.name.trim().slice(0, 80) || folder.name,
+        updatedAt: Date.now(),
+      };
+      await saveCustomFolder(next);
+      await refreshAllFromDB();
+      scheduleBackgroundSync(2000);
+    },
+    [refreshAllFromDB, scheduleBackgroundSync]
+  );
+
+  const handleDeleteCustomFolder = useCallback(
+    async (folderId: string): Promise<void> => {
+      recordTombstone('customFolders', folderId);
+      await deleteCustomFolder(folderId);
+      const activeUser = authUserRef.current;
+      if (activeUser && userPrefsRef.current.storageMode === 'cloud') {
+        void deleteCloudCustomFolder(activeUser.uid, folderId).catch(() => {});
+        scheduleBackgroundSync(1500);
+      }
+      await refreshAllFromDB();
+      setFeedback({ type: 'success', text: 'Folder deleted.' });
+    },
+    [recordTombstone, refreshAllFromDB, scheduleBackgroundSync]
+  );
+
+  const handleSaveQuestionToFolders = useCallback(
+    async (item: CustomFolderItem, selectedFolderIds: string[]): Promise<void> => {
+      const { savedCount } = await toggleQuestionInFolders(item, selectedFolderIds);
+      await refreshAllFromDB();
+      scheduleBackgroundSync(2000);
+      setFeedback({
+        type: 'success',
+        text:
+          savedCount === 0
+            ? `Removed Q.${item.questionNumber} from folders.`
+            : `Saved to ${savedCount} folder${savedCount === 1 ? '' : 's'}.`,
+      });
+    },
+    [refreshAllFromDB, scheduleBackgroundSync]
+  );
+
+  const handleRemoveItemFromFolder = useCallback(
+    async (folderId: string, metaId: string): Promise<void> => {
+      const all = await getAllCustomFolders();
+      const target = all.find((f) => f.folderId === folderId);
+      if (!target) return;
+      const next: CustomFolder = {
+        ...target,
+        items: target.items.filter((item) => item.metaId !== metaId),
+        updatedAt: Date.now(),
+      };
+      await saveCustomFolder(next);
+      await refreshAllFromDB();
+      scheduleBackgroundSync(2000);
+    },
+    [refreshAllFromDB, scheduleBackgroundSync]
+  );
+
   const handleLaunchReattempt = useCallback(
     (drillPaper: TestPaper) => {
       setFeedback(null);
@@ -1953,6 +2277,7 @@ export default function App() {
           analyses={analyses}
           bugReports={bugReports}
           mistakeMeta={mistakeMeta}
+          customFolders={customFolders}
           inProgress={inProgress}
           storageSummary={storageSummary}
           userPrefs={userPrefs}
@@ -1997,6 +2322,11 @@ export default function App() {
           pyqDownloadProgress={pyqDownloadProgress}
           onLaunchReattempt={handleLaunchReattempt}
           onSaveMistakeMeta={handleSaveMistakeMeta}
+          onCreateCustomFolder={handleCreateCustomFolder}
+          onUpdateCustomFolder={handleUpdateCustomFolder}
+          onDeleteCustomFolder={handleDeleteCustomFolder}
+          onSaveQuestionToFolders={handleSaveQuestionToFolders}
+          onRemoveItemFromFolder={handleRemoveItemFromFolder}
           onToggleAttemptIncludeInAnalysis={(id) => void handleToggleAttemptIncludeInAnalysis(id)}
           onResumeExam={handleResumeExam}
           onDiscardInProgress={handleDiscardInProgress}
@@ -2049,7 +2379,7 @@ export default function App() {
           initialSession={view.session}
           mistakeMeta={mistakeMeta}
           onSaveMistakeMeta={handleSaveMistakeMeta}
-          onExamSubmitted={(attempt) => void handleExamSubmitted(attempt)}
+          onExamSubmitted={handleExamSubmitted}
           onSaveAndExit={() => {
             void refreshAllFromDB();
             navigateBackToDashboard();
@@ -2083,6 +2413,9 @@ export default function App() {
             analyses={linkedAnalyses}
             mistakeMeta={mistakeMeta}
             onSaveMistakeMeta={handleSaveMistakeMeta}
+            customFolders={customFolders}
+            onCreateCustomFolder={handleCreateCustomFolder}
+            onSaveQuestionToFolders={handleSaveQuestionToFolders}
             onUpdateReflection={handleUpdateAttemptReflection}
             onBackToDashboard={navigateBackToDashboard}
             onExportResult={handleExportAttemptResult}
@@ -2116,6 +2449,9 @@ export default function App() {
             offline={activeOffline}
             mistakeMeta={mistakeMeta}
             onSaveMistakeMeta={handleSaveMistakeMeta}
+            customFolders={customFolders}
+            onCreateCustomFolder={handleCreateCustomFolder}
+            onSaveQuestionToFolders={handleSaveQuestionToFolders}
             onBackToDashboard={navigateBackToDashboard}
           />
         );
@@ -2128,6 +2464,93 @@ export default function App() {
           onSubmitReport={handleSubmitBugReport}
           onDownloadReport={handleDownloadBugReport}
         />
+      )}
+
+      {pendingFailedAttempt && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Exam Save Failed"
+          className="fixed inset-x-4 top-[calc(var(--safe-top)+0.75rem)] z-[96] mx-auto max-w-lg rounded-2xl border border-red-300 bg-red-50 p-4 shadow-xl"
+        >
+          <p className="text-sm font-bold text-red-900">
+            Could not save your exam attempt to this device
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-red-800">
+            Your evaluated answers are still safe in memory ({pendingFailedAttempt.error}). Retry saving or download the attempt JSON backup right now.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={retryingSaveAttempt}
+              onClick={() => void handleRetrySavePendingAttempt()}
+              className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60"
+            >
+              {retryingSaveAttempt ? 'Retrying…' : 'Retry Save'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadJsonFile(
+                  `UnsavedAttempt_${pendingFailedAttempt.attempt.attemptId}.json`,
+                  pendingFailedAttempt.attempt
+                )
+              }
+              className="rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-semibold text-red-900 hover:bg-red-100"
+            >
+              Download Attempt JSON
+            </button>
+          </div>
+        </div>
+      )}
+
+      {accountConflict && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Local Account Data Isolation"
+          className="fixed inset-0 z-[97] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[2px]"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <h2 className="text-base font-bold text-slate-900">
+              Different Account Data Found
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              This device holds local data from another account. Do you want to{' '}
+              <strong>Export &amp; Clear</strong> this device&apos;s local data before syncing
+              your account, or <strong>Merge</strong> it into your account?
+            </p>
+            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Cloud sync is paused until you choose so no records are mixed across accounts.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={accountConflictBusy}
+                onClick={() => void handleResolveAccountConflict('export_and_clear')}
+                className="w-full rounded-xl bg-[#2563EB] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60"
+              >
+                {accountConflictBusy ? 'Working…' : 'Export & Clear'}
+              </button>
+              <button
+                type="button"
+                disabled={accountConflictBusy}
+                onClick={() => void handleResolveAccountConflict('merge')}
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Merge into My Account
+              </button>
+              <button
+                type="button"
+                disabled={accountConflictBusy}
+                onClick={() => void handleCloudSignOut()}
+                className="w-full rounded-xl px-4 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-60"
+              >
+                Cancel &amp; Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

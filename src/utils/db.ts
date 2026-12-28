@@ -2,6 +2,8 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   BackupArchive,
   BugReport,
+  CustomFolder,
+  CustomFolderItem,
   ExamAttempt,
   ImportedAnalysis,
   InProgressExam,
@@ -12,12 +14,14 @@ import type {
   StorageSummary,
   TestPaper,
 } from '../types/exam';
+import { computeFolderMembershipUpdates, sanitizeCustomFolder } from './customFolders';
 import { validateAndNormalizePaper } from './scoring';
 
 const DB_NAME = 'jee-main-cbt-db';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STRICT_EXIT_LS_KEY = 'jee_cbt_strict_exit_started_at';
 const STRICT_SESSION_LS_KEY = 'jee_cbt_strict_session_id';
+export const DATA_OWNER_LS_KEY = 'jee_cbt_data_owner';
 
 interface JEECbtDB extends DBSchema {
   papers: {
@@ -49,6 +53,10 @@ interface JEECbtDB extends DBSchema {
     key: string;
     value: OfflineTestAnalysis;
   };
+  customFolders: {
+    key: string;
+    value: CustomFolder;
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<JEECbtDB>> | null = null;
@@ -78,6 +86,9 @@ function getDB(): Promise<IDBPDatabase<JEECbtDB>> {
         }
         if (!db.objectStoreNames.contains('offlineAnalyses')) {
           db.createObjectStore('offlineAnalyses', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('customFolders')) {
+          db.createObjectStore('customFolders', { keyPath: 'folderId' });
         }
       },
       blocking() {
@@ -120,6 +131,127 @@ export function getStrictExitTimestamp(sessionId: string): number | null {
   } catch {
     return null;
   }
+}
+
+export function getLocalDataOwner(): string | null {
+  try {
+    const val = localStorage.getItem(DATA_OWNER_LS_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLocalDataOwner(uid: string | null): void {
+  try {
+    if (!uid || !uid.trim()) {
+      localStorage.removeItem(DATA_OWNER_LS_KEY);
+    } else {
+      localStorage.setItem(DATA_OWNER_LS_KEY, uid.trim());
+    }
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
+
+export function resolveAccountDataIsolation(
+  previousOwnerUid: string | null,
+  incomingUid: string
+): 'ok' | 'conflict' {
+  if (previousOwnerUid && previousOwnerUid.trim() && previousOwnerUid.trim() !== incomingUid.trim()) {
+    return 'conflict';
+  }
+  return 'ok';
+}
+
+export function deriveSubmissionAttemptId(
+  sessionId: string | undefined | null,
+  fallbackAttemptId: string
+): string {
+  const cleaned = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!cleaned) return fallbackAttemptId;
+  const suffix = cleaned.replace(/^SES-/i, '');
+  return `ATT-${suffix}`;
+}
+
+export interface SubmissionTxAdapter {
+  getAttempt: (attemptId: string) => Promise<ExamAttempt | undefined>;
+  putAttempt: (attempt: ExamAttempt) => Promise<void>;
+  deleteActiveSession: () => Promise<void>;
+}
+
+/**
+ * Pure transactional core for idempotent exam submission so it can be unit-tested
+ * without IndexedDB.
+ */
+export async function commitExamSubmissionWithAdapter(
+  attempt: ExamAttempt,
+  adapter: SubmissionTxAdapter
+): Promise<ExamAttempt> {
+  const attemptId = deriveSubmissionAttemptId(attempt.sessionId, attempt.attemptId);
+  const existing = await adapter.getAttempt(attemptId);
+  if (existing) {
+    await adapter.deleteActiveSession();
+    return existing;
+  }
+  const finalAttempt: ExamAttempt =
+    attempt.attemptId === attemptId ? attempt : { ...attempt, attemptId };
+  await adapter.putAttempt(finalAttempt);
+  await adapter.deleteActiveSession();
+  return finalAttempt;
+}
+
+/**
+ * Atomically writes the evaluated attempt to `attempts` and deletes the active
+ * session from `inProgress` in ONE IndexedDB readwrite transaction, using a stable
+ * idempotency key derived from `sessionId` so raced/repeated submits cannot create duplicates.
+ */
+export async function commitExamSubmission(attempt: ExamAttempt): Promise<ExamAttempt> {
+  const db = await getDB();
+  const tx = db.transaction(['attempts', 'inProgress'], 'readwrite');
+  const attemptsStore = tx.objectStore('attempts');
+  const inProgressStore = tx.objectStore('inProgress');
+  const committed = await commitExamSubmissionWithAdapter(attempt, {
+    getAttempt: (id) => attemptsStore.get(id),
+    putAttempt: async (item) => {
+      await attemptsStore.put(item);
+    },
+    deleteActiveSession: async () => {
+      await inProgressStore.delete('active');
+    },
+  });
+  await tx.done;
+  setStrictExitTimestamp('', null);
+  return committed;
+}
+
+export async function clearAllUserData(): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(
+    [
+      'papers',
+      'attempts',
+      'analyses',
+      'bugReports',
+      'mistakeMeta',
+      'offlineAnalyses',
+      'customFolders',
+      'inProgress',
+    ],
+    'readwrite'
+  );
+  await Promise.all([
+    tx.objectStore('papers').clear(),
+    tx.objectStore('attempts').clear(),
+    tx.objectStore('analyses').clear(),
+    tx.objectStore('bugReports').clear(),
+    tx.objectStore('mistakeMeta').clear(),
+    tx.objectStore('offlineAnalyses').clear(),
+    tx.objectStore('customFolders').clear(),
+    tx.objectStore('inProgress').clear(),
+  ]);
+  await tx.done;
+  setStrictExitTimestamp('', null);
 }
 
 export async function getAllPapers(): Promise<TestPaper[]> {
@@ -267,49 +399,103 @@ export async function deleteOfflineAnalysis(id: string): Promise<void> {
   await db.delete('offlineAnalyses', id);
 }
 
+export async function getAllCustomFolders(): Promise<CustomFolder[]> {
+  const db = await getDB();
+  const list = await db.getAll('customFolders');
+  return list.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+}
+
+export async function saveCustomFolder(folder: CustomFolder): Promise<void> {
+  const db = await getDB();
+  await db.put('customFolders', folder);
+}
+
+export async function deleteCustomFolder(folderId: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('customFolders', folderId);
+}
+
+export async function toggleQuestionInFolders(
+  item: CustomFolderItem,
+  selectedFolderIds: string[]
+): Promise<{ updatedFolders: CustomFolder[]; savedCount: number }> {
+  const db = await getDB();
+  const tx = db.transaction('customFolders', 'readwrite');
+  const store = tx.objectStore('customFolders');
+  const existing = await store.getAll();
+  const { updatedFolders, changedFolders, savedCount } = computeFolderMembershipUpdates(
+    existing,
+    item,
+    selectedFolderIds,
+    Date.now()
+  );
+  for (const folder of changedFolders) {
+    await store.put(folder);
+  }
+  await tx.done;
+  return {
+    updatedFolders: updatedFolders.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt),
+    savedCount,
+  };
+}
+
 export async function mergeLocalRecords(records: {
   papers?: TestPaper[];
   attempts?: ExamAttempt[];
   analyses?: ImportedAnalysis[];
   mistakeMeta?: MistakeMeta[];
   offlineAnalyses?: OfflineTestAnalysis[];
+  customFolders?: CustomFolder[];
 }): Promise<{
   papersAdded: number;
   attemptsAdded: number;
   analysesAdded: number;
   mistakeMetaMerged: number;
   offlineAnalysesAdded: number;
+  customFoldersMerged: number;
 }> {
   const db = await getDB();
-  const [existingPapers, existingAttempts, existingAnalyses, existingMeta, existingOffline] =
-    await Promise.all([
-      db.getAll('papers'),
-      db.getAll('attempts'),
-      db.getAll('analyses'),
-      db.getAll('mistakeMeta'),
-      db.getAll('offlineAnalyses'),
-    ]);
+  const [
+    existingPapers,
+    existingAttempts,
+    existingAnalyses,
+    existingMeta,
+    existingOffline,
+    existingFolders,
+  ] = await Promise.all([
+    db.getAll('papers'),
+    db.getAll('attempts'),
+    db.getAll('analyses'),
+    db.getAll('mistakeMeta'),
+    db.getAll('offlineAnalyses'),
+    db.getAll('customFolders'),
+  ]);
 
-  const paperIds = new Set(existingPapers.map((p) => p.testId));
+  const paperMap = new Map(existingPapers.map((p) => [p.testId, p]));
   const attemptMap = new Map(existingAttempts.map((a) => [a.attemptId, a]));
-  const analysisIds = new Set(existingAnalyses.map((an) => an.analysisId));
+  const analysisMap = new Map(existingAnalyses.map((an) => [an.analysisId, an]));
   const metaMap = new Map(existingMeta.map((m) => [m.metaId, m]));
   const offlineIds = new Set(existingOffline.map((o) => o.id));
+  const folderMap = new Map(existingFolders.map((f) => [f.folderId, f]));
 
   let papersAdded = 0;
   let attemptsAdded = 0;
   let analysesAdded = 0;
   let mistakeMetaMerged = 0;
   let offlineAnalysesAdded = 0;
+  let customFoldersMerged = 0;
 
   const tx = db.transaction(
-    ['papers', 'attempts', 'analyses', 'mistakeMeta', 'offlineAnalyses'],
+    ['papers', 'attempts', 'analyses', 'mistakeMeta', 'offlineAnalyses', 'customFolders'],
     'readwrite'
   );
   for (const p of records.papers ?? []) {
-    if (!paperIds.has(p.testId)) {
+    const prev = paperMap.get(p.testId);
+    const incomingTs = p.updatedAt ?? p.importedAt ?? 0;
+    const prevTs = prev ? prev.updatedAt ?? prev.importedAt ?? 0 : -1;
+    if (!prev || incomingTs > prevTs) {
       await tx.objectStore('papers').put(p);
-      papersAdded += 1;
+      if (!prev) papersAdded += 1;
     }
   }
   for (const a of records.attempts ?? []) {
@@ -320,9 +506,12 @@ export async function mergeLocalRecords(records: {
     }
   }
   for (const an of records.analyses ?? []) {
-    if (!analysisIds.has(an.analysisId)) {
+    const prev = analysisMap.get(an.analysisId);
+    const incomingTs = an.updatedAt ?? an.importedAt ?? 0;
+    const prevTs = prev ? prev.updatedAt ?? prev.importedAt ?? 0 : -1;
+    if (!prev || incomingTs > prevTs) {
       await tx.objectStore('analyses').put(an);
-      analysesAdded += 1;
+      if (!prev) analysesAdded += 1;
     }
   }
   for (const m of records.mistakeMeta ?? []) {
@@ -338,9 +527,23 @@ export async function mergeLocalRecords(records: {
       offlineAnalysesAdded += 1;
     }
   }
+  for (const folder of records.customFolders ?? []) {
+    const prev = folderMap.get(folder.folderId);
+    if (!prev || (folder.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
+      await tx.objectStore('customFolders').put(folder);
+      customFoldersMerged += 1;
+    }
+  }
   await tx.done;
 
-  return { papersAdded, attemptsAdded, analysesAdded, mistakeMetaMerged, offlineAnalysesAdded };
+  return {
+    papersAdded,
+    attemptsAdded,
+    analysesAdded,
+    mistakeMetaMerged,
+    offlineAnalysesAdded,
+    customFoldersMerged,
+  };
 }
 
 export async function getStorageSummary(): Promise<StorageSummary> {
@@ -352,6 +555,7 @@ export async function getStorageSummary(): Promise<StorageSummary> {
     bugReportCount,
     mistakeMetaCount,
     offlineAnalysisCount,
+    folderCount,
     active,
   ] = await Promise.all([
     db.count('papers'),
@@ -360,6 +564,7 @@ export async function getStorageSummary(): Promise<StorageSummary> {
     db.count('bugReports'),
     db.count('mistakeMeta'),
     db.count('offlineAnalyses'),
+    db.count('customFolders'),
     db.get('inProgress', 'active'),
   ]);
   return {
@@ -369,22 +574,32 @@ export async function getStorageSummary(): Promise<StorageSummary> {
     bugReportCount,
     mistakeMetaCount,
     offlineAnalysisCount,
+    folderCount,
     hasInProgress: Boolean(active),
   };
 }
 
 export async function exportFullBackup(): Promise<BackupArchive> {
   const db = await getDB();
-  const [papers, attempts, analyses, bugReports, mistakeMeta, offlineAnalyses, inProgress] =
-    await Promise.all([
-      db.getAll('papers'),
-      db.getAll('attempts'),
-      db.getAll('analyses'),
-      db.getAll('bugReports'),
-      db.getAll('mistakeMeta'),
-      db.getAll('offlineAnalyses'),
-      db.get('inProgress', 'active'),
-    ]);
+  const [
+    papers,
+    attempts,
+    analyses,
+    bugReports,
+    mistakeMeta,
+    offlineAnalyses,
+    customFolders,
+    inProgress,
+  ] = await Promise.all([
+    db.getAll('papers'),
+    db.getAll('attempts'),
+    db.getAll('analyses'),
+    db.getAll('bugReports'),
+    db.getAll('mistakeMeta'),
+    db.getAll('offlineAnalyses'),
+    db.getAll('customFolders'),
+    db.get('inProgress', 'active'),
+  ]);
   return {
     schemaVersion: 1,
     app: 'JEE Main CBT',
@@ -395,6 +610,7 @@ export async function exportFullBackup(): Promise<BackupArchive> {
     bugReports,
     mistakeMeta,
     offlineAnalyses,
+    customFolders,
     inProgress: inProgress ?? null,
   };
 }
@@ -406,6 +622,7 @@ export interface PreparedBackupRestore {
   bugReports: BugReport[];
   mistakeMeta: MistakeMeta[];
   offlineAnalyses: OfflineTestAnalysis[];
+  customFolders: CustomFolder[];
   inProgress: InProgressExam | null;
   skippedPapers: SkippedBackupPaper[];
 }
@@ -526,6 +743,12 @@ export function prepareBackupRestore(raw: unknown): PreparedBackupRestore {
       )
     : [];
 
+  const customFolders = Array.isArray(archive.customFolders)
+    ? archive.customFolders
+        .map((rawFolder) => sanitizeCustomFolder(rawFolder))
+        .filter((f): f is CustomFolder => f !== null)
+    : [];
+
   const inProgress =
     archive.inProgress && archive.inProgress.id === 'active' ? archive.inProgress : null;
 
@@ -536,6 +759,7 @@ export function prepareBackupRestore(raw: unknown): PreparedBackupRestore {
     bugReports,
     mistakeMeta,
     offlineAnalyses,
+    customFolders,
     inProgress,
     skippedPapers,
   };
@@ -550,6 +774,7 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
   const hasBugReports = Array.isArray(rawObj.bugReports);
   const hasMistakeMeta = Array.isArray(rawObj.mistakeMeta);
   const hasOfflineAnalyses = Array.isArray(rawObj.offlineAnalyses);
+  const hasCustomFolders = Array.isArray(rawObj.customFolders);
 
   const db = await getDB();
   const tx = db.transaction(
@@ -560,6 +785,7 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
       'bugReports',
       'mistakeMeta',
       'offlineAnalyses',
+      'customFolders',
       'inProgress',
     ],
     'readwrite'
@@ -573,6 +799,7 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
   if (hasBugReports) clears.push(tx.objectStore('bugReports').clear());
   if (hasMistakeMeta) clears.push(tx.objectStore('mistakeMeta').clear());
   if (hasOfflineAnalyses) clears.push(tx.objectStore('offlineAnalyses').clear());
+  if (hasCustomFolders) clears.push(tx.objectStore('customFolders').clear());
   await Promise.all(clears);
 
   for (const paper of prepared.papers) {
@@ -599,6 +826,11 @@ export async function restoreFullBackup(raw: unknown): Promise<RestoreBackupResu
   if (hasOfflineAnalyses) {
     for (const off of prepared.offlineAnalyses) {
       await tx.objectStore('offlineAnalyses').put(off);
+    }
+  }
+  if (hasCustomFolders) {
+    for (const folder of prepared.customFolders) {
+      await tx.objectStore('customFolders').put(folder);
     }
   }
   if (prepared.inProgress) {

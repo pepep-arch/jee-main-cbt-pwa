@@ -1283,6 +1283,31 @@ export function computeReasonMarksCost(items: MistakeNotebookItem[]): MistakeRea
     .sort((a, b) => b.marksLost - a.marksLost || b.count - a.count);
 }
 
+const MISTAKE_CHAPTER_ALIAS_MAP: Record<string, string> = {
+  'alternating current': 'Electromagnetic Induction and Alternating Currents',
+  'alternating currents': 'Electromagnetic Induction and Alternating Currents',
+  'electromagnetic induction': 'Electromagnetic Induction and Alternating Currents',
+  'emi and ac': 'Electromagnetic Induction and Alternating Currents',
+  emi: 'Electromagnetic Induction and Alternating Currents',
+  ac: 'Electromagnetic Induction and Alternating Currents',
+  semiconductors: 'Electronic Devices',
+  'semiconductor electronics': 'Electronic Devices',
+  capacitors: 'Electrostatics',
+  capacitor: 'Electrostatics',
+  capacitance: 'Electrostatics',
+};
+
+/**
+ * Normalizes legacy/short chapter aliases (e.g. Alternating Current -> Electromagnetic Induction and Alternating Currents)
+ * so duplicate chapter rows merge cleanly in Mistake Notebook groupings.
+ */
+export function normalizeMistakeChapterName(chapter: string): string {
+  const trimmed = (chapter || '').trim();
+  if (!trimmed) return 'Uncategorized';
+  const key = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  return MISTAKE_CHAPTER_ALIAS_MAP[key] ?? trimmed;
+}
+
 /**
  * Groups notebook items into Subject -> Chapter hierarchy with Wrong, Left, and Due counts.
  */
@@ -1302,7 +1327,7 @@ export function groupMistakesBySubjectChapter(
 
   for (const item of items) {
     const subj = item.subject.trim() || 'General';
-    const chap = item.chapter.trim() || 'Uncategorized';
+    const chap = normalizeMistakeChapterName(item.chapter);
     let chapMap = subjectMap.get(subj);
     if (!chapMap) {
       chapMap = new Map();

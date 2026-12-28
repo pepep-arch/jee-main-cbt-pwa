@@ -22,6 +22,7 @@ import {
   isDueForSrs,
   matchesStarRatingFilter,
   mergeImportedMetaEntries,
+  normalizeMistakeChapterName,
   normalizeMistakeReasonTag,
   normalizeStarRating,
   requeueItemOnAgain,
@@ -1244,3 +1245,46 @@ test('requeueItemOnAgain appends an Again card once to the end of the session qu
     ['m1', 'm2', 'm1']
   );
 });
+
+test('normalizeMistakeChapterName and groupMistakesBySubjectChapter merge legacy chapter aliases', () => {
+  assert.equal(
+    normalizeMistakeChapterName('Alternating Current'),
+    'Electromagnetic Induction and Alternating Currents'
+  );
+  assert.equal(
+    normalizeMistakeChapterName('Electromagnetic Induction'),
+    'Electromagnetic Induction and Alternating Currents'
+  );
+  assert.equal(normalizeMistakeChapterName('Semiconductors'), 'Electronic Devices');
+  assert.equal(normalizeMistakeChapterName('Capacitors'), 'Electrostatics');
+  assert.equal(normalizeMistakeChapterName('Ray Optics'), 'Ray Optics');
+
+  const paper = makePaper();
+  paper.questions[0].chapter = 'Alternating Current';
+  paper.questions[1].subject = 'Physics';
+  paper.questions[1].chapter = 'Electromagnetic Induction';
+  paper.questions[2].chapter = 'Capacitors';
+  const base = makeAttempt('ATT-ALIAS', 2000, ['wrong', 'wrong', 'wrong']);
+  const attempt: ExamAttempt = {
+    ...base,
+    paperSnapshot: paper,
+    questionTelemetry: base.questionTelemetry.map((row, idx) => ({
+      ...row,
+      subject: 'Physics',
+      chapter: paper.questions[idx].chapter,
+    })),
+  };
+
+  const items = buildMistakeNotebook([attempt], []);
+  const groups = groupMistakesBySubjectChapter(items, 5000);
+  const phys = groups.find((g) => g.subject === 'Physics');
+  assert.ok(phys);
+  assert.equal(phys.chapters.length, 2);
+  const emiAc = phys.chapters.find(
+    (c) => c.chapter === 'Electromagnetic Induction and Alternating Currents'
+  );
+  const electro = phys.chapters.find((c) => c.chapter === 'Electrostatics');
+  assert.equal(emiAc?.items.length, 2);
+  assert.equal(electro?.items.length, 1);
+});
+

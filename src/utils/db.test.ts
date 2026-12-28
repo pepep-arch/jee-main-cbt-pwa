@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareBackupRestore } from './db';
+import {
+  commitExamSubmissionWithAdapter,
+  deriveSubmissionAttemptId,
+  prepareBackupRestore,
+  resolveAccountDataIsolation,
+} from './db';
+import type { ExamAttempt } from '../types/exam';
 import { SAMPLE_TEST_01_RAW } from '../data/sampleTest';
 import { validateAndNormalizePaper } from './scoring';
 
@@ -74,4 +80,54 @@ test('prepareBackupRestore rejects malformed backup structure before any DB clea
     () => prepareBackupRestore({ papers: [], attempts: [], analyses: 'not-an-array' }),
     /analyses/
   );
+});
+
+test('deriveSubmissionAttemptId creates a stable idempotency key from sessionId', () => {
+  assert.equal(deriveSubmissionAttemptId('SES-MOCK-12345', 'ATT-FALLBACK'), 'ATT-MOCK-12345');
+  assert.equal(deriveSubmissionAttemptId('custom-session', 'ATT-FALLBACK'), 'ATT-custom-session');
+  assert.equal(deriveSubmissionAttemptId(undefined, 'ATT-FALLBACK'), 'ATT-FALLBACK');
+});
+
+test('commitExamSubmissionWithAdapter writes once and deduplicates raced submits', async () => {
+  const store = new Map<string, ExamAttempt>();
+  let activeDeleted = 0;
+  let putCalls = 0;
+
+  const adapter = {
+    getAttempt: async (id: string) => store.get(id),
+    putAttempt: async (attempt: ExamAttempt) => {
+      putCalls += 1;
+      store.set(attempt.attemptId, attempt);
+    },
+    deleteActiveSession: async () => {
+      activeDeleted += 1;
+    },
+  };
+
+  const baseAttempt = {
+    attemptId: 'ATT-TEMP-1',
+    sessionId: 'SES-RACE-42',
+    testId: 'MOCK-1',
+    paperTitle: 'Race Test',
+    totalScore: 180,
+  } as ExamAttempt;
+
+  const first = await commitExamSubmissionWithAdapter(baseAttempt, adapter);
+  const second = await commitExamSubmissionWithAdapter(
+    { ...baseAttempt, attemptId: 'ATT-TEMP-2', totalScore: 120 },
+    adapter
+  );
+
+  assert.equal(first.attemptId, 'ATT-RACE-42');
+  assert.equal(second.attemptId, 'ATT-RACE-42');
+  assert.equal(second.totalScore, 180);
+  assert.equal(store.size, 1);
+  assert.equal(putCalls, 1);
+  assert.equal(activeDeleted, 2);
+});
+
+test('resolveAccountDataIsolation flags mismatching owners and allows matching or empty owners', () => {
+  assert.equal(resolveAccountDataIsolation(null, 'uid-b'), 'ok');
+  assert.equal(resolveAccountDataIsolation('uid-a', 'uid-a'), 'ok');
+  assert.equal(resolveAccountDataIsolation('uid-a', 'uid-b'), 'conflict');
 });

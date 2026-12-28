@@ -123,7 +123,7 @@ export default defineConfig(({ command }) => {
           clientsClaim: true,
           skipWaiting: false,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           globIgnores: ['**/googlea38518705a27d11b.html'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [
@@ -180,7 +180,7 @@ export default defineConfig(({ command }) => {
             },
             {
               urlPattern: /\/pyqs\/.*\.json$/i,
-              handler: 'CacheFirst',
+              handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'pyqs-json-cache',
                 expiration: {

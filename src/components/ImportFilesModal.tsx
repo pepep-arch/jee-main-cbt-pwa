@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import {
+  MAX_IMPORT_FILE_BYTES,
   inspectOfflineAnalysisJson,
   inspectTestPaperJson,
   type OfflineValidationResult,
@@ -117,9 +118,16 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
       setLocalError(null);
       setPaperCheck(null);
       setOfflineCheck(null);
+      const sizeMb = file.size / (1024 * 1024);
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        setStagedFile(null);
+        setLocalError(
+          `File "${file.name}" is ${sizeMb.toFixed(1)} MB and exceeds the 15 MB import limit.`
+        );
+        return;
+      }
       setStagedFile(file);
       setBusy(true);
-      const sizeMb = file.size / (1024 * 1024);
       setBusyLabel(
         sizeMb >= 0.4
           ? `Checking ${file.name} (${sizeMb.toFixed(1)} MB)...`
@@ -179,6 +187,22 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
       });
 
       try {
+        if (file.size > MAX_IMPORT_FILE_BYTES) {
+          failedCount += 1;
+          const sizeMb = file.size / (1024 * 1024);
+          setBatchRows((prev) =>
+            prev.map((row) =>
+              row.id === rowId
+                ? {
+                    ...row,
+                    status: 'error',
+                    error: `Exceeds 15 MB import limit (${sizeMb.toFixed(1)} MB).`,
+                  }
+                : row
+            )
+          );
+          continue;
+        }
         const text = await file.text();
         if (mode === 'paper') {
           const check = inspectTestPaperJson(text, file.size);

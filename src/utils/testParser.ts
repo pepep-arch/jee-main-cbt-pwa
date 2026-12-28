@@ -130,7 +130,7 @@ export function normalizeQuestionType(
   );
 }
 
-function normalizePartialMarkingRule(
+export function normalizePartialMarkingRule(
   rawRule: Partial<MarkingRule> | undefined | null,
   fallback: MarkingRule
 ): MarkingRule {
@@ -146,6 +146,14 @@ function normalizePartialMarkingRule(
     typeof rawRule?.unattempted === 'number' && Number.isFinite(rawRule.unattempted)
       ? rawRule.unattempted
       : fallback.unattempted ?? 0;
+
+  if (correct <= 0) {
+    throw new Error(`Invalid marking rule: "correct" marks (${correct}) must be greater than 0.`);
+  }
+  if (wrong > 0) {
+    throw new Error(`Invalid marking rule: "wrong" marks (${wrong}) cannot be positive.`);
+  }
+
   let partial: boolean | number | undefined = fallback.partial;
   if (rawRule && 'partial' in rawRule && rawRule.partial !== undefined) {
     if (rawRule.partial === false || rawRule.partial === 0) {
@@ -158,6 +166,12 @@ function normalizePartialMarkingRule(
     ) {
       partial = rawRule.partial;
     }
+  }
+
+  if (typeof partial === 'number' && partial > correct) {
+    throw new Error(
+      `Invalid marking rule: "partial" marks (${partial}) cannot exceed "correct" marks (${correct}).`
+    );
   }
 
   return {
@@ -451,6 +465,13 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
         )
         .map((s) => {
           const secInstructions = normalizeStringList(s.instructions);
+          if (s.maxAttempt !== undefined) {
+            if (typeof s.maxAttempt !== 'number' || !Number.isFinite(s.maxAttempt) || s.maxAttempt <= 0) {
+              throw new Error(
+                `Section "${s.name.trim()}": maxAttempt (${String(s.maxAttempt)}) must be greater than 0.`
+              );
+            }
+          }
           return {
             name: s.name.trim(),
             ...(typeof s.subject === 'string' && s.subject.trim()
@@ -528,6 +549,13 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
     }
     const q = rawQ as RawQuestion;
 
+    if (q.qNo !== undefined) {
+      if (typeof q.qNo !== 'number' || !Number.isInteger(q.qNo) || q.qNo <= 0) {
+        throw new Error(
+          `Question ${idx + 1}: qNo (${String(q.qNo)}) must be a positive integer.`
+        );
+      }
+    }
     const qNo =
       typeof q.qNo === 'number' && Number.isFinite(q.qNo) ? q.qNo : idx + 1;
     if (seenQNos.has(qNo)) {
@@ -839,6 +867,9 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
       }
     }
     if (typeof q.marks === 'number' && Number.isFinite(q.marks)) {
+      if (q.marks <= 0) {
+        throw new Error(`Question ${qNo}: marks (${q.marks}) must be greater than 0.`);
+      }
       qMarkingOverride.correct = q.marks;
     }
     if (typeof q.negativeMarks === 'number' && Number.isFinite(q.negativeMarks)) {
@@ -846,6 +877,9 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
         q.negativeMarks > 0 ? -q.negativeMarks : q.negativeMarks;
     }
     const hasQuestionMarkingOverride = Object.keys(qMarkingOverride).length > 0;
+    if (hasQuestionMarkingOverride) {
+      normalizePartialMarkingRule(qMarkingOverride, defaultRule);
+    }
 
     const passageId =
       typeof q.passageId === 'string' && q.passageId.trim() ? q.passageId.trim() : undefined;

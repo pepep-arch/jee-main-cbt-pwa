@@ -23,7 +23,10 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CustomFolder,
+  CustomFolderItem,
   ExamAttempt,
+  FolderColorKey,
   MistakeMeta,
   MistakeReasonTag,
   MistakeSrsRating,
@@ -51,6 +54,7 @@ import {
   isDrillableMistakeItem,
   isDueForSrs,
   matchesStarRatingFilter,
+  normalizeMistakeChapterName,
   requeueItemOnAgain,
   shouldAutoMasterSrs,
   sortAndCapDueQueue,
@@ -63,6 +67,9 @@ import { exportMistakesPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { markdownToSafeHtml } from '../utils/studyNotes';
+import { buildFolderCountByMetaId, buildFolderItemFromQuestion } from '../utils/customFolders';
+import { AddToFolderSheet } from './AddToFolderSheet';
+import { FolderIconButton, LongPressQuestionCard } from './FolderCardWrapper';
 import { MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 import { StarRatingPicker } from './StarRatingPicker';
@@ -92,6 +99,9 @@ interface MistakeNotebookProps {
   dailyRetryGoal?: number;
   onSaveMeta: (meta: MistakeMeta) => Promise<void>;
   onLaunchReattempt: (paper: TestPaper) => void;
+  customFolders?: CustomFolder[];
+  onCreateCustomFolder?: (params: { name: string; color: FolderColorKey }) => Promise<CustomFolder>;
+  onSaveQuestionToFolders?: (item: CustomFolderItem, selectedFolderIds: string[]) => Promise<void>;
 }
 
 type NotebookViewMode = 'mistakes' | 'marked' | 'notes' | 'pending';
@@ -212,7 +222,27 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   dailyRetryGoal = 10,
   onSaveMeta,
   onLaunchReattempt,
+  customFolders = [],
+  onCreateCustomFolder,
+  onSaveQuestionToFolders,
 }) => {
+  const [folderSheetItem, setFolderSheetItem] = useState<CustomFolderItem | null>(null);
+  const canUseFolders = Boolean(onCreateCustomFolder && onSaveQuestionToFolders);
+  const folderCounts = useMemo(
+    () => buildFolderCountByMetaId(customFolders),
+    [customFolders]
+  );
+  const openFolderForItem = (item: MistakeNotebookItem) => {
+    setFolderSheetItem(
+      buildFolderItemFromQuestion({
+        metaId: item.metaId,
+        testId: item.testId,
+        question: item.question,
+        sourceTitle: item.paperTitle,
+        sourceKind: item.source === 'offline' ? 'offline' : 'cbt',
+      })
+    );
+  };
   const [viewMode, setViewMode] = useState<NotebookViewMode>(
     initialStatus === 'bookmarked' ? 'marked' : 'mistakes'
   );
@@ -616,11 +646,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const activeChapterData = useMemo(() => {
     if (!activeChapter) return null;
     const normSubj = activeChapter.subject.trim().toLowerCase();
-    const normChap = activeChapter.chapter.trim().toLowerCase();
+    const normChap = normalizeMistakeChapterName(activeChapter.chapter).toLowerCase();
     const items = allItems.filter(
       (item) =>
         (item.subject || 'General').trim().toLowerCase() === normSubj &&
-        (item.chapter || 'General').trim().toLowerCase() === normChap
+        normalizeMistakeChapterName(item.chapter).toLowerCase() === normChap
     );
     const wrong = items.filter(
       (item) => item.latestStatus === 'wrong' || item.latestStatus === 'partial'
@@ -1677,9 +1707,16 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </section>
         ) : (
           <section className="grid grid-cols-1 min-w-0 gap-3 md:grid-cols-2">
-            {filteredItems.map((item) => (
-              <article
+            {filteredItems.map((item) => {
+              const savedFolderCount = folderCounts.get(item.metaId) ?? 0;
+              const openFolderSheet = canUseFolders
+                ? () => openFolderForItem(item)
+                : undefined;
+              return (
+              <LongPressQuestionCard
                 key={item.metaId}
+                onLongPress={openFolderSheet}
+                active={folderSheetItem?.metaId === item.metaId}
                 className="app-card flex flex-col gap-2.5 rounded-2xl border border-amber-200 bg-white p-4"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -1702,13 +1739,22 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       {item.paperTitle} · Q.{item.qNo}
                     </p>
                   </div>
-                  <StarRatingPicker
-                    value={item.starRating}
-                    onChange={(next) => handleSetStarRating(item, next)}
-                    showLabel={false}
-                    ariaLabel={`Revision priority for Question ${item.qNo}`}
-                    className="shrink-0"
-                  />
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {openFolderSheet && (
+                      <FolderIconButton
+                        folderCount={savedFolderCount}
+                        onClick={openFolderSheet}
+                        ariaLabel={`Add Question ${item.qNo} to folder`}
+                      />
+                    )}
+                    <StarRatingPicker
+                      value={item.starRating}
+                      onChange={(next) => handleSetStarRating(item, next)}
+                      showLabel={false}
+                      ariaLabel={`Revision priority for Question ${item.qNo}`}
+                      className="shrink-0"
+                    />
+                  </div>
                 </div>
                 {(item.remark.trim() || item.note.trim()) && (
                   <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2">
@@ -1743,8 +1789,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     View
                   </button>
                 </div>
-              </article>
-            ))}
+              </LongPressQuestionCard>
+              );
+            })}
           </section>
         )
       ) : /* Formula & Notes Only Revision Sheet */
@@ -1758,9 +1805,16 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </section>
         ) : (
           <section className="grid grid-cols-1 min-w-0 gap-3 md:grid-cols-2">
-            {filteredItems.map((item) => (
-              <article
+            {filteredItems.map((item) => {
+              const savedFolderCount = folderCounts.get(item.metaId) ?? 0;
+              const openFolderSheet = canUseFolders
+                ? () => openFolderForItem(item)
+                : undefined;
+              return (
+              <LongPressQuestionCard
                 key={item.metaId}
+                onLongPress={openFolderSheet}
+                active={folderSheetItem?.metaId === item.metaId}
                 className="app-card flex flex-col gap-2.5 rounded-2xl border border-[#DCE5F2] bg-white p-4"
               >
                 <div className="flex items-start justify-between gap-2">
@@ -1784,13 +1838,22 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       {item.paperTitle} · Q.{item.qNo}
                     </p>
                   </div>
-                  <StarRatingPicker
-                    value={item.starRating}
-                    onChange={(next) => handleSetStarRating(item, next)}
-                    showLabel={false}
-                    ariaLabel={`Revision priority for Question ${item.qNo}`}
-                    className="shrink-0"
-                  />
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {openFolderSheet && (
+                      <FolderIconButton
+                        folderCount={savedFolderCount}
+                        onClick={openFolderSheet}
+                        ariaLabel={`Add Question ${item.qNo} to folder`}
+                      />
+                    )}
+                    <StarRatingPicker
+                      value={item.starRating}
+                      onChange={(next) => handleSetStarRating(item, next)}
+                      showLabel={false}
+                      ariaLabel={`Revision priority for Question ${item.qNo}`}
+                      className="shrink-0"
+                    />
+                  </div>
                 </div>
                 <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-3 py-2.5">
                   <MarkdownNoteView note={item.remark || item.note} />
@@ -1836,8 +1899,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     View / Edit
                   </button>
                 </div>
-              </article>
-            ))}
+              </LongPressQuestionCard>
+              );
+            })}
           </section>
         )
       ) : /* Subject -> Chapter Hierarchy */
@@ -2232,9 +2296,15 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                     ? 'text-[#059669]'
                                     : 'text-[#475569]';
 
+                            const savedFolderCount = folderCounts.get(item.metaId) ?? 0;
+                            const openFolderSheet = canUseFolders
+                              ? () => openFolderForItem(item)
+                              : undefined;
                             return (
-                              <article
+                              <LongPressQuestionCard
                                 key={item.metaId}
+                                onLongPress={openFolderSheet}
+                                active={folderSheetItem?.metaId === item.metaId}
                                 className="space-y-3 p-4 sm:p-5 transition-colors hover:bg-[#F8FAFF]"
                               >
                                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -2270,6 +2340,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   </div>
 
                                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                    {openFolderSheet && (
+                                      <FolderIconButton
+                                        folderCount={savedFolderCount}
+                                        onClick={openFolderSheet}
+                                        ariaLabel={`Add Question ${item.qNo} to folder`}
+                                      />
+                                    )}
                                     <StarRatingPicker
                                       value={item.starRating}
                                       onChange={(next) => handleSetStarRating(item, next)}
@@ -2590,7 +2667,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                   </div>
                                   );
                                 })()}
-                              </article>
+                              </LongPressQuestionCard>
                             );
                       })}
                     </div>
@@ -3441,6 +3518,15 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           </div>,
           document.body
         )}
+      {folderSheetItem && onCreateCustomFolder && onSaveQuestionToFolders && (
+        <AddToFolderSheet
+          item={folderSheetItem}
+          folders={customFolders}
+          onCreateFolder={onCreateCustomFolder}
+          onSaveMembership={onSaveQuestionToFolders}
+          onClose={() => setFolderSheetItem(null)}
+        />
+      )}
     </div>
   );
 };

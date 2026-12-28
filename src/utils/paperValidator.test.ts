@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TEST_IMPORT_FORMAT_TEMPLATE } from './jsonTemplates';
-import { inspectOfflineAnalysisJson, inspectTestPaperJson } from './paperValidator';
+import {
+  MAX_IMPORT_FILE_BYTES,
+  inspectOfflineAnalysisJson,
+  inspectTestPaperJson,
+  repairLatexJsonBackslashes,
+} from './paperValidator';
 
 test('inspectTestPaperJson returns rich preview and detects percentileData on valid paper', () => {
   const raw = JSON.stringify(TEST_IMPORT_FORMAT_TEMPLATE);
@@ -65,4 +70,31 @@ test('inspectOfflineAnalysisJson validates valid payload and rejects missing sco
   const invalid = inspectOfflineAnalysisJson(JSON.stringify({ title: 'Broken' }));
   assert.equal(invalid.ok, false);
   assert.equal(invalid.errors.length, 1);
+});
+
+test('repairLatexJsonBackslashes repairs unescaped LaTeX commands without double-escaping valid ones', () => {
+  const raw =
+    '{"q":"Find \\frac{1}{2} \\times \\theta \\neq \\beta \\rightarrow \\right) and keep \\\\frac{3}{4} and \\text{hi}"}';
+  const { repaired, count } = repairLatexJsonBackslashes(raw);
+  assert.equal(count, 8);
+  assert.ok(repaired.includes('\\\\frac{1}{2}'));
+  assert.ok(repaired.includes('\\\\times'));
+  assert.ok(repaired.includes('\\\\theta'));
+  assert.ok(repaired.includes('\\\\neq'));
+  assert.ok(repaired.includes('\\\\beta'));
+  assert.ok(repaired.includes('\\\\rightarrow'));
+  assert.ok(repaired.includes('\\\\right)'));
+  assert.ok(repaired.includes('\\\\text{hi}'));
+  assert.ok(!repaired.includes('\\\\\\\\frac{3}{4}'));
+  assert.equal(MAX_IMPORT_FILE_BYTES, 15 * 1024 * 1024);
+
+  const paperRaw =
+    '{"title":"Latex Repair Test","questions":[{"id":"Q1","qNo":1,"subject":"Physics","type":"MCQ","questionHtml":"Value is $\\frac{2}{3} \\times \\tau$","options":["1","2"],"correctAnswer":"A"}]}';
+  const res = inspectTestPaperJson(paperRaw);
+  assert.equal(res.ok, true);
+  assert.equal(res.latexRepairsCount, 3);
+  assert.ok(res.warnings.some((w) => /Auto-repaired LaTeX backslashes/i.test(w)));
+  assert.ok(res.normalizedPaper?.questions[0].questionHtml.includes('\\frac{2}{3}'));
+  assert.ok(res.normalizedPaper?.questions[0].questionHtml.includes('\\times'));
+  assert.ok(res.normalizedPaper?.questions[0].questionHtml.includes('\\tau'));
 });

@@ -99,7 +99,7 @@ interface ExamInterfaceProps {
   initialSession: InProgressExam;
   mistakeMeta?: MistakeMeta[];
   onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
-  onExamSubmitted: (attempt: ExamAttempt) => void;
+  onExamSubmitted: (attempt: ExamAttempt) => Promise<void>;
   onSaveAndExit?: () => void;
   backBlockedTick?: number;
   onOpenBugReport?: (ctx: {
@@ -158,6 +158,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
   const [strictWarningSeconds, setStrictWarningSeconds] = useState<number | null>(null);
   const [isCurrentlyAway, setIsCurrentlyAway] = useState(false);
   const [showBackBlockedBanner, setShowBackBlockedBanner] = useState(false);
@@ -353,9 +355,50 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     [isUntimed]
   );
 
-  const persistNow = useCallback((next: InProgressExam) => {
-    void saveInProgressExam({ ...next, lastSavedAt: Date.now() });
+  const autoSaveRetryTimerRef = useRef<number | null>(null);
+
+  const persistInProgressSafely = useCallback(
+    async (snapshot: InProgressExam): Promise<void> => {
+      try {
+        await saveInProgressExam(snapshot);
+        if (autoSaveRetryTimerRef.current !== null) {
+          window.clearTimeout(autoSaveRetryTimerRef.current);
+          autoSaveRetryTimerRef.current = null;
+        }
+        setAutoSaveError(null);
+      } catch {
+        setAutoSaveError('Auto-save failed — retrying');
+        if (!submittedRef.current && autoSaveRetryTimerRef.current === null) {
+          autoSaveRetryTimerRef.current = window.setTimeout(() => {
+            autoSaveRetryTimerRef.current = null;
+            if (!submittedRef.current) {
+              void persistInProgressSafely({
+                ...sessionRef.current,
+                lastSavedAt: Date.now(),
+              });
+            }
+          }, 3000);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveRetryTimerRef.current !== null) {
+        window.clearTimeout(autoSaveRetryTimerRef.current);
+        autoSaveRetryTimerRef.current = null;
+      }
+    };
   }, []);
+
+  const persistNow = useCallback(
+    (next: InProgressExam) => {
+      void persistInProgressSafely({ ...next, lastSavedAt: Date.now() });
+    },
+    [persistInProgressSafely]
+  );
 
   const applySessionUpdate = useCallback(
     (updater: (prev: InProgressExam) => InProgressExam, persist = false): InProgressExam => {
@@ -428,14 +471,19 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   );
 
   const finalizeSubmit = useCallback(
-    (
+    async (
       autoSubmitted: boolean,
       autoSubmitReason: AutoSubmitReason,
       extraExitEvents?: FocusExitEvent[]
     ) => {
       if (submittedRef.current) return;
       submittedRef.current = true;
+      setIsSubmitting(true);
 
+      if (autoSaveRetryTimerRef.current !== null) {
+        window.clearTimeout(autoSaveRetryTimerRef.current);
+        autoSaveRetryTimerRef.current = null;
+      }
       if (strictTimerRef.current !== null) {
         window.clearInterval(strictTimerRef.current);
         strictTimerRef.current = null;
@@ -462,7 +510,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const atSec = getElapsedSec(now);
       const currentQ = paper.questions[sessionRef.current.currentQuestionIndex];
       const baseSnap = buildMergedSessionSnapshot(sessionRef.current, now);
-      const snap = applyDraftCommitForPreview(baseSnap, draftAnswerRef.current);
+      const snap = baseSnap;
       if (currentQ) {
         const committedVal =
           sanitizeSavedAnswer(
@@ -489,9 +537,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         extraExitEvents,
       });
 
-      onExamSubmitted(attempt);
+      try {
+        await onExamSubmitted(attempt);
+      } catch (err) {
+        submittedRef.current = false;
+        showTransientNotice(
+          err instanceof Error
+            ? err.message
+            : 'Could not save your exam attempt. Please retry submitting.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
     },
-    [applyDraftCommitForPreview, buildMergedSessionSnapshot, getElapsedSec, onExamSubmitted, paper]
+    [buildMergedSessionSnapshot, getElapsedSec, onExamSubmitted, paper, showTransientNotice]
   );
 
   const handleTimerExpire = useCallback(() => {
@@ -1078,12 +1137,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       syncTimersTick(true);
 
       if (!submittedRef.current && !sessionRef.current.pausedAt && tickCount % 10 === 0) {
-        void saveInProgressExam(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
+        void persistInProgressSafely(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
       }
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [buildMergedSessionSnapshot, syncTimersTick]);
+  }, [buildMergedSessionSnapshot, persistInProgressSafely, syncTimersTick]);
 
   // Strict Mode & Standard Mode Focus Exit Monitor
   useEffect(() => {
@@ -1247,7 +1306,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         recordTabHiddenTelemetry(telemetryRef.current, getElapsedSec(Date.now()));
         startExit(true, true);
       }
-      void saveInProgressExam(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
+      void persistInProgressSafely(buildMergedSessionSnapshot(sessionRef.current, Date.now()));
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1269,6 +1328,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     buildMergedSessionSnapshot,
     finalizeSubmit,
     getElapsedSec,
+    persistInProgressSafely,
     showStrictWarning,
     syncTimersTick,
     syncWallClockDeadline,
@@ -2413,6 +2473,15 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       )}
 
       {/* Section Limit / Timer Lock Notice */}
+      {autoSaveError && (
+        <div
+          role="alert"
+          className="fixed top-[calc(var(--safe-top)+0.5rem)] left-1/2 z-[92] -translate-x-1/2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 shadow-md"
+        >
+          {autoSaveError}
+        </div>
+      )}
+
       {actionNotice && (
         <div
           role="status"
@@ -2690,18 +2759,33 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       )}
 
-      {showSubmitModal && (
-        <SubmitExamModal
-          paper={paper}
-          questions={paper.questions}
-          questionStates={applyDraftCommitForPreview(session, draftAnswerRef.current).questionStates}
-          onReturn={() => setShowSubmitModal(false)}
-          onConfirmSubmit={() => {
-            setShowSubmitModal(false);
-            finalizeSubmit(false, null);
-          }}
-        />
-      )}
+      {showSubmitModal && (() => {
+        const savedCurrentAns = currentQuestion
+          ? sanitizeSavedAnswer(
+              session.questionStates[currentQuestion.id]?.selectedAnswer,
+              currentQuestion.type
+            )
+          : '';
+        const draftCurrentAns = currentQuestion
+          ? sanitizeSavedAnswer(draftAnswer, currentQuestion.type)
+          : '';
+        const hasUnsavedSelection = Boolean(
+          draftCurrentAns && draftCurrentAns !== savedCurrentAns
+        );
+        return (
+          <SubmitExamModal
+            paper={paper}
+            questions={paper.questions}
+            questionStates={session.questionStates}
+            hasUnsavedSelection={hasUnsavedSelection}
+            isSubmitting={isSubmitting}
+            onReturn={() => setShowSubmitModal(false)}
+            onConfirmSubmit={() => {
+              void finalizeSubmit(false, null);
+            }}
+          />
+        );
+      })()}
 
       {Boolean(session.allowCalculator ?? paper.allowCalculator) && (
         <BasicCalculator
@@ -2828,7 +2912,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                       buildMergedSessionSnapshot(sessionRef.current, now),
                       draftAnswerRef.current
                     );
-                    void saveInProgressExam({
+                    void persistInProgressSafely({
                       ...snap,
                       pausedAt: snap.pausedAt ?? now,
                       lastSavedAt: now,

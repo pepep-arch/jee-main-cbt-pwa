@@ -22,7 +22,10 @@ import {
 import {
   ATTEMPT_ERROR_TAGS,
   type AttemptErrorTag,
+  type CustomFolder,
+  type CustomFolderItem,
   type ExamAttempt,
+  type FolderColorKey,
   ImportedAnalysis,
   MistakeMeta,
   Question,
@@ -54,7 +57,10 @@ import {
   type StarRatingFilter,
 } from '../utils/mistakeNotebook';
 import { exportAttemptPdfReport } from '../utils/pdfReport';
+import { buildFolderCountByMetaId, buildFolderItemFromQuestion } from '../utils/customFolders';
+import { AddToFolderSheet } from './AddToFolderSheet';
 import { ExportResultModal } from './ExportResultModal';
+import { FolderIconButton, LongPressQuestionCard } from './FolderCardWrapper';
 import { MarkdownNoteEditor, MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
@@ -82,6 +88,9 @@ interface AttemptReviewProps {
   analyses: ImportedAnalysis[];
   mistakeMeta?: MistakeMeta[];
   onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
+  customFolders?: CustomFolder[];
+  onCreateCustomFolder?: (params: { name: string; color: FolderColorKey }) => Promise<CustomFolder>;
+  onSaveQuestionToFolders?: (item: CustomFolderItem, selectedFolderIds: string[]) => Promise<void>;
   onUpdateReflection?: (
     attemptId: string,
     patch: { reflectionNote: string; errorTags: AttemptErrorTag[] }
@@ -104,6 +113,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   analyses,
   mistakeMeta = [],
   onSaveMistakeMeta,
+  customFolders = [],
+  onCreateCustomFolder,
+  onSaveQuestionToFolders,
   onUpdateReflection,
   onBackToDashboard,
   onExportResult,
@@ -113,6 +125,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   onDismissFeedback,
 }) => {
   const analysisInputRef = useRef<HTMLInputElement>(null);
+  const [folderSheetItem, setFolderSheetItem] = useState<CustomFolderItem | null>(null);
+  const canUseFolders = Boolean(onCreateCustomFolder && onSaveQuestionToFolders);
+  const folderCounts = useMemo(() => buildFolderCountByMetaId(customFolders), [customFolders]);
 
   const [activeView, setActiveView] = useState<'scorecard' | 'analysis'>('scorecard');
   const [focusLogExpanded, setFocusLogExpanded] = useState(attempt.focusExitCount > 0);
@@ -1651,13 +1666,30 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 ) : filteredTelemetry.map((row) => {
                   const isExpanded = expandedQuestionIds.has(row.questionId);
                   const fullQ = questionLookup.get(row.questionId);
-                  const rowMeta = mistakeMetaMap.get(getMetaTarget(row.questionId).metaId);
+                  const target = getMetaTarget(row.questionId);
+                  const rowMeta = mistakeMetaMap.get(target.metaId);
                   const starRating = resolveStarRating(rowMeta);
                   const hasNote = Boolean(rowMeta?.note?.trim());
+                  const savedFolderCount = folderCounts.get(target.metaId) ?? 0;
+                  const openFolderSheet =
+                    canUseFolders && fullQ
+                      ? () =>
+                          setFolderSheetItem(
+                            buildFolderItemFromQuestion({
+                              metaId: target.metaId,
+                              testId: target.testId,
+                              question: fullQ,
+                              sourceTitle: attempt.paperTitle,
+                              sourceKind: 'cbt',
+                            })
+                          )
+                      : undefined;
 
                   return (
-                    <article
+                    <LongPressQuestionCard
                       key={row.questionId}
+                      onLongPress={openFolderSheet}
+                      active={folderSheetItem?.metaId === target.metaId}
                       className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
                     >
                       <div className="p-3.5">
@@ -1687,7 +1719,14 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             )}
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-2">
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {openFolderSheet && (
+                              <FolderIconButton
+                                folderCount={savedFolderCount}
+                                onClick={openFolderSheet}
+                                ariaLabel={`Add Q.${row.qNo} to folder`}
+                              />
+                            )}
                             {onSaveMistakeMeta && (
                               <StarRatingPicker
                                 value={starRating}
@@ -1746,7 +1785,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                           {renderExpandedSolutionPanel(row, fullQ)}
                         </div>
                       )}
-                    </article>
+                    </LongPressQuestionCard>
                   );
                 })}
               </div>
@@ -1783,15 +1822,21 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     ) : filteredTelemetry.map((row) => {
                       const isExpanded = expandedQuestionIds.has(row.questionId);
                       const fullQ = questionLookup.get(row.questionId);
-                      const rowMeta = mistakeMetaMap.get(getMetaTarget(row.questionId).metaId);
+                      const target = getMetaTarget(row.questionId);
+                      const rowMeta = mistakeMetaMap.get(target.metaId);
                       const starRating = resolveStarRating(rowMeta);
                       const hasNote = Boolean(rowMeta?.note?.trim());
+                      const savedFolderCount = folderCounts.get(target.metaId) ?? 0;
                       const colSpan =
                         8 + (hasAnySubjects ? 1 : 0) + (chapterStats.length > 0 ? 1 : 0);
 
                       return (
                         <React.Fragment key={row.questionId}>
-                          <tr className="hover:bg-slate-50/70">
+                          <tr
+                            className={`hover:bg-slate-50/70 ${
+                              folderSheetItem?.metaId === target.metaId ? 'bg-[#EEF2FF]/45' : ''
+                            }`}
+                          >
                             <td className="px-3 py-2.5 font-mono font-bold text-slate-900 tabular-nums">
                               <div className="inline-flex items-center gap-1.5">
                                 {onSaveMistakeMeta && (
@@ -1800,6 +1845,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                                     onChange={(next) => setStarRatingForQuestion(row.questionId, next)}
                                     showLabel={false}
                                     ariaLabel={`Revision priority for Q.${row.qNo}`}
+                                  />
+                                )}
+                                {canUseFolders && fullQ && (
+                                  <FolderIconButton
+                                    folderCount={savedFolderCount}
+                                    onClick={() =>
+                                      setFolderSheetItem(
+                                        buildFolderItemFromQuestion({
+                                          metaId: target.metaId,
+                                          testId: target.testId,
+                                          question: fullQ,
+                                          sourceTitle: attempt.paperTitle,
+                                          sourceKind: 'cbt',
+                                        })
+                                      )
+                                    }
+                                    ariaLabel={`Add Q.${row.qNo} to folder`}
                                   />
                                 )}
                                 <span>Q.{row.qNo}</span>
@@ -2042,6 +2104,16 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         <ShareScorecardModal
           attempt={attempt}
           onClose={() => setShareModalOpen(false)}
+        />
+      )}
+
+      {folderSheetItem && onCreateCustomFolder && onSaveQuestionToFolders && (
+        <AddToFolderSheet
+          item={folderSheetItem}
+          folders={customFolders}
+          onCreateFolder={onCreateCustomFolder}
+          onSaveMembership={onSaveQuestionToFolders}
+          onClose={() => setFolderSheetItem(null)}
         />
       )}
     </div>

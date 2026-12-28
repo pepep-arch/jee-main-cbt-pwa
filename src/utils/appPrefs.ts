@@ -244,6 +244,7 @@ export interface DeletedRecordTombstones {
   attempts: Record<string, number>;
   analyses: Record<string, number>;
   offlineAnalyses: Record<string, number>;
+  customFolders?: Record<string, number>;
 }
 
 const TOMBSTONES_STORAGE_KEY = 'jee_cbt_deleted_tombstones_v1';
@@ -256,7 +257,7 @@ function getTombstonesStorageKey(uid?: string | null): string {
 }
 
 export function createEmptyTombstones(): DeletedRecordTombstones {
-  return { papers: {}, attempts: {}, analyses: {}, offlineAnalyses: {} };
+  return { papers: {}, attempts: {}, analyses: {}, offlineAnalyses: {}, customFolders: {} };
 }
 
 function sanitizeTombstoneBucket(
@@ -299,6 +300,7 @@ export function sanitizeDeletedTombstones(
     attempts: sanitizeTombstoneBucket(obj.attempts, nowMs),
     analyses: sanitizeTombstoneBucket(obj.analyses, nowMs),
     offlineAnalyses: sanitizeTombstoneBucket(obj.offlineAnalyses, nowMs),
+    customFolders: sanitizeTombstoneBucket(obj.customFolders, nowMs),
   };
 }
 
@@ -308,10 +310,10 @@ export function mergeDeletedTombstones(
   nowMs: number = Date.now()
 ): DeletedRecordTombstones {
   const mergeBucket = (
-    a: Record<string, number>,
+    a: Record<string, number> | undefined,
     b?: Record<string, number>
   ): Record<string, number> => {
-    const merged: Record<string, number> = { ...a };
+    const merged: Record<string, number> = { ...(a ?? {}) };
     if (b) {
       for (const [k, v] of Object.entries(b)) {
         if (typeof v === 'number' && Number.isFinite(v) && v > (merged[k] ?? 0)) {
@@ -326,6 +328,7 @@ export function mergeDeletedTombstones(
     attempts: mergeBucket(local.attempts, remote?.attempts),
     analyses: mergeBucket(local.analyses, remote?.analyses),
     offlineAnalyses: mergeBucket(local.offlineAnalyses, remote?.offlineAnalyses),
+    customFolders: mergeBucket(local.customFolders, remote?.customFolders),
   };
 }
 

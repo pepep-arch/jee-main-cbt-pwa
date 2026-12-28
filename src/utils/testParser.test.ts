@@ -4,6 +4,7 @@ import {
   computePaperMaxMarks,
   getPaperSubjects,
   isUntimedDuration,
+  normalizePartialMarkingRule,
   normalizeQuestionType,
   resolveQuestionMarkingScheme,
   validateAndNormalizePaper,
@@ -511,4 +512,61 @@ test('section and per-question markingScheme overrides can explicitly disable pa
     status: 'wrong',
     marks: -2,
   });
+});
+
+test('normalizePartialMarkingRule rejects correct <= 0, wrong > 0, and partial > correct', () => {
+  const fallback = { correct: 4, wrong: -1, unattempted: 0 };
+  assert.throws(() => normalizePartialMarkingRule({ correct: 0 }, fallback), /greater than 0/i);
+  assert.throws(() => normalizePartialMarkingRule({ correct: -2 }, fallback), /greater than 0/i);
+  assert.throws(() => normalizePartialMarkingRule({ wrong: 1 }, fallback), /cannot be positive/i);
+  assert.throws(
+    () => normalizePartialMarkingRule({ correct: 4, partial: 5 }, fallback),
+    /cannot exceed/i
+  );
+  assert.deepEqual(normalizePartialMarkingRule({ correct: 4, wrong: 0, partial: 2 }, fallback), {
+    correct: 4,
+    wrong: 0,
+    unattempted: 0,
+    partial: 2,
+  });
+});
+
+test('validateAndNormalizePaper rejects negative/fractional qNo and maxAttempt <= 0', () => {
+  const baseQ = {
+    id: 'Q1',
+    type: 'mcq',
+    questionHtml: 'Valid?',
+    options: ['A', 'B'],
+    correctAnswer: 'A',
+  };
+  assert.throws(
+    () => validateAndNormalizePaper({ title: 'Bad qNo', questions: [{ ...baseQ, qNo: -1 }] }),
+    /positive integer/i
+  );
+  assert.throws(
+    () => validateAndNormalizePaper({ title: 'Zero qNo', questions: [{ ...baseQ, qNo: 0 }] }),
+    /positive integer/i
+  );
+  assert.throws(
+    () => validateAndNormalizePaper({ title: 'Frac qNo', questions: [{ ...baseQ, qNo: 1.5 }] }),
+    /positive integer/i
+  );
+  assert.throws(
+    () =>
+      validateAndNormalizePaper({
+        title: 'Bad Section',
+        sections: [{ name: 'A', maxAttempt: 0 }],
+        questions: [{ ...baseQ, qNo: 1 }],
+      }),
+    /maxAttempt.*greater than 0/i
+  );
+  assert.throws(
+    () =>
+      validateAndNormalizePaper({
+        title: 'Neg Section',
+        sections: [{ name: 'A', maxAttempt: -3 }],
+        questions: [{ ...baseQ, qNo: 1 }],
+      }),
+    /maxAttempt.*greater than 0/i
+  );
 });

@@ -32,8 +32,11 @@ import {
 } from 'lucide-react';
 import type {
   BugReport,
+  CustomFolder,
+  CustomFolderItem,
   DeveloperNotification,
   ExamAttempt,
+  FolderColorKey,
   FourthStatKind,
   ImportedAnalysis,
   InProgressExam,
@@ -102,9 +105,11 @@ import {
   getExamCountdown,
   isDueForSrs,
 } from '../utils/mistakeNotebook';
+import { countSavedQuestionsAcrossFolders } from '../utils/customFolders';
 import { CategoryAnalyticsView } from './CategoryAnalyticsView';
 import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
 import { CompareAttemptsModal } from './CompareAttemptsModal';
+import { CustomFoldersView } from './CustomFoldersView';
 import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
 import { ExportResultModal } from './ExportResultModal';
 import { ImportFilesModal, type ImportActionResult } from './ImportFilesModal';
@@ -122,6 +127,7 @@ interface DashboardProps {
   analyses: ImportedAnalysis[];
   bugReports: BugReport[];
   mistakeMeta: MistakeMeta[];
+  customFolders?: CustomFolder[];
   inProgress: InProgressExam | null;
   storageSummary: StorageSummary;
   userPrefs: UserPreferences;
@@ -193,6 +199,11 @@ interface DashboardProps {
   onStartPyqEntry?: (entry: PyqCatalogEntry) => void;
   onLaunchReattempt: (paper: TestPaper) => void;
   onSaveMistakeMeta: (meta: MistakeMeta) => Promise<void>;
+  onCreateCustomFolder?: (params: { name: string; color: FolderColorKey }) => Promise<CustomFolder>;
+  onUpdateCustomFolder?: (folder: CustomFolder) => Promise<void>;
+  onDeleteCustomFolder?: (folderId: string) => Promise<void>;
+  onSaveQuestionToFolders?: (item: CustomFolderItem, selectedFolderIds: string[]) => Promise<void>;
+  onRemoveItemFromFolder?: (folderId: string, metaId: string) => Promise<void>;
   onToggleAttemptIncludeInAnalysis: (attemptId: string) => void;
   onResumeExam: () => void;
   onDiscardInProgress: () => void;
@@ -225,6 +236,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   analyses,
   bugReports,
   mistakeMeta,
+  customFolders = [],
   inProgress,
   storageSummary,
   userPrefs,
@@ -269,6 +281,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onStartPyqEntry,
   onLaunchReattempt,
   onSaveMistakeMeta,
+  onCreateCustomFolder,
+  onUpdateCustomFolder,
+  onDeleteCustomFolder,
+  onSaveQuestionToFolders,
+  onRemoveItemFromFolder,
   onToggleAttemptIncludeInAnalysis,
   onResumeExam,
   onDiscardInProgress,
@@ -291,8 +308,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDismissFeedback,
 }) => {
   const [bottomTab, setBottomTab] = useState<BottomTab>(initialTab);
+  const [profileSubView, setProfileSubView] = useState<'main' | 'files'>('main');
+  const savedFolderQuestionsCount = useMemo(
+    () => countSavedQuestionsAcrossFolders(customFolders),
+    [customFolders]
+  );
+  const totalComparableCount = attempts.length + offlineAnalyses.length;
   useEffect(() => {
     window.scrollTo({ top: 0 });
+    if (bottomTab !== 'profile') {
+      setProfileSubView('main');
+    }
   }, [bottomTab]);
   const [testsMenuOpen, setTestsMenuOpen] = useState(false);
   const [testsSubView, setTestsSubView] = useState<TestsSubView>('pyqs');
@@ -1882,16 +1908,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Exam History ({combinedHistory.length})
                 </h2>
                 <div className="flex items-center gap-3">
-                  {attempts.length >= 2 && (
-                    <button
-                      type="button"
-                      onClick={() => setCompareModalOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-3 py-1 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-[#DBEAFE]"
-                    >
-                      <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      Compare Attempts
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => openMistakeLibrary({ subject: 'All', chapter: 'All', status: 'all' })}
@@ -1902,42 +1918,62 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
-              {/* Primary Category Navigation: All | GTMs | PYQs | Misc */}
+              {/* Primary Category Navigation: All | GTMs | PYQs | Misc + Compare */}
               <div className="flex flex-col gap-2">
-                <div
-                  role="tablist"
-                  aria-label="Filter exam history by category"
-                  className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-0.5 text-xs font-semibold"
-                >
-                  {(
-                    [
-                      { key: 'all', label: 'All' },
-                      { key: 'gtm', label: 'GTMs' },
-                      { key: 'pyq', label: 'PYQs' },
-                      { key: 'misc', label: 'Misc' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = historyCategoryFilter === opt.key;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => {
-                          setHistoryCategoryFilter(opt.key);
-                          if (opt.key !== 'gtm') setHistoryGtmSubFilter('all');
-                        }}
-                        className={`min-h-[32px] rounded-full px-3.5 transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-[#2563EB] text-white'
-                            : 'text-[#475569] hover:text-[#0F172A]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Filter exam history by category"
+                    className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-[#DCE5F2] bg-white p-0.5 text-xs font-semibold"
+                  >
+                    {(
+                      [
+                        { key: 'all', label: 'All' },
+                        { key: 'gtm', label: 'GTMs' },
+                        { key: 'pyq', label: 'PYQs' },
+                        { key: 'misc', label: 'Misc' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = historyCategoryFilter === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => {
+                            setHistoryCategoryFilter(opt.key);
+                            if (opt.key !== 'gtm') setHistoryGtmSubFilter('all');
+                          }}
+                          className={`min-h-[32px] rounded-full px-3.5 transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#2563EB] text-white'
+                              : 'text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={totalComparableCount < 2}
+                    title={
+                      totalComparableCount < 2
+                        ? 'Add at least 2 tests to compare'
+                        : 'Compare any two CBT or Offline tests'
+                    }
+                    onClick={() => setCompareModalOpen(true)}
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                      totalComparableCount >= 2
+                        ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5] hover:bg-[#E0E7FF]'
+                        : 'cursor-not-allowed border-[#E8E6E0] bg-[#F5F4F0] text-[#94A3B8]'
+                    }`}
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    Compare
+                  </button>
                 </div>
                 {historyCategoryFilter === 'gtm' && (
                   <div
@@ -2357,47 +2393,68 @@ export const Dashboard: React.FC<DashboardProps> = ({
               dailyRetryGoal={dailyRetryGoal}
               onSaveMeta={onSaveMistakeMeta}
               onLaunchReattempt={onLaunchReattempt}
+              customFolders={customFolders}
+              onCreateCustomFolder={onCreateCustomFolder}
+              onSaveQuestionToFolders={onSaveQuestionToFolders}
             />
           </div>
         )}
 
         {/* TAB: PROFILE (Ref: Screen 5) */}
-        {bottomTab === 'profile' && (
-          <ProfileView
-            prefs={userPrefs}
-            storageSummary={storageSummary}
-            bugReportsCount={bugReports.length}
-            authUser={authUser}
-            syncingCloud={syncingCloud}
-            publicPapers={publicPapers}
-            pyqCatalog={pyqCatalog}
-            notifications={notifications}
-            pyqCatalogIsLive={pyqCatalogIsLive}
-            notificationsAreLive={notificationsAreLive}
-            onUpdatePrefs={onUpdatePrefs}
-            onBackupData={onBackupData}
-            onTriggerRestore={() => restoreFileInputRef.current?.click()}
-            onOpenBugReports={() => setBugDrawerOpen(true)}
-            onEmailSignUp={onEmailSignUp}
-            onEmailSignIn={onEmailSignIn}
-            onGoogleSignIn={onGoogleSignIn}
-            onCloudSignOut={onCloudSignOut}
-            onSyncCloudNow={onSyncCloudNow}
-            onResendVerification={onResendVerification}
-            onPublishPublicPaper={onPublishPublicPaper}
-            onTogglePublicPaperHidden={onTogglePublicPaperHidden}
-            onDeletePublicPaper={onDeletePublicPaper}
-            onDeletePyq={onDeletePyq}
-            onPublishNotification={onPublishNotification}
-            onDeleteNotification={onDeleteNotification}
-            userRequests={userRequests}
-            userRequestsLoading={userRequestsLoading}
-            onSubmitUserRequest={onSubmitUserRequest}
-            onRefreshUserRequests={onRefreshUserRequests}
-            onUpdateUserRequestStatus={onUpdateUserRequestStatus}
-            onDeleteUserRequest={onDeleteUserRequest}
-          />
-        )}
+        {bottomTab === 'profile' &&
+          (profileSubView === 'files' &&
+          onCreateCustomFolder &&
+          onUpdateCustomFolder &&
+          onDeleteCustomFolder &&
+          onRemoveItemFromFolder ? (
+            <CustomFoldersView
+              folders={customFolders}
+              onBackToProfile={() => setProfileSubView('main')}
+              onCreateFolder={onCreateCustomFolder}
+              onUpdateFolder={onUpdateCustomFolder}
+              onDeleteFolder={onDeleteCustomFolder}
+              onRemoveItemFromFolder={onRemoveItemFromFolder}
+              onLaunchPractice={onLaunchReattempt}
+            />
+          ) : (
+            <ProfileView
+              prefs={userPrefs}
+              storageSummary={storageSummary}
+              bugReportsCount={bugReports.length}
+              authUser={authUser}
+              syncingCloud={syncingCloud}
+              publicPapers={publicPapers}
+              pyqCatalog={pyqCatalog}
+              notifications={notifications}
+              pyqCatalogIsLive={pyqCatalogIsLive}
+              notificationsAreLive={notificationsAreLive}
+              folderCount={customFolders.length}
+              savedFolderQuestionsCount={savedFolderQuestionsCount}
+              onOpenFiles={onCreateCustomFolder ? () => setProfileSubView('files') : undefined}
+              onUpdatePrefs={onUpdatePrefs}
+              onBackupData={onBackupData}
+              onTriggerRestore={() => restoreFileInputRef.current?.click()}
+              onOpenBugReports={() => setBugDrawerOpen(true)}
+              onEmailSignUp={onEmailSignUp}
+              onEmailSignIn={onEmailSignIn}
+              onGoogleSignIn={onGoogleSignIn}
+              onCloudSignOut={onCloudSignOut}
+              onSyncCloudNow={onSyncCloudNow}
+              onResendVerification={onResendVerification}
+              onPublishPublicPaper={onPublishPublicPaper}
+              onTogglePublicPaperHidden={onTogglePublicPaperHidden}
+              onDeletePublicPaper={onDeletePublicPaper}
+              onDeletePyq={onDeletePyq}
+              onPublishNotification={onPublishNotification}
+              onDeleteNotification={onDeleteNotification}
+              userRequests={userRequests}
+              userRequestsLoading={userRequestsLoading}
+              onSubmitUserRequest={onSubmitUserRequest}
+              onRefreshUserRequests={onRefreshUserRequests}
+              onUpdateUserRequestStatus={onUpdateUserRequestStatus}
+              onDeleteUserRequest={onDeleteUserRequest}
+            />
+          ))}
       </main>
 
       {/* Strictly 4-Tab Docked Bottom Navigation Bar (solid opaque surface, single source of truth) */}
@@ -2637,9 +2694,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         />
       )}
 
-      {compareModalOpen && attempts.length >= 2 && (
+      {compareModalOpen && totalComparableCount >= 2 && (
         <CompareAttemptsModal
           attempts={attempts}
+          offlineAnalyses={offlineAnalyses}
           onClose={() => setCompareModalOpen(false)}
         />
       )}

@@ -13,6 +13,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -20,10 +21,16 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type DocumentData,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import type {
+  CustomFolder,
   DeveloperNotification,
   ExamAttempt,
   ImportedAnalysis,
@@ -47,12 +54,13 @@ import {
   sanitizeDeletedTombstones,
   sanitizeUsername,
 } from './appPrefs';
+import { sanitizeCustomFolder } from './customFolders';
 import { normalizeMistakeReasonTag, resolveStarRating } from './mistakeNotebook';
 import { computePaperMaxMarks, validateAndNormalizePaper } from './scoring';
 
 const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
-const LIST_LIMIT = 500;
-const MISTAKE_META_LIST_LIMIT = 2000;
+const SYNC_PAGE_SIZE = 200;
+const MISTAKE_META_PAGE_SIZE = 500;
 
 export interface CloudBackupSummary {
   paperCount: number;
@@ -60,6 +68,7 @@ export interface CloudBackupSummary {
   mistakeMetaCount: number;
   analysisCount: number;
   offlineAnalysisCount?: number;
+  customFolderCount?: number;
   updatedAtMs: number | null;
 }
 
@@ -76,6 +85,7 @@ export interface CloudUserProfile {
   mistakeMetaCount: number;
   analysisCount: number;
   offlineAnalysisCount: number;
+  customFolderCount?: number;
   updatedAtMs: number | null;
 }
 
@@ -85,7 +95,17 @@ export interface CloudPushResult {
   mistakeMetaSynced: number;
   analysesSynced: number;
   offlineAnalysesSynced: number;
+  customFoldersSynced: number;
   skippedOversized: string[];
+}
+
+export interface CloudCollectionDocIds {
+  papers: Set<string>;
+  attempts: Set<string>;
+  mistakeMeta: Set<string>;
+  analyses: Set<string>;
+  offlineAnalyses: Set<string>;
+  customFolders: Set<string>;
 }
 
 export interface CloudPullResult {
@@ -94,6 +114,32 @@ export interface CloudPullResult {
   mistakeMeta: MistakeMeta[];
   analyses: ImportedAnalysis[];
   offlineAnalyses: OfflineTestAnalysis[];
+  customFolders: CustomFolder[];
+  existingDocIds?: CloudCollectionDocIds;
+}
+
+async function fetchAllOwnedDocs(
+  collectionPath: string,
+  userId: string,
+  pageSize: number
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  const colRef = collection(db, collectionPath);
+  const allDocs: QueryDocumentSnapshot<DocumentData>[] = [];
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  while (true) {
+    const baseConstraints: QueryConstraint[] = [
+      where('ownerId', '==', userId),
+      orderBy(documentId()),
+      ...(lastDoc ? [startAfter(lastDoc)] : []),
+      limit(pageSize),
+    ];
+    const snap: QuerySnapshot<DocumentData> = await getDocs(query(colRef, ...baseConstraints));
+    if (snap.empty) break;
+    allDocs.push(...snap.docs);
+    if (snap.docs.length < pageSize) break;
+    lastDoc = snap.docs[snap.docs.length - 1];
+  }
+  return allDocs;
 }
 
 function hashBoundedKey(raw: string, sanitized: string, maxLen: number): string {
@@ -197,6 +243,9 @@ function compactPreferencesForCloud(
   ) {
     out.srsDailyLimit = prefs.srsDailyLimit;
   }
+  if (prefs.srsScope === 'starred' || prefs.srsScope === 'all') {
+    out.srsScope = prefs.srsScope;
+  }
   if (typeof prefs.srsIntroDismissed === 'boolean') {
     out.srsIntroDismissed = prefs.srsIntroDismissed;
   }
@@ -241,7 +290,8 @@ function compactPreferencesForCloud(
       Object.keys(clean.papers).length > 0 ||
       Object.keys(clean.attempts).length > 0 ||
       Object.keys(clean.analyses).length > 0 ||
-      Object.keys(clean.offlineAnalyses).length > 0;
+      Object.keys(clean.offlineAnalyses).length > 0 ||
+      Object.keys(clean.customFolders ?? {}).length > 0;
     if (hasAny) {
       out.deletedRecords = clean;
     }
@@ -391,6 +441,9 @@ export async function fetchUserProfileFromCloud(userId: string): Promise<CloudUs
       analysisCount: typeof data.analysisCount === 'number' ? data.analysisCount : 0,
       offlineAnalysisCount:
         typeof data.offlineAnalysisCount === 'number' ? data.offlineAnalysisCount : 0,
+      ...(typeof data.customFolderCount === 'number'
+        ? { customFolderCount: data.customFolderCount }
+        : {}),
       updatedAtMs: timestampToMs(data.updatedAt),
     };
   } catch (error) {
@@ -407,6 +460,9 @@ export async function fetchCloudBackupSummary(userId: string): Promise<CloudBack
     mistakeMetaCount: profile.mistakeMetaCount,
     analysisCount: profile.analysisCount,
     offlineAnalysisCount: profile.offlineAnalysisCount,
+    ...(profile.customFolderCount !== undefined
+      ? { customFolderCount: profile.customFolderCount }
+      : {}),
     updatedAtMs: profile.updatedAtMs,
   };
 }
@@ -432,7 +488,8 @@ function buildAtomicPrefsDotPatch(
       Object.keys(cleanDel.papers).length > 0 ||
       Object.keys(cleanDel.attempts).length > 0 ||
       Object.keys(cleanDel.analyses).length > 0 ||
-      Object.keys(cleanDel.offlineAnalyses).length > 0;
+      Object.keys(cleanDel.offlineAnalyses).length > 0 ||
+      Object.keys(cleanDel.customFolders ?? {}).length > 0;
     patch['preferences.deletedRecords'] = hasAnyDel ? cleanDel : deleteField();
   }
   return patch;
@@ -498,6 +555,7 @@ export async function pushLocalBackupToCloud(params: {
   mistakeMeta: MistakeMeta[];
   analyses: ImportedAnalysis[];
   offlineAnalyses?: OfflineTestAnalysis[];
+  customFolders?: CustomFolder[];
   profile?: {
     displayName?: string;
     username?: string;
@@ -511,7 +569,9 @@ export async function pushLocalBackupToCloud(params: {
     mistakeMetaCount: number;
     analysisCount: number;
     offlineAnalysisCount: number;
+    customFolderCount?: number;
   };
+  knownExistingIds?: Partial<CloudCollectionDocIds>;
   onProgress?: (label: string) => void;
 }): Promise<CloudPushResult> {
   const {
@@ -521,35 +581,73 @@ export async function pushLocalBackupToCloud(params: {
     mistakeMeta,
     analyses,
     offlineAnalyses = [],
+    customFolders = [],
     profile,
     profileCounts,
+    knownExistingIds,
     onProgress,
   } = params;
   const uid = user.uid;
   const skippedOversized: string[] = [];
-  const skippedNewCounts = { papers: 0, attempts: 0, analyses: 0, offlineAnalyses: 0 };
+  const skippedNewCounts = {
+    papers: 0,
+    attempts: 0,
+    analyses: 0,
+    offlineAnalyses: 0,
+    customFolders: 0,
+  };
 
   let papersSynced = 0;
   let attemptsSynced = 0;
   let mistakeMetaSynced = 0;
   let analysesSynced = 0;
   let offlineAnalysesSynced = 0;
+  let customFoldersSynced = 0;
 
-  const fetchIds = async (sub: string, cap: number): Promise<Set<string>> => {
-    const snap = await getDocs(
-      query(collection(db, `users/${uid}/${sub}`), where('ownerId', '==', uid), limit(cap))
-    );
-    return new Set(snap.docs.map((d) => d.id));
+  const fetchIdsPaginated = async (sub: string, pageSize: number): Promise<Set<string>> => {
+    const docs = await fetchAllOwnedDocs(`users/${uid}/${sub}`, uid, pageSize);
+    return new Set(docs.map((d) => d.id));
   };
 
-  const [existingPaperIds, existingAttemptIds, existingMetaIds, existingAnalysisIds, existingOfflineIds] =
-    await Promise.all([
-      papers.length > 0 ? fetchIds('papers', LIST_LIMIT) : Promise.resolve(new Set<string>()),
-      attempts.length > 0 ? fetchIds('attempts', LIST_LIMIT) : Promise.resolve(new Set<string>()),
-      mistakeMeta.length > 0 ? fetchIds('mistakeMeta', MISTAKE_META_LIST_LIMIT) : Promise.resolve(new Set<string>()),
-      analyses.length > 0 ? fetchIds('analyses', LIST_LIMIT) : Promise.resolve(new Set<string>()),
-      offlineAnalyses.length > 0 ? fetchIds('offlineAnalyses', LIST_LIMIT) : Promise.resolve(new Set<string>()),
-    ]);
+  const [
+    existingPaperIds,
+    existingAttemptIds,
+    existingMetaIds,
+    existingAnalysisIds,
+    existingOfflineIds,
+    existingFolderIds,
+  ] = await Promise.all([
+    knownExistingIds?.papers
+      ? Promise.resolve(knownExistingIds.papers)
+      : papers.length > 0
+        ? fetchIdsPaginated('papers', SYNC_PAGE_SIZE)
+        : Promise.resolve(new Set<string>()),
+    knownExistingIds?.attempts
+      ? Promise.resolve(knownExistingIds.attempts)
+      : attempts.length > 0
+        ? fetchIdsPaginated('attempts', SYNC_PAGE_SIZE)
+        : Promise.resolve(new Set<string>()),
+    knownExistingIds?.mistakeMeta
+      ? Promise.resolve(knownExistingIds.mistakeMeta)
+      : mistakeMeta.length > 0
+        ? fetchIdsPaginated('mistakeMeta', MISTAKE_META_PAGE_SIZE)
+        : Promise.resolve(new Set<string>()),
+    knownExistingIds?.analyses
+      ? Promise.resolve(knownExistingIds.analyses)
+      : analyses.length > 0
+        ? fetchIdsPaginated('analyses', SYNC_PAGE_SIZE)
+        : Promise.resolve(new Set<string>()),
+    knownExistingIds?.offlineAnalyses
+      ? Promise.resolve(knownExistingIds.offlineAnalyses)
+      : offlineAnalyses.length > 0
+        ? fetchIdsPaginated('offlineAnalyses', SYNC_PAGE_SIZE)
+        : Promise.resolve(new Set<string>()),
+    knownExistingIds?.customFolders
+      ? Promise.resolve(knownExistingIds.customFolders)
+      : customFolders.length > 0
+        ? fetchIdsPaginated('customFolders', SYNC_PAGE_SIZE)
+        : Promise.resolve(new Set<string>()),
+  ]);
 
   onProgress?.('Syncing papers...');
   for (const paper of papers) {
@@ -803,6 +901,49 @@ export async function pushLocalBackupToCloud(params: {
     }
   }
 
+  onProgress?.('Syncing custom folders...');
+  for (const folder of customFolders) {
+    const docId = toSafeDocId(folder.folderId);
+    const cleanItems = stripUndefinedDeep(folder.items.slice(0, 500));
+    const payloadToCheck = {
+      name: folder.name.slice(0, 80),
+      color: folder.color,
+      items: cleanItems,
+      createdAtMs: Math.max(0, folder.createdAt),
+      updatedAtMs: Math.max(0, folder.updatedAt),
+    };
+    if (estimateByteSize(payloadToCheck) > MAX_DOC_BYTES) {
+      skippedOversized.push(`Folder: ${folder.name}`);
+      if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
+      continue;
+    }
+    const path = `users/${uid}/customFolders/${docId}`;
+    try {
+      const ref = doc(db, 'users', uid, 'customFolders', docId);
+      if (existingFolderIds.has(docId)) {
+        await setDoc(
+          ref,
+          {
+            ...payloadToCheck,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        await setDoc(ref, {
+          ownerId: uid,
+          folderId: docId,
+          ...payloadToCheck,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      customFoldersSynced += 1;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
   onProgress?.('Updating cloud profile...');
   const profilePath = `users/${uid}`;
   try {
@@ -829,6 +970,11 @@ export async function pushLocalBackupToCloud(params: {
         0,
         (profileCounts?.offlineAnalysisCount ?? offlineAnalysesSynced) -
           skippedNewCounts.offlineAnalyses
+      ),
+      customFolderCount: Math.max(
+        0,
+        (profileCounts?.customFolderCount ?? customFoldersSynced) -
+          skippedNewCounts.customFolders
       ),
       updatedAt: serverTimestamp(),
     };
@@ -859,6 +1005,7 @@ export async function pushLocalBackupToCloud(params: {
     mistakeMetaSynced,
     analysesSynced,
     offlineAnalysesSynced,
+    customFoldersSynced,
     skippedOversized,
   };
 }
@@ -869,31 +1016,37 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
   const metaPath = `users/${userId}/mistakeMeta`;
   const analysesPath = `users/${userId}/analyses`;
   const offlinePath = `users/${userId}/offlineAnalyses`;
+  const foldersPath = `users/${userId}/customFolders`;
 
   try {
-    const [papersSnap, attemptsSnap, metaSnap, analysesSnap, offlineSnap] = await Promise.all([
-      getDocs(query(collection(db, papersPath), where('ownerId', '==', userId), limit(LIST_LIMIT))),
-      getDocs(
-        query(collection(db, attemptsPath), where('ownerId', '==', userId), limit(LIST_LIMIT))
-      ),
-      getDocs(query(collection(db, metaPath), where('ownerId', '==', userId), limit(MISTAKE_META_LIST_LIMIT))),
-      getDocs(
-        query(collection(db, analysesPath), where('ownerId', '==', userId), limit(LIST_LIMIT))
-      ),
-      getDocs(
-        query(collection(db, offlinePath), where('ownerId', '==', userId), limit(LIST_LIMIT))
-      ),
-    ]);
+    const [papersDocs, attemptsDocs, metaDocs, analysesDocs, offlineDocs, folderDocs] =
+      await Promise.all([
+        fetchAllOwnedDocs(papersPath, userId, SYNC_PAGE_SIZE),
+        fetchAllOwnedDocs(attemptsPath, userId, SYNC_PAGE_SIZE),
+        fetchAllOwnedDocs(metaPath, userId, MISTAKE_META_PAGE_SIZE),
+        fetchAllOwnedDocs(analysesPath, userId, SYNC_PAGE_SIZE),
+        fetchAllOwnedDocs(offlinePath, userId, SYNC_PAGE_SIZE),
+        fetchAllOwnedDocs(foldersPath, userId, SYNC_PAGE_SIZE).catch(() => []),
+      ]);
 
-    const papers = papersSnap.docs
+    const existingDocIds: CloudCollectionDocIds = {
+      papers: new Set(papersDocs.map((d) => d.id)),
+      attempts: new Set(attemptsDocs.map((d) => d.id)),
+      mistakeMeta: new Set(metaDocs.map((d) => d.id)),
+      analyses: new Set(analysesDocs.map((d) => d.id)),
+      offlineAnalyses: new Set(offlineDocs.map((d) => d.id)),
+      customFolders: new Set(folderDocs.map((d) => d.id)),
+    };
+
+    const papers = papersDocs
       .map((d) => d.data().payload as TestPaper | undefined)
       .filter((p): p is TestPaper => Boolean(p && typeof p.testId === 'string'));
 
-    const attempts = attemptsSnap.docs
+    const attempts = attemptsDocs
       .map((d) => d.data().payload as ExamAttempt | undefined)
       .filter((a): a is ExamAttempt => Boolean(a && typeof a.attemptId === 'string'));
 
-    const mistakeMeta: MistakeMeta[] = metaSnap.docs.map((d) => {
+    const mistakeMeta: MistakeMeta[] = metaDocs.map((d) => {
       const data = d.data();
       const srsRaw =
         data.srs && typeof data.srs === 'object' ? (data.srs as Record<string, unknown>) : null;
@@ -943,15 +1096,37 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       };
     });
 
-    const analyses = analysesSnap.docs
+    const analyses = analysesDocs
       .map((d) => d.data().payload as ImportedAnalysis | undefined)
       .filter((an): an is ImportedAnalysis => Boolean(an && typeof an.analysisId === 'string'));
 
-    const offlineAnalyses = offlineSnap.docs
+    const offlineAnalyses = offlineDocs
       .map((d) => d.data().payload as OfflineTestAnalysis | undefined)
       .filter((o): o is OfflineTestAnalysis => Boolean(o && typeof o.id === 'string'));
 
-    return { papers, attempts, mistakeMeta, analyses, offlineAnalyses };
+    const customFolders: CustomFolder[] = folderDocs
+      .map((d) => {
+        const data = d.data();
+        return sanitizeCustomFolder({
+          folderId: String(data.folderId ?? d.id),
+          name: data.name,
+          color: data.color,
+          items: data.items,
+          createdAt: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
+          updatedAt: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
+        });
+      })
+      .filter((f): f is CustomFolder => f !== null);
+
+    return {
+      papers,
+      attempts,
+      mistakeMeta,
+      analyses,
+      offlineAnalyses,
+      customFolders,
+      existingDocIds,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `users/${userId}`);
   }
@@ -975,6 +1150,11 @@ export async function deleteCloudAnalysis(userId: string, analysisId: string): P
 export async function deleteCloudOfflineAnalysis(userId: string, id: string): Promise<void> {
   const docId = toSafeDocId(id);
   await deleteDoc(doc(db, 'users', userId, 'offlineAnalyses', docId));
+}
+
+export async function deleteCloudCustomFolder(userId: string, folderId: string): Promise<void> {
+  const docId = toSafeDocId(folderId);
+  await deleteDoc(doc(db, 'users', userId, 'customFolders', docId));
 }
 
 // ─── Live Public PYQs Catalog (Firestore) ────────────────────────────────────

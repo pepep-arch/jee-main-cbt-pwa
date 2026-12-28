@@ -11,12 +11,19 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  CustomFolder,
+  CustomFolderItem,
+  FolderColorKey,
   MistakeMeta,
   OfflineAnalysisQuestion,
   OfflineTestAnalysis,
   QuestionResultStatus,
   StarRating,
 } from '../types/exam';
+import {
+  buildFolderCountByMetaId,
+  buildFolderItemFromOfflineQuestion,
+} from '../utils/customFolders';
 import {
   buildMistakeMetaId,
   matchesStarRatingFilter,
@@ -25,6 +32,8 @@ import {
   type StarRatingFilter,
 } from '../utils/mistakeNotebook';
 import { markdownToSafeHtml } from '../utils/studyNotes';
+import { AddToFolderSheet } from './AddToFolderSheet';
+import { FolderIconButton, LongPressQuestionCard } from './FolderCardWrapper';
 import { MathContent } from './MathContent';
 import { StarRatingPicker } from './StarRatingPicker';
 
@@ -32,6 +41,9 @@ interface OfflineAttemptReviewProps {
   offline: OfflineTestAnalysis;
   mistakeMeta?: MistakeMeta[];
   onSaveMistakeMeta?: (meta: MistakeMeta) => Promise<void>;
+  customFolders?: CustomFolder[];
+  onCreateCustomFolder?: (params: { name: string; color: FolderColorKey }) => Promise<CustomFolder>;
+  onSaveQuestionToFolders?: (item: CustomFolderItem, selectedFolderIds: string[]) => Promise<void>;
   onBackToDashboard: () => void;
 }
 
@@ -60,12 +72,18 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
   offline,
   mistakeMeta = [],
   onSaveMistakeMeta,
+  customFolders = [],
+  onCreateCustomFolder,
+  onSaveQuestionToFolders,
   onBackToDashboard,
 }) => {
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'starred' | QuestionResultStatus>('All');
   const [starFilter, setStarFilter] = useState<StarRatingFilter>('all');
   const [expandedSolutionIds, setExpandedSolutionIds] = useState<Set<string>>(new Set());
+  const [folderSheetItem, setFolderSheetItem] = useState<CustomFolderItem | null>(null);
+  const canUseFolders = Boolean(onCreateCustomFolder && onSaveQuestionToFolders);
+  const folderCounts = useMemo(() => buildFolderCountByMetaId(customFolders), [customFolders]);
 
   const questions = useMemo(() => offline.questions ?? [], [offline.questions]);
 
@@ -574,9 +592,26 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                             cls: 'border-slate-200 bg-slate-100 text-slate-600',
                           };
 
+                const testId = oq.testId?.trim() || offline.id;
+                const savedFolderCount = folderCounts.get(metaId) ?? 0;
+                const openFolderSheet = canUseFolders
+                  ? () =>
+                      setFolderSheetItem(
+                        buildFolderItemFromOfflineQuestion({
+                          metaId,
+                          testId,
+                          question: oq,
+                          questionNumber: qNo,
+                          sourceTitle: offline.title,
+                        })
+                      )
+                  : undefined;
+
                 return (
-                  <article
+                  <LongPressQuestionCard
                     key={cardKey}
+                    onLongPress={openFolderSheet}
+                    active={folderSheetItem?.metaId === metaId}
                     className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
                   >
                     {/* Card Header */}
@@ -633,6 +668,13 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                           </span>
                         </div>
 
+                        {openFolderSheet && (
+                          <FolderIconButton
+                            folderCount={savedFolderCount}
+                            onClick={openFolderSheet}
+                            ariaLabel={`Add Question ${qNo} to folder`}
+                          />
+                        )}
                         {onSaveMistakeMeta && (
                           <StarRatingPicker
                             value={starRating}
@@ -752,13 +794,23 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                         </div>
                       )}
                     </div>
-                  </article>
+                  </LongPressQuestionCard>
                 );
               })}
             </div>
           )}
         </section>
       </main>
+
+      {folderSheetItem && onCreateCustomFolder && onSaveQuestionToFolders && (
+        <AddToFolderSheet
+          item={folderSheetItem}
+          folders={customFolders}
+          onCreateFolder={onCreateCustomFolder}
+          onSaveMembership={onSaveQuestionToFolders}
+          onClose={() => setFolderSheetItem(null)}
+        />
+      )}
     </div>
   );
 };

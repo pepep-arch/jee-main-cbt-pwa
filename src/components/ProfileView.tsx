@@ -11,6 +11,7 @@ import {
   Download,
   FileJson2,
   FileText,
+  Folder,
   Loader2,
   LogOut,
   Mail,
@@ -122,6 +123,9 @@ interface ProfileViewProps {
     adminNote?: string;
   }) => Promise<void>;
   onDeleteUserRequest: (requestId: string) => Promise<void>;
+  folderCount?: number;
+  savedFolderQuestionsCount?: number;
+  onOpenFiles?: () => void;
 }
 
 type ActiveSheet =
@@ -185,6 +189,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onRefreshUserRequests,
   onUpdateUserRequestStatus,
   onDeleteUserRequest,
+  folderCount = 0,
+  savedFolderQuestionsCount = 0,
+  onOpenFiles,
 }) => {
   const [sheet, setSheet] = useState<ActiveSheet>(null);
   const [fontScale, setFontScale] = useState<ExamFontScale>(() => loadExamFontScale());
@@ -1029,6 +1036,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <ChevronRight className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
         </button>
       </section>
+
+      {/* Custom Question Folders ("Files") Entry Card */}
+      {onOpenFiles && (
+        <section>
+          <button
+            type="button"
+            onClick={onOpenFiles}
+            className="flex min-h-[70px] w-full items-center gap-3.5 rounded-2xl border border-[#E8E6E0] bg-white px-5 py-3.5 text-left shadow-2xs transition-colors hover:border-[#C7D2FE] hover:bg-[#FAFAF8]"
+          >
+            <Folder className="h-5 w-5 shrink-0 text-[#4F46E5]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-bold text-[#111827]">Files</p>
+              <p className="mt-0.5 font-mono text-xs text-[#6B7280] tabular-nums">
+                {folderCount} {folderCount === 1 ? 'folder' : 'folders'} · {savedFolderQuestionsCount}{' '}
+                {savedFolderQuestionsCount === 1 ? 'saved question' : 'saved questions'}
+              </p>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-[#9CA3AF]" aria-hidden="true" />
+          </button>
+        </section>
+      )}
 
       {/* Group 3: Data & Diagnostics */}
       <section className="app-card overflow-hidden rounded-3xl">

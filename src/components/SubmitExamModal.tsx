@@ -8,6 +8,8 @@ interface SubmitExamModalProps {
   paper: TestPaper;
   questions: Question[];
   questionStates: Record<string, QuestionRuntimeState>;
+  hasUnsavedSelection?: boolean;
+  isSubmitting?: boolean;
   onReturn: () => void;
   onConfirmSubmit: () => void;
 }
@@ -16,6 +18,8 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
   paper,
   questions,
   questionStates,
+  hasUnsavedSelection = false,
+  isSubmitting = false,
   onReturn,
   onConfirmSubmit,
 }) => {
@@ -199,22 +203,30 @@ export const SubmitExamModal: React.FC<SubmitExamModalProps> = ({
           (includes both Answered and Answered &amp; Marked for Review). Once submitted, answers cannot be modified.
         </p>
 
+        {hasUnsavedSelection && (
+          <p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+            Your current selection is not saved. Return to the test and click Save &amp; Next to include it.
+          </p>
+        )}
+
         </div>
 
         <div className="shrink-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 bg-white px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onReturn}
-            className="min-h-[44px] flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 sm:flex-none"
+            className="min-h-[44px] flex-1 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
           >
             Return to Test
           </button>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onConfirmSubmit}
-            className="min-h-[44px] flex-1 rounded-lg bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803D] sm:flex-none"
+            className="min-h-[44px] flex-1 rounded-lg bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803D] disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none"
           >
-            Confirm &amp; Submit
+            {isSubmitting ? 'Submitting…' : 'Confirm & Submit'}
           </button>
         </div>
       </div>

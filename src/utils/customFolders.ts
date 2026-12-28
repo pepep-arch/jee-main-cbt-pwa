@@ -1,0 +1,469 @@
+import type {
+  CustomFolder,
+  CustomFolderItem,
+  CustomFolderQuestionSnapshot,
+  FolderColorKey,
+  OfflineAnalysisQuestion,
+  Question,
+  QuestionOption,
+  TestPaper,
+} from '../types/exam';
+import { computePaperMaxMarks } from './testParser';
+
+export const FOLDER_COLOR_KEYS: readonly FolderColorKey[] = [
+  'indigo',
+  'amber',
+  'rose',
+  'emerald',
+  'slate',
+] as const;
+
+export interface FolderColorStyle {
+  key: FolderColorKey;
+  label: string;
+  dot: string;
+  softBg: string;
+  iconText: string;
+  ring: string;
+  badgeBg: string;
+  badgeText: string;
+}
+
+export const FOLDER_COLOR_META: Record<FolderColorKey, FolderColorStyle> = {
+  indigo: {
+    key: 'indigo',
+    label: 'Indigo',
+    dot: 'bg-[#4F46E5]',
+    softBg: 'bg-[#EEF2FF]',
+    iconText: 'text-[#4F46E5]',
+    ring: 'ring-[#4F46E5]',
+    badgeBg: 'bg-[#EEF2FF]',
+    badgeText: 'text-[#4338CA]',
+  },
+  amber: {
+    key: 'amber',
+    label: 'Amber',
+    dot: 'bg-[#D97706]',
+    softBg: 'bg-[#FEF3C7]',
+    iconText: 'text-[#D97706]',
+    ring: 'ring-[#D97706]',
+    badgeBg: 'bg-[#FEF3C7]',
+    badgeText: 'text-[#92400E]',
+  },
+  rose: {
+    key: 'rose',
+    label: 'Rose',
+    dot: 'bg-[#E11D48]',
+    softBg: 'bg-[#FFE4E6]',
+    iconText: 'text-[#E11D48]',
+    ring: 'ring-[#E11D48]',
+    badgeBg: 'bg-[#FFE4E6]',
+    badgeText: 'text-[#9F1239]',
+  },
+  emerald: {
+    key: 'emerald',
+    label: 'Emerald',
+    dot: 'bg-[#059669]',
+    softBg: 'bg-[#D1FAE5]',
+    iconText: 'text-[#059669]',
+    ring: 'ring-[#059669]',
+    badgeBg: 'bg-[#D1FAE5]',
+    badgeText: 'text-[#065F46]',
+  },
+  slate: {
+    key: 'slate',
+    label: 'Slate',
+    dot: 'bg-[#475569]',
+    softBg: 'bg-[#F1F5F9]',
+    iconText: 'text-[#475569]',
+    ring: 'ring-[#475569]',
+    badgeBg: 'bg-[#F1F5F9]',
+    badgeText: 'text-[#334155]',
+  },
+};
+
+export function normalizeFolderColor(value: unknown): FolderColorKey {
+  if (
+    value === 'indigo' ||
+    value === 'amber' ||
+    value === 'rose' ||
+    value === 'emerald' ||
+    value === 'slate'
+  ) {
+    return value;
+  }
+  return 'indigo';
+}
+
+export function generateCustomFolderId(nowMs: number = Date.now()): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `FLD-${nowMs.toString(36)}-${rand}`;
+}
+
+export function createCustomFolder(params: {
+  name: string;
+  color?: FolderColorKey;
+  folderId?: string;
+  nowMs?: number;
+}): CustomFolder {
+  const nowMs = params.nowMs ?? Date.now();
+  const cleanName = params.name.trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Folder name cannot be empty.');
+  }
+  return {
+    folderId: params.folderId?.trim() || generateCustomFolderId(nowMs),
+    name: cleanName,
+    color: normalizeFolderColor(params.color),
+    items: [],
+    createdAt: nowMs,
+    updatedAt: nowMs,
+  };
+}
+
+export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const metaId = typeof obj.metaId === 'string' ? obj.metaId.trim() : '';
+  const testId = typeof obj.testId === 'string' ? obj.testId.trim() : '';
+  const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim() : '';
+  if (!metaId || !testId || !questionId) return null;
+
+  let questionSnapshot: CustomFolderQuestionSnapshot | undefined;
+  if (obj.questionSnapshot && typeof obj.questionSnapshot === 'object') {
+    const snap = obj.questionSnapshot as Record<string, unknown>;
+    const text = typeof snap.text === 'string' ? snap.text : '';
+    const options = Array.isArray(snap.options)
+      ? snap.options
+          .map((opt) => {
+            if (!opt || typeof opt !== 'object') return null;
+            const o = opt as Record<string, unknown>;
+            const optText = typeof o.text === 'string' ? o.text : '';
+            return {
+              ...(typeof o.id === 'string' ? { id: o.id } : {}),
+              ...(typeof o.label === 'string' ? { label: o.label } : {}),
+              text: optText,
+            };
+          })
+          .filter((o): o is { id?: string; label?: string; text: string } => o !== null)
+      : undefined;
+    const correctAnswer =
+      typeof snap.correctAnswer === 'string' || typeof snap.correctAnswer === 'number'
+        ? snap.correctAnswer
+        : undefined;
+    const solution = typeof snap.solution === 'string' ? snap.solution : undefined;
+    const images = Array.isArray(snap.images)
+      ? snap.images.filter((img): img is string => typeof img === 'string')
+      : undefined;
+    const type =
+      snap.type === 'MCQ' || snap.type === 'MSQ' || snap.type === 'NUMERICAL' || snap.type === 'TEXT'
+        ? snap.type
+        : undefined;
+    questionSnapshot = {
+      text,
+      ...(options && options.length > 0 ? { options } : {}),
+      ...(correctAnswer !== undefined ? { correctAnswer } : {}),
+      ...(solution !== undefined ? { solution } : {}),
+      ...(images && images.length > 0 ? { images } : {}),
+      ...(type ? { type } : {}),
+      ...(typeof snap.section === 'string' ? { section: snap.section } : {}),
+      ...(typeof snap.topic === 'string' ? { topic: snap.topic } : {}),
+    };
+  }
+
+  return {
+    metaId,
+    testId,
+    questionId,
+    questionNumber:
+      typeof obj.questionNumber === 'number' && Number.isFinite(obj.questionNumber)
+        ? Math.max(1, Math.round(obj.questionNumber))
+        : 1,
+    subject: typeof obj.subject === 'string' && obj.subject.trim() ? obj.subject.trim() : 'General',
+    ...(typeof obj.chapter === 'string' && obj.chapter.trim()
+      ? { chapter: obj.chapter.trim() }
+      : {}),
+    sourceTitle:
+      typeof obj.sourceTitle === 'string' && obj.sourceTitle.trim()
+        ? obj.sourceTitle.trim()
+        : 'Saved Question',
+    sourceKind: obj.sourceKind === 'offline' ? 'offline' : 'cbt',
+    addedAt:
+      typeof obj.addedAt === 'number' && Number.isFinite(obj.addedAt) ? obj.addedAt : Date.now(),
+    ...(questionSnapshot ? { questionSnapshot } : {}),
+  };
+}
+
+export function sanitizeCustomFolder(raw: unknown): CustomFolder | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const folderId = typeof obj.folderId === 'string' ? obj.folderId.trim() : '';
+  const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
+  if (!folderId || !name) return null;
+
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const seen = new Set<string>();
+  const items: CustomFolderItem[] = [];
+  for (const entry of rawItems) {
+    const clean = sanitizeCustomFolderItem(entry);
+    if (clean && !seen.has(clean.metaId)) {
+      seen.add(clean.metaId);
+      items.push(clean);
+    }
+  }
+  const nowMs = Date.now();
+  const createdAt =
+    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : nowMs;
+  const updatedAt =
+    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : createdAt;
+
+  return {
+    folderId,
+    name,
+    color: normalizeFolderColor(obj.color),
+    items: items.slice(0, 500),
+    createdAt,
+    updatedAt,
+  };
+}
+
+/**
+ * Pure membership update across all folders for a single question item.
+ * Returns only the folders whose membership actually changed (with updated timestamps).
+ */
+export function computeFolderMembershipUpdates(
+  folders: CustomFolder[],
+  item: CustomFolderItem,
+  selectedFolderIds: Iterable<string>,
+  nowMs: number = Date.now()
+): { updatedFolders: CustomFolder[]; changedFolders: CustomFolder[]; savedCount: number } {
+  const selectedSet = new Set(selectedFolderIds);
+  const changedFolders: CustomFolder[] = [];
+  const updatedFolders = folders.map((folder) => {
+    const currentlyHas = folder.items.some((entry) => entry.metaId === item.metaId);
+    const shouldHave = selectedSet.has(folder.folderId);
+    if (currentlyHas === shouldHave) {
+      return folder;
+    }
+    const nextItems = shouldHave
+      ? [{ ...item, addedAt: nowMs }, ...folder.items.filter((e) => e.metaId !== item.metaId)]
+      : folder.items.filter((e) => e.metaId !== item.metaId);
+    const nextFolder: CustomFolder = {
+      ...folder,
+      items: nextItems,
+      updatedAt: nowMs,
+    };
+    changedFolders.push(nextFolder);
+    return nextFolder;
+  });
+
+  const savedCount = updatedFolders.filter((f) => selectedSet.has(f.folderId)).length;
+  return { updatedFolders, changedFolders, savedCount };
+}
+
+export function getFolderIdsContainingMeta(folders: CustomFolder[], metaId: string): string[] {
+  return folders.filter((f) => f.items.some((i) => i.metaId === metaId)).map((f) => f.folderId);
+}
+
+export function buildFolderCountByMetaId(folders: CustomFolder[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const folder of folders) {
+    for (const item of folder.items) {
+      counts.set(item.metaId, (counts.get(item.metaId) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+export function countDistinctChaptersInFolder(folder: CustomFolder): number {
+  const set = new Set<string>();
+  for (const item of folder.items) {
+    const chap = item.chapter?.trim();
+    if (chap) set.add(chap.toLowerCase());
+  }
+  return set.size;
+}
+
+export function countSavedQuestionsAcrossFolders(folders: CustomFolder[]): number {
+  let total = 0;
+  for (const f of folders) total += f.items.length;
+  return total;
+}
+
+export function buildFolderItemFromQuestion(params: {
+  metaId: string;
+  testId: string;
+  question: Question;
+  sourceTitle: string;
+  sourceKind: 'cbt' | 'offline';
+  nowMs?: number;
+}): CustomFolderItem {
+  const { metaId, testId, question, sourceTitle, sourceKind, nowMs = Date.now() } = params;
+  return {
+    metaId,
+    testId,
+    questionId: question.id,
+    questionNumber: question.qNo,
+    subject: question.subject || 'General',
+    ...(question.chapter?.trim() ? { chapter: question.chapter.trim() } : {}),
+    sourceTitle,
+    sourceKind,
+    addedAt: nowMs,
+    questionSnapshot: {
+      text: question.questionHtml || '',
+      options: (question.options ?? []).map((o) => ({
+        id: o.id,
+        label: o.key,
+        text: o.html,
+      })),
+      correctAnswer: question.correctAnswer,
+      ...(question.solutionHtml ? { solution: question.solutionHtml } : {}),
+      type: question.type,
+      ...(question.section ? { section: question.section } : {}),
+      ...(question.topic ? { topic: question.topic } : {}),
+    },
+  };
+}
+
+export function buildFolderItemFromOfflineQuestion(params: {
+  metaId: string;
+  testId: string;
+  question: OfflineAnalysisQuestion;
+  questionNumber: number;
+  sourceTitle: string;
+  nowMs?: number;
+}): CustomFolderItem {
+  const { metaId, testId, question, questionNumber, sourceTitle, nowMs = Date.now() } = params;
+  return {
+    metaId,
+    testId,
+    questionId: question.questionId,
+    questionNumber,
+    subject: question.subject || 'General',
+    ...(question.chapter?.trim() ? { chapter: question.chapter.trim() } : {}),
+    sourceTitle,
+    sourceKind: 'offline',
+    addedAt: nowMs,
+    questionSnapshot: {
+      text: question.questionHtml || `${sourceTitle} — Q.${questionNumber}`,
+      ...(Array.isArray(question.options) && question.options.length > 0
+        ? {
+            options: question.options.map((o) => ({
+              id: o.id,
+              label: o.key,
+              text: o.html,
+            })),
+          }
+        : {}),
+      ...(question.correctAnswer !== undefined ? { correctAnswer: question.correctAnswer } : {}),
+      ...(question.solutionHtml ? { solution: question.solutionHtml } : {}),
+      ...(question.type ? { type: question.type } : {}),
+      ...(question.section ? { section: question.section } : {}),
+      ...(question.topic ? { topic: question.topic } : {}),
+    },
+  };
+}
+
+/**
+ * Builds a runnable TestPaper for practicing all drillable questions inside a custom folder.
+ */
+export function buildCustomFolderPracticePaper(
+  folder: CustomFolder,
+  nowMs: number = Date.now()
+): TestPaper {
+  const questions: Question[] = [];
+  const subjects: string[] = [];
+  const seenSubjects = new Set<string>();
+  let mcqCount = 0;
+  let msqCount = 0;
+  let numericalCount = 0;
+  let textCount = 0;
+
+  for (let i = 0; i < folder.items.length; i += 1) {
+    const item = folder.items[i];
+    const snap = item.questionSnapshot;
+    const text = snap?.text?.trim();
+    const rawCorrect = snap?.correctAnswer !== undefined ? String(snap.correctAnswer).trim() : '';
+    if (!text || !rawCorrect) continue;
+
+    const options: QuestionOption[] = (snap?.options ?? []).map((opt, idx) => {
+      const key = (opt.label || opt.id || String.fromCharCode(65 + idx)).trim();
+      return {
+        id: (opt.id || key).trim(),
+        key,
+        html: opt.text,
+      };
+    });
+
+    const inferredType: Question['type'] =
+      snap?.type ?? (options.length >= 2 ? 'MCQ' : 'NUMERICAL');
+
+    if ((inferredType === 'MCQ' || inferredType === 'MSQ') && options.length < 2) {
+      continue;
+    }
+
+    const subject = item.subject || 'General';
+    if (!seenSubjects.has(subject)) {
+      seenSubjects.add(subject);
+      subjects.push(subject);
+    }
+
+    const q: Question = {
+      id: `${item.metaId}__f${questions.length + 1}`,
+      qNo: questions.length + 1,
+      subject,
+      section: snap?.section || 'A',
+      type: inferredType,
+      chapter: item.chapter || 'General',
+      topic: snap?.topic || '',
+      sourceTag: item.sourceTitle,
+      questionHtml: text,
+      options,
+      correctAnswer: rawCorrect,
+      solutionHtml: snap?.solution || '',
+      originMetaId: item.metaId,
+      originTestId: item.testId,
+      originQuestionId: item.questionId,
+      marks: 4,
+      negativeMarks: inferredType === 'NUMERICAL' ? 0 : -1,
+    };
+
+    if (q.type === 'MCQ') mcqCount += 1;
+    else if (q.type === 'MSQ') msqCount += 1;
+    else if (q.type === 'NUMERICAL') numericalCount += 1;
+    else textCount += 1;
+
+    questions.push(q);
+  }
+
+  if (questions.length === 0) {
+    throw new Error('No practiceable questions with saved answer keys in this folder yet.');
+  }
+
+  const baseScheme = {
+    mcq: { correct: 4, wrong: -1 },
+    numerical: { correct: 4, wrong: -1 },
+  };
+  const maxMarks = computePaperMaxMarks(questions, undefined, baseScheme);
+
+  return {
+    testId: `FOLDER-${folder.folderId}-${nowMs}`,
+    title: `${folder.name} (${questions.length} Qs)`,
+    subtitle: `Custom folder practice from "${folder.name}"`,
+    examType: 'Folder Practice',
+    tags: ['Folder', folder.name],
+    durationMinutes: null,
+    subjects: subjects.length > 0 ? subjects : ['General'],
+    hasSubjects: subjects.length > 0 && !(subjects.length === 1 && subjects[0] === 'General'),
+    markingScheme: baseScheme,
+    allowCalculator: false,
+    questions,
+    importedAt: nowMs,
+    totalMarks: maxMarks,
+    maxMarks,
+    mcqCount,
+    msqCount,
+    numericalCount,
+    textCount,
+  };
+}

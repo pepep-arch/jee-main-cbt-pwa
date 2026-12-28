@@ -31,11 +31,26 @@ export interface PaperValidationPreview {
   sampleQuestions: PaperQuestionPreview[];
 }
 
+export const MAX_IMPORT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+const SINGLE_BACKSLASH_LATEX_RE =
+  /(?<!\\)\\(?=(times|theta|tan|to|text|tau|tilde|triangle|frac|forall|nu|neq|nabla|beta|bar|begin|binom|rho|right|rightarrow)(?![a-zA-Z]))/g;
+
+export function repairLatexJsonBackslashes(raw: string): { repaired: string; count: number } {
+  let count = 0;
+  const repaired = raw.replace(SINGLE_BACKSLASH_LATEX_RE, () => {
+    count += 1;
+    return '\\\\';
+  });
+  return { repaired, count };
+}
+
 export interface PaperValidationResult {
   ok: boolean;
   fileSizeBytes: number;
   errors: ValidationIssue[];
   warnings: string[];
+  latexRepairsCount?: number;
   preview: PaperValidationPreview | null;
   normalizedPaper: TestPaper | null;
 }
@@ -45,6 +60,7 @@ export interface OfflineValidationResult {
   fileSizeBytes: number;
   errors: ValidationIssue[];
   warnings: string[];
+  latexRepairsCount?: number;
   preview: {
     title: string;
     totalScore: number;
@@ -84,15 +100,21 @@ function getUtf8ByteLength(str: string): number {
   }
 }
 
-function parseJsonWithLocation(rawText: string): { ok: true; data: unknown } | { ok: false; issue: ValidationIssue } {
+function parseJsonWithLocation(
+  rawText: string
+):
+  | { ok: true; data: unknown; latexRepairsCount: number }
+  | { ok: false; issue: ValidationIssue; latexRepairsCount: number } {
+  const { repaired, count: latexRepairsCount } = repairLatexJsonBackslashes(rawText);
   try {
-    return { ok: true, data: JSON.parse(rawText) };
+    return { ok: true, data: JSON.parse(repaired), latexRepairsCount };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'Invalid JSON syntax.';
     const lineColMatch = rawMsg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
     if (lineColMatch) {
       return {
         ok: false,
+        latexRepairsCount,
         issue: {
           location: `Line ${lineColMatch[1]}, Col ${lineColMatch[2]}`,
           message: rawMsg,
@@ -109,6 +131,7 @@ function parseJsonWithLocation(rawText: string): { ok: true; data: unknown } | {
         const col = (lines[lines.length - 1]?.length ?? 0) + 1;
         return {
           ok: false,
+          latexRepairsCount,
           issue: {
             location: `Line ${line}, Col ${col}`,
             message: rawMsg,
@@ -118,6 +141,7 @@ function parseJsonWithLocation(rawText: string): { ok: true; data: unknown } | {
     }
     return {
       ok: false,
+      latexRepairsCount,
       issue: {
         location: 'JSON Syntax',
         message: rawMsg,
@@ -141,6 +165,7 @@ export function inspectTestPaperJson(
       fileSizeBytes,
       errors: [parsed.issue],
       warnings: [],
+      latexRepairsCount: parsed.latexRepairsCount,
       preview: null,
       normalizedPaper: null,
     };
@@ -162,12 +187,18 @@ export function inspectTestPaperJson(
         },
       ],
       warnings: [],
+      latexRepairsCount: parsed.latexRepairsCount,
       preview: null,
       normalizedPaper: null,
     };
   }
 
   const warnings: string[] = [];
+  if (parsed.latexRepairsCount > 0) {
+    warnings.push(
+      `Auto-repaired LaTeX backslashes (${parsed.latexRepairsCount} fix${parsed.latexRepairsCount === 1 ? '' : 'es'}).`
+    );
+  }
   const chapterSet = new Set<string>();
   let missingSolutionCount = 0;
   let missingChapterCount = 0;
@@ -222,6 +253,7 @@ export function inspectTestPaperJson(
     fileSizeBytes,
     errors: [],
     warnings,
+    latexRepairsCount: parsed.latexRepairsCount,
     normalizedPaper: paper,
     preview: {
       title: paper.title,
@@ -257,6 +289,7 @@ export function inspectOfflineAnalysisJson(
       fileSizeBytes,
       errors: [parsed.issue],
       warnings: [],
+      latexRepairsCount: parsed.latexRepairsCount,
       preview: null,
       normalized: null,
     };
@@ -276,12 +309,18 @@ export function inspectOfflineAnalysisJson(
         },
       ],
       warnings: [],
+      latexRepairsCount: parsed.latexRepairsCount,
       preview: null,
       normalized: null,
     };
   }
 
   const warnings: string[] = [];
+  if (parsed.latexRepairsCount > 0) {
+    warnings.push(
+      `Auto-repaired LaTeX backslashes (${parsed.latexRepairsCount} fix${parsed.latexRepairsCount === 1 ? '' : 'es'}).`
+    );
+  }
   if (normalized.subjects.length === 0) {
     warnings.push('No subject-level breakdown found — only overall score & accuracy will chart.');
   }
@@ -303,6 +342,7 @@ export function inspectOfflineAnalysisJson(
     fileSizeBytes,
     errors: [],
     warnings,
+    latexRepairsCount: parsed.latexRepairsCount,
     normalized,
     preview: {
       title: normalized.title,
