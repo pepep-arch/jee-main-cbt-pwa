@@ -266,6 +266,33 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppConfigStatus": {
+      "title": "AppConfigStatus",
+      "description": "Global developer-controlled app status configuration (Maintenance Mode flag, message, optional ETA, and server timestamp).",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": {
+          "type": "boolean",
+          "description": "When true, only the signed-in verified developer admin may access the app."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Custom notice displayed on the Under Maintenance screen."
+        },
+        "eta": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional estimated return time label."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last status update."
+        }
+      },
+      "required": ["maintenanceMode", "message", "updatedAt"]
     }
   },
   "firestore": {
@@ -304,6 +331,10 @@
     "/user_requests/{requestId}": {
       "schema": { "$ref": "#/entities/UserRequest" },
       "description": "Private QP and feature requests submitted by signed-in users and triaged by the developer admin."
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/AppConfigStatus" },
+      "description": "Publicly readable app status config (status doc); writable exclusively by the verified developer admin."
     }
   }
 }

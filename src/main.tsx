@@ -19,9 +19,22 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         pwaUpdateController.notifyNeedReload();
       },
       onRegisteredSW(_swUrl, registration) {
-        if (registration?.waiting) {
+        if (!registration) return;
+        if (registration.waiting) {
           pwaUpdateController.notifyWaitingOnLaunch();
         }
+        const checkUpdate = () => {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+          void registration.update().catch(() => {
+            // Ignore transient network errors when checking for SW updates
+          });
+        };
+        window.addEventListener('online', checkUpdate);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            checkUpdate();
+          }
+        });
       },
     });
     pwaUpdateController.setUpdateServiceWorker(() => updateSW(true));

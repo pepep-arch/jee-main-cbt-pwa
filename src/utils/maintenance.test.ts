@@ -1,0 +1,216 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_MAINTENANCE_MESSAGE,
+  MAINTENANCE_ETA_MAX_LENGTH,
+  MAINTENANCE_MESSAGE_MAX_LENGTH,
+  MAINTENANCE_STORAGE_KEY,
+  OFFLINE_MAINTENANCE_MESSAGE,
+  buildMaintenanceWritePayload,
+  evaluateMaintenanceGate,
+  isEnvMaintenanceOverride,
+  normalizeMaintenanceStatus,
+  readCachedMaintenanceStatus,
+  writeCachedMaintenanceStatus,
+  type MaintenanceStatus,
+} from './maintenanceLogic';
+
+function createMemoryStorage() {
+  const store = new Map<string, string>();
+  return {
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+    dump() {
+      return store;
+    },
+  };
+}
+
+test('isEnvMaintenanceOverride strictly recognizes true values only', () => {
+  assert.equal(isEnvMaintenanceOverride('true'), true);
+  assert.equal(isEnvMaintenanceOverride(' TRUE '), true);
+  assert.equal(isEnvMaintenanceOverride(true), true);
+  assert.equal(isEnvMaintenanceOverride('false'), false);
+  assert.equal(isEnvMaintenanceOverride('1'), false);
+  assert.equal(isEnvMaintenanceOverride(''), false);
+  assert.equal(isEnvMaintenanceOverride(undefined), false);
+});
+
+test('normalizeMaintenanceStatus and buildMaintenanceWritePayload enforce schema bounds', () => {
+  const longMessage = 'x'.repeat(MAINTENANCE_MESSAGE_MAX_LENGTH + 40);
+  const longEta = 'y'.repeat(MAINTENANCE_ETA_MAX_LENGTH + 20);
+
+  const normalized = normalizeMaintenanceStatus(
+    { maintenanceMode: true, message: longMessage, eta: longEta, verifiedAt: 12345 },
+    999
+  );
+  assert.equal(normalized.maintenanceMode, true);
+  assert.equal(normalized.message.length, MAINTENANCE_MESSAGE_MAX_LENGTH);
+  assert.equal(normalized.eta?.length, MAINTENANCE_ETA_MAX_LENGTH);
+  assert.equal(normalized.verifiedAt, 12345);
+
+  const blankPayload = buildMaintenanceWritePayload({
+    maintenanceMode: false,
+    message: '   ',
+    eta: '   ',
+  });
+  assert.equal(blankPayload.maintenanceMode, false);
+  assert.equal(blankPayload.message, DEFAULT_MAINTENANCE_MESSAGE);
+  assert.equal('eta' in blankPayload, false);
+});
+
+test('localStorage cache round-trips status under jee_cbt_maintenance_status', () => {
+  const storage = createMemoryStorage();
+  assert.equal(readCachedMaintenanceStatus(storage), null);
+
+  const sample: MaintenanceStatus = {
+    maintenanceMode: true,
+    message: 'Database upgrade in progress.',
+    eta: '10:00 PM IST',
+    verifiedAt: 1700000000000,
+  };
+  writeCachedMaintenanceStatus(sample, storage);
+
+  const raw = storage.getItem(MAINTENANCE_STORAGE_KEY);
+  assert.ok(raw);
+  const restored = readCachedMaintenanceStatus(storage);
+  assert.deepEqual(restored, sample);
+
+  // Corrupt JSON fails closed as null
+  storage.setItem(MAINTENANCE_STORAGE_KEY, '{not-json');
+  assert.equal(readCachedMaintenanceStatus(storage), null);
+});
+
+test('evaluateMaintenanceGate always allows verified Developer Admin online and offline', () => {
+  const onStatus: MaintenanceStatus = {
+    maintenanceMode: true,
+    message: 'Custom down message',
+    eta: 'Back in 30 mins',
+    verifiedAt: 100,
+  };
+
+  const onlineBypass = evaluateMaintenanceGate({
+    isAdminSignedIn: true,
+    envOverride: true,
+    checkingInitial: false,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: onStatus,
+    cachedStatus: onStatus,
+  });
+  assert.equal(onlineBypass.access, 'allow');
+  assert.equal(onlineBypass.isMaintenanceOn, true);
+  assert.equal(onlineBypass.reason, 'admin_bypass');
+
+  const offlineBypass = evaluateMaintenanceGate({
+    isAdminSignedIn: true,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: false,
+    liveVerifiedThisSession: false,
+    liveStatus: null,
+    cachedStatus: onStatus,
+  });
+  assert.equal(offlineBypass.access, 'allow');
+  assert.equal(offlineBypass.isMaintenanceOn, true);
+  assert.equal(offlineBypass.reason, 'admin_bypass');
+});
+
+test('evaluateMaintenanceGate blocks non-admins on env override, live ON, cached ON, and offline unverified', () => {
+  const offStatus: MaintenanceStatus = {
+    maintenanceMode: false,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    verifiedAt: 200,
+  };
+  const onStatus: MaintenanceStatus = {
+    maintenanceMode: true,
+    message: 'Scheduled shift update',
+    eta: '11:30 PM IST',
+    verifiedAt: 300,
+  };
+
+  // Build-time env override blocks immediately even while checking initial
+  const envBlocked = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: true,
+    checkingInitial: true,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: offStatus,
+    cachedStatus: offStatus,
+  });
+  assert.equal(envBlocked.access, 'block');
+  assert.equal(envBlocked.reason, 'maintenance');
+
+  // Initial in-flight check holds loading screen so main app never flashes
+  const initialLoading = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: true,
+    isOnline: true,
+    liveVerifiedThisSession: false,
+    liveStatus: null,
+    cachedStatus: offStatus,
+  });
+  assert.equal(initialLoading.access, 'loading');
+
+  // Live server ON blocks with custom message + ETA
+  const liveBlocked = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: onStatus,
+    cachedStatus: offStatus,
+  });
+  assert.equal(liveBlocked.access, 'block');
+  assert.equal(liveBlocked.reason, 'maintenance');
+  assert.equal(liveBlocked.displayMessage, 'Scheduled shift update');
+  assert.equal(liveBlocked.displayEta, '11:30 PM IST');
+
+  // Cached ON without live verification blocks
+  const cachedOnBlocked = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: false,
+    liveVerifiedThisSession: false,
+    liveStatus: null,
+    cachedStatus: onStatus,
+  });
+  assert.equal(cachedOnBlocked.access, 'block');
+  assert.equal(cachedOnBlocked.reason, 'maintenance');
+
+  // Offline / unverified even when cache says FALSE still blocks!
+  const offlineBlocked = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: false,
+    liveVerifiedThisSession: false,
+    liveStatus: null,
+    cachedStatus: offStatus,
+  });
+  assert.equal(offlineBlocked.access, 'block');
+  assert.equal(offlineBlocked.reason, 'offline_unverified');
+  assert.equal(offlineBlocked.displayMessage, OFFLINE_MAINTENANCE_MESSAGE);
+
+  // Live server confirmed FALSE allows normal online use
+  const allowed = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: offStatus,
+    cachedStatus: onStatus,
+  });
+  assert.equal(allowed.access, 'allow');
+  assert.equal(allowed.isMaintenanceOn, false);
+  assert.equal(allowed.reason, 'none');
+});

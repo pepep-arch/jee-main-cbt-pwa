@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { AlertTriangle, Loader2 } from 'lucide-react';
 import { auth } from './firebase';
 import type {
   AttemptErrorTag,
@@ -96,6 +97,16 @@ import {
 } from './utils/cloudSync';
 import { isAdminEmail } from './utils/adminConfig';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
+  evaluateMaintenanceGate,
+  fetchLiveMaintenanceStatus,
+  getEnvMaintenanceMode,
+  readCachedMaintenanceStatus,
+  setMaintenanceStatus,
+  subscribeMaintenanceStatus,
+  type MaintenanceStatus,
+} from './utils/maintenance';
+import {
   type ResultExportOptions,
   buildPartialSubjectPaper,
   buildResultExportPayload,
@@ -143,6 +154,8 @@ import { OfflineAttemptReview } from './components/OfflineAttemptReview';
 import { BugReportModal } from './components/BugReportModal';
 import type { ImportActionResult } from './components/ImportFilesModal';
 import { OpeningSplashDemo } from './components/OpeningSplashDemo';
+import { MaintenanceScreen } from './components/MaintenanceScreen';
+import { JeeLogoMark } from './components/AppBrand';
 import { consumeOverlayPopstate } from './utils/historyNav';
 import { pwaUpdateController } from './utils/pwaUpdate';
 
@@ -193,7 +206,20 @@ export default function App() {
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [syncingCloud, setSyncingCloud] = useState(false);
+  const maintenanceEnvOverride = getEnvMaintenanceMode();
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [cachedMaintenanceStatus, setCachedMaintenanceStatus] = useState<MaintenanceStatus | null>(
+    () => readCachedMaintenanceStatus()
+  );
+  const [liveMaintenanceStatus, setLiveMaintenanceStatus] = useState<MaintenanceStatus | null>(null);
+  const [liveVerifiedThisSession, setLiveVerifiedThisSession] = useState(false);
+  const [maintenanceChecking, setMaintenanceChecking] = useState(true);
+  const [maintenanceRefreshing, setMaintenanceRefreshing] = useState(false);
+  const [turningOffMaintenance, setTurningOffMaintenance] = useState(false);
   const [publicPapers, setPublicPapers] = useState<PublicPaperEntry[]>([]);
   const [loadingPublicPaperId, setLoadingPublicPaperId] = useState<string | null>(null);
   const [staticPyqCatalog, setStaticPyqCatalog] = useState<PyqCatalogEntry[]>([]);
@@ -627,6 +653,7 @@ export default function App() {
         oversizedWarnedKeysRef.current.clear();
       }
       setAuthUser(user);
+      setAuthReady(true);
       if (user) {
         const existingOwner = getLocalDataOwner();
         if (resolveAccountDataIsolation(existingOwner, user.uid) === 'conflict' && existingOwner) {
@@ -682,6 +709,127 @@ export default function App() {
   const isAdminSignedIn = Boolean(
     authUser && isAdminEmail(authUser.email) && authUser.emailVerified
   );
+
+  // Live server Maintenance Mode check + real-time listener + online/offline/visibility re-checks
+  const checkLiveMaintenance = useCallback(async (opts?: { showRefreshing?: boolean }) => {
+    if (opts?.showRefreshing) setMaintenanceRefreshing(true);
+    try {
+      const result = await fetchLiveMaintenanceStatus();
+      if (result.verified && result.status) {
+        setLiveMaintenanceStatus(result.status);
+        setCachedMaintenanceStatus(result.status);
+        setLiveVerifiedThisSession(true);
+      } else if (result.status) {
+        setCachedMaintenanceStatus(result.status);
+      }
+    } finally {
+      setMaintenanceChecking(false);
+      if (opts?.showRefreshing) setMaintenanceRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void checkLiveMaintenance();
+
+    const unsubscribe = subscribeMaintenanceStatus(
+      ({ status, fromCache }) => {
+        if (!active) return;
+        if (!fromCache) {
+          setLiveMaintenanceStatus(status);
+          setCachedMaintenanceStatus(status);
+          setLiveVerifiedThisSession(true);
+          setMaintenanceChecking(false);
+        } else if (status.maintenanceMode) {
+          setCachedMaintenanceStatus(status);
+        }
+      },
+      (err) => {
+        console.warn('Maintenance status listener warning:', err);
+      }
+    );
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      void checkLiveMaintenance();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      void checkLiveMaintenance();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkLiveMaintenance();
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      active = false;
+      unsubscribe();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [checkLiveMaintenance]);
+
+  const effectiveMaintenanceStatus: MaintenanceStatus = liveMaintenanceStatus ??
+    cachedMaintenanceStatus ?? {
+      maintenanceMode: maintenanceEnvOverride,
+      message: DEFAULT_MAINTENANCE_MESSAGE,
+      verifiedAt: 0,
+    };
+
+  const maintenanceGate = evaluateMaintenanceGate({
+    isAdminSignedIn,
+    envOverride: maintenanceEnvOverride,
+    checkingInitial: maintenanceChecking,
+    isOnline,
+    liveVerifiedThisSession,
+    liveStatus: liveMaintenanceStatus,
+    cachedStatus: cachedMaintenanceStatus,
+  });
+
+  const handleSaveMaintenanceStatus = useCallback(
+    async (params: { maintenanceMode: boolean; message: string; eta?: string }) => {
+      const updated = await setMaintenanceStatus(params);
+      setLiveMaintenanceStatus(updated);
+      setCachedMaintenanceStatus(updated);
+      setLiveVerifiedThisSession(true);
+      setFeedback({
+        type: 'success',
+        text: updated.maintenanceMode
+          ? 'Maintenance Mode enabled. Only you (Developer) can access the app.'
+          : 'Maintenance Mode disabled. App is now LIVE for everyone.',
+      });
+    },
+    []
+  );
+
+  const handleQuickTurnOffMaintenance = useCallback(async () => {
+    setTurningOffMaintenance(true);
+    try {
+      await handleSaveMaintenanceStatus({
+        maintenanceMode: false,
+        message: effectiveMaintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE,
+        eta: effectiveMaintenanceStatus.eta,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to turn off Maintenance Mode.',
+      });
+    } finally {
+      setTurningOffMaintenance(false);
+    }
+  }, [
+    effectiveMaintenanceStatus.eta,
+    effectiveMaintenanceStatus.message,
+    handleSaveMaintenanceStatus,
+  ]);
   useEffect(() => {
     let active = true;
     async function loadLiveCatalog() {
@@ -1260,6 +1408,14 @@ export default function App() {
     syncPausedForConflictRef.current = false;
     await syncWithFirebase(user, { storageMode: 'cloud' });
   }, [syncWithFirebase]);
+
+  const handleMaintenanceDevSignIn = useCallback(async () => {
+    try {
+      await handleGoogleSignIn();
+    } catch (err) {
+      throw new Error(friendlyAuthError(err));
+    }
+  }, [handleGoogleSignIn]);
 
   const handleCloudSignOut = useCallback(async () => {
     try {
@@ -2248,27 +2404,97 @@ export default function App() {
     setSplashDone(true);
   }, [updatePrefs]);
 
-  // Wait for IndexedDB hydration (inProgress check) before rendering OpeningSplashDemo so active exams NEVER flash splash!
-  if (loading) {
-    return <div className="min-h-screen bg-[#F4F7FC]" />;
+  // Wait for IndexedDB hydration, Firebase auth state, and initial live maintenance check
+  // before rendering the main app or splash (never flash the main app underneath).
+  if (loading || !authReady || maintenanceGate.access === 'loading') {
+    return (
+      <div className="min-h-screen bg-[#F5F4F0] flex flex-col items-center justify-center gap-4 px-4">
+        <JeeLogoMark size="md" />
+        <div className="flex items-center gap-2 text-xs font-medium text-[#64748B]">
+          <Loader2 className="h-4 w-4 animate-spin text-[#4F46E5]" aria-hidden="true" />
+          <span>Checking status…</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Block all non-admin users when Maintenance Mode is ON or offline/unverified
+  if (maintenanceGate.access === 'block') {
+    return (
+      <MaintenanceScreen
+        message={maintenanceGate.displayMessage}
+        eta={maintenanceGate.displayEta}
+        isOfflineUnverified={maintenanceGate.reason === 'offline_unverified'}
+        checking={maintenanceRefreshing}
+        signedInEmail={authUser?.email ?? null}
+        isNonAdminSignedIn={Boolean(authUser && !isAdminSignedIn)}
+        onRefreshStatus={() => checkLiveMaintenance({ showRefreshing: true })}
+        onDeveloperSignIn={handleMaintenanceDevSignIn}
+        onSignOut={handleCloudSignOut}
+      />
+    );
   }
 
   // Opening Animation + First-Time Interactive Entry Demo (STRICTLY skipped during active/in-progress exam!)
   const isExamActive = view.name === 'exam' || inProgress !== null;
   if (!splashDone && !isExamActive) {
     return (
-      <OpeningSplashDemo
-        showSplashFirst={true}
-        showEntryDemo={!userPrefs.hasCompletedOnboarding}
-        initialStorageMode={userPrefs.storageMode}
-        onComplete={handleSplashComplete}
-        onSkip={handleSkipDemo}
-      />
+      <>
+        {isAdminSignedIn && maintenanceGate.isMaintenanceOn && (
+          <div
+            role="status"
+            className="sticky top-0 z-[95] flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#92400E]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" aria-hidden="true" />
+              <span>Maintenance Mode is ON — Only you (Developer) can access the app</span>
+            </span>
+            {!maintenanceEnvOverride && (
+              <button
+                type="button"
+                disabled={turningOffMaintenance}
+                onClick={() => void handleQuickTurnOffMaintenance()}
+                className="inline-flex items-center gap-1 rounded-full bg-[#92400E] px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors hover:bg-[#78350F] disabled:opacity-60"
+              >
+                {turningOffMaintenance ? 'Turning Off…' : 'Turn Off'}
+              </button>
+            )}
+          </div>
+        )}
+        <OpeningSplashDemo
+          showSplashFirst={true}
+          showEntryDemo={!userPrefs.hasCompletedOnboarding}
+          initialStorageMode={userPrefs.storageMode}
+          onComplete={handleSplashComplete}
+          onSkip={handleSkipDemo}
+        />
+      </>
     );
   }
 
   return (
     <>
+      {isAdminSignedIn && maintenanceGate.isMaintenanceOn && (
+        <div
+          role="status"
+          className="sticky top-0 z-[95] flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-[#F59E0B]/40 bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#92400E]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" aria-hidden="true" />
+            <span>Maintenance Mode is ON — Only you (Developer) can access the app</span>
+          </span>
+          {!maintenanceEnvOverride && (
+            <button
+              type="button"
+              disabled={turningOffMaintenance}
+              onClick={() => void handleQuickTurnOffMaintenance()}
+              className="inline-flex items-center gap-1 rounded-full bg-[#92400E] px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors hover:bg-[#78350F] disabled:opacity-60"
+            >
+              {turningOffMaintenance ? 'Turning Off…' : 'Turn Off'}
+            </button>
+          )}
+        </div>
+      )}
       {view.name === 'dashboard' && (
         <Dashboard
           papers={papers}
@@ -2314,6 +2540,9 @@ export default function App() {
           onRefreshUserRequests={refreshUserRequests}
           onUpdateUserRequestStatus={handleUpdateUserRequestStatus}
           onDeleteUserRequest={handleDeleteUserRequest}
+          maintenanceStatus={effectiveMaintenanceStatus}
+          maintenanceEnvOverride={maintenanceEnvOverride}
+          onSaveMaintenanceStatus={handleSaveMaintenanceStatus}
           onStartPaper={handleStartPaperInstructions}
           onStartPublicPaper={(entry) => void handleStartPublicPaper(entry)}
           onStartPyqEntry={(entry) => void handleStartPyqEntry(entry)}

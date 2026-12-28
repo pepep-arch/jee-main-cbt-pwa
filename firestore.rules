@@ -277,6 +277,24 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    function isValidAppConfigStatus(data) {
+      return data.keys().hasAll(['maintenanceMode', 'message', 'updatedAt'])
+        && data.keys().hasOnly(['maintenanceMode', 'message', 'eta', 'updatedAt'])
+        && data.maintenanceMode is bool
+        && data.message is string && data.message.size() <= 500
+        && (!('eta' in data) || (data.eta is string && data.eta.size() <= 120))
+        && data.updatedAt == request.time;
+    }
+
+    // Publicly readable app status config (Maintenance Mode); admin-only writes
+    match /app_config/{docId} {
+      allow read: if true;
+      allow create, update: if docId == 'status'
+        && isAdmin()
+        && isValidAppConfigStatus(incoming());
+      allow delete: if false;
+    }
+
     // Publicly readable official PYQ catalog; admin-only writes
     match /public_pyqs/{pyqId} {
       allow read: if true;

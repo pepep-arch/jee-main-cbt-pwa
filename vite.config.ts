@@ -28,7 +28,7 @@ export default defineConfig(({ command }) => {
       tailwindcss(),
       VitePWA({
         disable: command === 'serve',
-        registerType: 'prompt',
+        registerType: 'autoUpdate',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -121,7 +121,7 @@ export default defineConfig(({ command }) => {
         workbox: {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
-          skipWaiting: false,
+          skipWaiting: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           globIgnores: ['**/googlea38518705a27d11b.html'],

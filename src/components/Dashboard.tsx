@@ -119,6 +119,7 @@ import { ProfileView } from './ProfileView';
 import { SubjectAnalysisView } from './SubjectAnalysisView';
 import { SyllabusTracker } from './SyllabusTracker';
 import { TestsView, type TestsSubView } from './TestsView';
+import type { MaintenanceStatus } from '../utils/maintenance';
 
 interface DashboardProps {
   papers: TestPaper[];
@@ -194,6 +195,13 @@ interface DashboardProps {
     adminNote?: string;
   }) => Promise<void>;
   onDeleteUserRequest: (requestId: string) => Promise<void>;
+  maintenanceStatus?: MaintenanceStatus;
+  maintenanceEnvOverride?: boolean;
+  onSaveMaintenanceStatus?: (params: {
+    maintenanceMode: boolean;
+    message: string;
+    eta?: string;
+  }) => Promise<void>;
   onStartPaper: (paper: TestPaper) => void;
   onStartPublicPaper: (entry: PublicPaperEntry) => void;
   onStartPyqEntry?: (entry: PyqCatalogEntry) => void;
@@ -276,6 +284,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onRefreshUserRequests,
   onUpdateUserRequestStatus,
   onDeleteUserRequest,
+  maintenanceStatus,
+  maintenanceEnvOverride,
+  onSaveMaintenanceStatus,
   onStartPaper,
   onStartPublicPaper,
   onStartPyqEntry,
@@ -2453,6 +2464,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onRefreshUserRequests={onRefreshUserRequests}
               onUpdateUserRequestStatus={onUpdateUserRequestStatus}
               onDeleteUserRequest={onDeleteUserRequest}
+              maintenanceStatus={maintenanceStatus}
+              maintenanceEnvOverride={maintenanceEnvOverride}
+              onSaveMaintenanceStatus={onSaveMaintenanceStatus}
             />
           ))}
       </main>
