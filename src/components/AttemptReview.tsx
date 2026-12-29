@@ -129,6 +129,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   const folderCounts = useMemo(() => buildFolderCountByMetaId(customFolders), [customFolders]);
 
   const [activeView, setActiveView] = useState<'scorecard' | 'analysis'>('scorecard');
+  const [isDesktopTable, setIsDesktopTable] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopTable(e.matches);
+    setIsDesktopTable(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
   const [focusLogExpanded, setFocusLogExpanded] = useState(attempt.focusExitCount > 0);
   const [breakdownTab, setBreakdownTab] = useState<'chapters' | 'topics' | 'sections'>('chapters');
   const [subjectFilter, setSubjectFilter] = useState<'All' | SubjectName>('All');
@@ -623,27 +640,33 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     questionId: lastExpandedQuestion?.questionId,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap lg:px-3"
+                aria-label="Report Bug"
+                title="Report Bug"
               >
-                <Bug className="h-3.5 w-3.5 text-[#1E3A8A]" />
-                Report Bug
+                <Bug className="h-3.5 w-3.5 text-[#1E3A8A]" aria-hidden="true" />
+                <span className="hidden lg:inline">Report Bug</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => analysisInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+              aria-label="Import Analysis"
+              title="Import Analysis"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap lg:px-3"
             >
-              <FileUp className="h-3.5 w-3.5" />
-              Import Analysis
+              <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">Import Analysis</span>
             </button>
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-100 whitespace-nowrap"
+              aria-label="Share PNG"
+              title="Share PNG"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-100 whitespace-nowrap lg:px-3"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              Share PNG
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Share PNG</span>
             </button>
             <button
               type="button"
@@ -662,21 +685,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   setExportingPdf(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap"
+              aria-label={exportingPdf ? 'Exporting PDF' : 'Export PDF'}
+              title={exportingPdf ? 'Exporting PDF' : 'Export PDF'}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap lg:px-3"
             >
               {exportingPdf ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <FileText className="h-3.5 w-3.5" />
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {exportingPdf ? 'Exporting...' : 'Export PDF'}
+              <span className="hidden sm:inline">{exportingPdf ? 'Exporting...' : 'Export PDF'}</span>
             </button>
             <button
               type="button"
               onClick={() => setExportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap lg:px-3.5"
             >
-              <FileDown className="h-3.5 w-3.5" />
+              <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
               Export Result
             </button>
           </div>
@@ -1081,7 +1106,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </span>
               </div>
 
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
                   <p className="text-[11px] font-semibold text-slate-500">
                     Answer Switches (R→W vs W→R)
@@ -1417,7 +1442,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   <p className="mt-0.5 text-[11px] text-slate-500">Per focused question</p>
                 </div>
 
-                <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-1">
+                <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2 lg:col-span-1">
                   <p className="text-[11px] font-semibold text-slate-500">Slowest Question</p>
                   <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
                     {timewiseSummary.slowestQuestion
@@ -1663,8 +1688,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 </div>
               )}
 
-              {/* Mobile Stacked Cards */}
-              <div className="mt-4 space-y-3 md:hidden">
+              {/* Mobile & Tablet Stacked Cards (mounted only below 1024px) */}
+              {!isDesktopTable ? (
+              <div className="mt-4 space-y-3">
                 {filteredTelemetry.length === 0 ? (
                   <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
                     {statusFilter === 'starred'
@@ -1797,9 +1823,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   );
                 })}
               </div>
-
-              {/* Desktop Table */}
-              <div className="mt-4 hidden w-full max-w-full overflow-x-auto -mx-1 px-1 md:block">
+              ) : (
+              /* Desktop Table (mounted only at >= 1024px) */
+              <div className="mt-4 w-full max-w-full overflow-x-auto -mx-1 px-1">
                 <table className="w-full min-w-[700px] border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
@@ -1945,6 +1971,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   </tbody>
                 </table>
               </div>
+              )}
             </section>
           </div>
         ) : (

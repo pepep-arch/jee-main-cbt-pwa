@@ -7,15 +7,19 @@ interface PaletteSymbolProps {
   isCurrent?: boolean;
   size?: 'sm' | 'md';
   onClick?: () => void;
+  selectIndex?: number;
+  onSelectIndex?: (index: number) => void;
   ariaLabel?: string;
 }
 
-export const PaletteSymbol: React.FC<PaletteSymbolProps> = ({
+export const PaletteSymbol: React.FC<PaletteSymbolProps> = React.memo(({
   status,
   label,
   isCurrent = false,
   size = 'md',
   onClick,
+  selectIndex,
+  onSelectIndex,
   ariaLabel,
 }) => {
   const dimensions = size === 'sm' ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-sm';
@@ -57,11 +61,19 @@ export const PaletteSymbol: React.FC<PaletteSymbolProps> = ({
       />
     ) : null;
 
-  if (onClick) {
+  const isInteractive = Boolean(onClick || (onSelectIndex && selectIndex !== undefined));
+  if (isInteractive) {
+    const handlePress = () => {
+      if (onSelectIndex && selectIndex !== undefined) {
+        onSelectIndex(selectIndex);
+      } else {
+        onClick?.();
+      }
+    };
     return (
       <button
         type="button"
-        onClick={onClick}
+        onClick={handlePress}
         aria-label={ariaLabel || `Question ${label}`}
         aria-current={isCurrent ? 'step' : undefined}
         className={`${baseClass} cursor-pointer hover:brightness-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-1`}
@@ -78,4 +90,4 @@ export const PaletteSymbol: React.FC<PaletteSymbolProps> = ({
       {dot}
     </span>
   );
-};
+});

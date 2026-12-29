@@ -60,3 +60,10 @@ export function handleFirestoreError(
   }
   throw wrapped;
 }
+
+export {
+  friendlyFirestoreError,
+  getFirestoreErrorCode,
+  isPermissionDeniedOrNotFound,
+} from './utils/firestoreErrors';
+

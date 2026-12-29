@@ -43,6 +43,7 @@ import {
   MAINTENANCE_MESSAGE_MAX_LENGTH,
   type MaintenanceStatus,
 } from '../utils/maintenance';
+import { friendlyFirestoreError } from '../utils/firestoreErrors';
 
 type BulkItemStatus = 'ready' | 'uploading' | 'published' | 'error';
 
@@ -386,10 +387,14 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
       const parsed = JSON.parse(rawMsg) as { error?: string; operationType?: string; path?: string };
       if (parsed && typeof parsed === 'object' && typeof parsed.error === 'string') {
         const opCtx = parsed.operationType && parsed.path ? ` (${parsed.operationType} ${parsed.path})` : '';
-        return `${parsed.error}${opCtx}`;
+        return `${friendlyFirestoreError(new Error(parsed.error))}${opCtx}`;
       }
     } catch {
       // Not a JSON-wrapped FirestoreErrorInfo
+    }
+    const friendly = friendlyFirestoreError(err);
+    if (friendly !== rawMsg.trim()) {
+      return code ? `${friendly} [${code}]` : friendly;
     }
     if (code && !rawMsg.toLowerCase().includes(code.toLowerCase())) {
       return `[${code}] ${rawMsg}`;

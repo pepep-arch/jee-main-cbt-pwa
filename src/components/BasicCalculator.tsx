@@ -345,7 +345,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
             <button
               type="button"
               onClick={handleClear}
-              className="rounded-lg border border-red-200 bg-red-50 py-1.5 text-xs font-bold text-[#DC2626] transition-colors hover:bg-red-100 md:py-2"
+              className="rounded-lg border border-red-200 bg-red-50 min-h-[42px] md:min-h-[44px] py-1.5 text-xs font-bold text-[#DC2626] transition-colors hover:bg-red-100 md:py-2"
             >
               C
             </button>
@@ -353,14 +353,14 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={handleBackspace}
               aria-label="Backspace"
-              className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 py-1.5 text-slate-700 transition-colors hover:bg-slate-200 md:py-2"
+              className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 min-h-[42px] md:min-h-[44px] py-1.5 text-slate-700 transition-colors hover:bg-slate-200 md:py-2"
             >
               <Delete className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={handlePercent}
-              className="rounded-lg border border-slate-200 bg-slate-100 py-1.5 text-slate-700 transition-colors hover:bg-slate-200 md:py-2"
+              className="rounded-lg border border-slate-200 bg-slate-100 min-h-[42px] md:min-h-[44px] py-1.5 text-slate-700 transition-colors hover:bg-slate-200 md:py-2"
             >
               %
             </button>
@@ -368,7 +368,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={() => handleOperator('÷')}
               aria-label="Divide"
-              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+              className={`rounded-lg border min-h-[42px] md:min-h-[44px] py-1.5 transition-colors md:py-2 ${
                 calcState.pendingOperator === '÷' && calcState.waitingForOperand
                   ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
                   : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
@@ -382,7 +382,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
                 key={d}
                 type="button"
                 onClick={() => handleDigit(d)}
-                className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+                className="rounded-lg border border-slate-200 bg-white min-h-[42px] md:min-h-[44px] py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
               >
                 {d}
               </button>
@@ -391,7 +391,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={() => handleOperator('×')}
               aria-label="Multiply"
-              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+              className={`rounded-lg border min-h-[42px] md:min-h-[44px] py-1.5 transition-colors md:py-2 ${
                 calcState.pendingOperator === '×' && calcState.waitingForOperand
                   ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
                   : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
@@ -405,7 +405,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
                 key={d}
                 type="button"
                 onClick={() => handleDigit(d)}
-                className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+                className="rounded-lg border border-slate-200 bg-white min-h-[42px] md:min-h-[44px] py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
               >
                 {d}
               </button>
@@ -414,7 +414,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={() => handleOperator('-')}
               aria-label="Subtract"
-              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+              className={`rounded-lg border min-h-[42px] md:min-h-[44px] py-1.5 transition-colors md:py-2 ${
                 calcState.pendingOperator === '-' && calcState.waitingForOperand
                   ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
                   : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
@@ -428,7 +428,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
                 key={d}
                 type="button"
                 onClick={() => handleDigit(d)}
-                className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+                className="rounded-lg border border-slate-200 bg-white min-h-[42px] md:min-h-[44px] py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
               >
                 {d}
               </button>
@@ -437,7 +437,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={() => handleOperator('+')}
               aria-label="Add"
-              className={`rounded-lg border py-1.5 transition-colors md:py-2 ${
+              className={`rounded-lg border min-h-[42px] md:min-h-[44px] py-1.5 transition-colors md:py-2 ${
                 calcState.pendingOperator === '+' && calcState.waitingForOperand
                   ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
                   : 'border-blue-200 bg-blue-50 text-[#1E3A8A] hover:bg-blue-100'
@@ -450,21 +450,21 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={handleToggleSign}
               aria-label="Toggle positive or negative sign"
-              className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-700 transition-colors hover:bg-slate-50 md:py-2"
+              className="rounded-lg border border-slate-200 bg-white min-h-[42px] md:min-h-[44px] py-1.5 text-slate-700 transition-colors hover:bg-slate-50 md:py-2"
             >
               ±
             </button>
             <button
               type="button"
               onClick={() => handleDigit('0')}
-              className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+              className="rounded-lg border border-slate-200 bg-white min-h-[42px] md:min-h-[44px] py-1.5 text-slate-900 tabular-nums transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
             >
               0
             </button>
             <button
               type="button"
               onClick={handleDecimal}
-              className="rounded-lg border border-slate-200 bg-white py-1.5 text-slate-900 transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
+              className="rounded-lg border border-slate-200 bg-white min-h-[42px] md:min-h-[44px] py-1.5 text-slate-900 transition-colors hover:bg-slate-50 active:bg-slate-100 md:py-2"
             >
               .
             </button>
@@ -472,7 +472,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
               type="button"
               onClick={handleEquals}
               aria-label="Equals"
-              className="rounded-lg bg-[#1E3A8A] py-1.5 text-white transition-colors hover:bg-[#172D6E] active:bg-[#13255B] md:py-2"
+              className="rounded-lg bg-[#1E3A8A] min-h-[42px] md:min-h-[44px] py-1.5 text-white transition-colors hover:bg-[#172D6E] active:bg-[#13255B] md:py-2"
             >
               =
             </button>

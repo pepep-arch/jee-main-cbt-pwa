@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
@@ -61,7 +61,9 @@ import {
   OFFLINE_ANALYSIS_FORMAT_TEMPLATE,
   TEST_IMPORT_FORMAT_TEMPLATE,
 } from '../utils/jsonTemplates';
-import { DeveloperAdminPanel } from './DeveloperAdminPanel';
+const DeveloperAdminPanel = lazy(() =>
+  import('./DeveloperAdminPanel').then((m) => ({ default: m.DeveloperAdminPanel }))
+);
 import { DEFAULT_MAINTENANCE_MESSAGE, type MaintenanceStatus } from '../utils/maintenance';
 
 interface ProfileViewProps {
@@ -450,7 +452,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const activeTimerMode: TimerMode = prefs.defaultTimerMode ?? 'default';
 
   return (
-    <div className="space-y-5 ui-fade-in">
+    <div className="mx-auto max-w-3xl space-y-5 ui-fade-in">
       {/* Screen Title Row (Notification bell lives in persistent top bar) */}
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
@@ -615,38 +617,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       {/* Private Developer Admin Panel (Strictly visible only to VITE_ADMIN_EMAIL) */}
       {isAdmin && authUser && (
-        <DeveloperAdminPanel
-          adminEmail={authUser.email ?? ''}
-          emailVerified={Boolean(authUser.emailVerified)}
-          publicPapers={publicPapers}
-          pyqCatalog={pyqCatalog}
-          notifications={notifications}
-          pyqCatalogIsLive={pyqCatalogIsLive}
-          notificationsAreLive={notificationsAreLive}
-          onResendVerification={onResendVerification}
-          onPublishPublicPaper={onPublishPublicPaper}
-          onTogglePublicPaperHidden={onTogglePublicPaperHidden}
-          onDeletePublicPaper={onDeletePublicPaper}
-          onDeletePyq={onDeletePyq}
-          onPublishNotification={onPublishNotification}
-          onDeleteNotification={onDeleteNotification}
-          userRequests={userRequests}
-          userRequestsLoading={userRequestsLoading}
-          onRefreshUserRequests={onRefreshUserRequests}
-          onUpdateUserRequestStatus={onUpdateUserRequestStatus}
-          onDeleteUserRequest={onDeleteUserRequest}
-          maintenanceStatus={
-            maintenanceStatus ?? {
-              maintenanceMode: false,
-              message: DEFAULT_MAINTENANCE_MESSAGE,
-              verifiedAt: 0,
+        <Suspense
+          fallback={
+            <div className="app-card rounded-3xl p-5 text-sm font-medium text-[#64748B]">
+              Loading Developer Admin Panel…
+            </div>
+          }
+        >
+          <DeveloperAdminPanel
+            adminEmail={authUser.email ?? ''}
+            emailVerified={Boolean(authUser.emailVerified)}
+            publicPapers={publicPapers}
+            pyqCatalog={pyqCatalog}
+            notifications={notifications}
+            pyqCatalogIsLive={pyqCatalogIsLive}
+            notificationsAreLive={notificationsAreLive}
+            onResendVerification={onResendVerification}
+            onPublishPublicPaper={onPublishPublicPaper}
+            onTogglePublicPaperHidden={onTogglePublicPaperHidden}
+            onDeletePublicPaper={onDeletePublicPaper}
+            onDeletePyq={onDeletePyq}
+            onPublishNotification={onPublishNotification}
+            onDeleteNotification={onDeleteNotification}
+            userRequests={userRequests}
+            userRequestsLoading={userRequestsLoading}
+            onRefreshUserRequests={onRefreshUserRequests}
+            onUpdateUserRequestStatus={onUpdateUserRequestStatus}
+            onDeleteUserRequest={onDeleteUserRequest}
+            maintenanceStatus={
+              maintenanceStatus ?? {
+                maintenanceMode: false,
+                message: DEFAULT_MAINTENANCE_MESSAGE,
+                verifiedAt: 0,
+              }
             }
-          }
-          maintenanceEnvOverride={maintenanceEnvOverride}
-          onSaveMaintenanceStatus={
-            onSaveMaintenanceStatus ?? (async () => {})
-          }
-        />
+            maintenanceEnvOverride={maintenanceEnvOverride}
+            onSaveMaintenanceStatus={
+              onSaveMaintenanceStatus ?? (async () => {})
+            }
+          />
+        </Suspense>
       )}
 
       {/* Group 1: Exam Experience (Inline Instant Controls) */}
@@ -1211,7 +1221,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             }}
           >
             <div
-              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-[0_-12px_40px_-8px_rgba(15,23,42,0.25)] sm:rounded-3xl"
+              className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-[0_-12px_40px_-8px_rgba(15,23,42,0.25)] sm:max-w-md sm:rounded-3xl"
               onClick={(e) => e.stopPropagation()}
             >
               {/* 1. Sticky Header */}

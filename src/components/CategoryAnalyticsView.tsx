@@ -249,7 +249,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
         {/* Category Switcher + Time Window */}
         <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div
-            className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-[#DCE5F2] bg-[#F8FAFC] p-1"
+            className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[#DCE5F2] bg-[#F8FAFC] p-1"
             role="tablist"
             aria-label="Filter full-test category"
           >
@@ -317,7 +317,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
       ) : (
         <>
           {/* 1. Core Score & Trend KPIs (Zero Percentile) */}
-          <section aria-label="Core score and trend metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <section aria-label="Core score and trend metrics" className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <div className="app-card rounded-3xl p-4">
               <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
                 <span>Tests Analyzed</span>
@@ -493,7 +493,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
             </div>
 
             {/* Compact side-by-side bar comparison */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
               {data.subjects.map((row) => {
                 const scorePct = row.avgScore !== null ? Math.max(0, Math.min(100, row.avgScore)) : 0;
                 const accPct = row.avgAccuracy !== null ? Math.max(0, Math.min(100, row.avgAccuracy)) : 0;
@@ -549,7 +549,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
             </div>
 
             <div className="overflow-x-auto -mx-2 px-2">
-              <table className="w-full min-w-[660px] text-left text-xs">
+              <table className="w-full min-w-[580px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
                     <th className="py-2 pr-3">Subject</th>
@@ -626,7 +626,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
                 for offline tests.
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                 <div className="rounded-2xl bg-[#F8FAFC] p-3.5 border border-[#EEF2F8]">
                   <p className="text-[11px] font-semibold text-[#64748B]">Avg Time / Q (Correct)</p>
                   <p className="mt-1 font-mono text-lg font-bold text-[#059669] tabular-nums">
@@ -809,7 +809,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
               <table className="w-full min-w-[760px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
-                    <th className="py-2 pr-2">
+                    <th className="sticky left-0 z-10 bg-[var(--bg-surface)] py-2 pr-2">
                       <button
                         type="button"
                         onClick={() => toggleSort('date')}
@@ -876,8 +876,8 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
                       rec.kind === 'cbt' ||
                       Boolean(rec.rawOffline?.questions && rec.rawOffline.questions.length > 0);
                     return (
-                      <tr key={rec.id} className="hover:bg-[#F8FAFC]/80">
-                        <td className="py-2.5 pr-2 text-[#64748B] whitespace-nowrap">
+                      <tr key={rec.id} className="group hover:bg-[#F8FAFC]/80">
+                        <td className="sticky left-0 bg-[var(--bg-surface)] py-2.5 pr-2 text-[#64748B] whitespace-nowrap group-hover:bg-[#F8FAFC]">
                           {formatShortDate(rec.dateMs)}
                         </td>
                         <td className="py-2.5 px-2 font-semibold text-[#0F172A] max-w-[220px] truncate">

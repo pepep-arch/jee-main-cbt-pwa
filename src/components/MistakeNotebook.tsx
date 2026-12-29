@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
@@ -78,6 +78,7 @@ interface MistakeNotebookProps {
   mistakeMeta: MistakeMeta[];
   offlineAnalyses?: OfflineTestAnalysis[];
   papers?: TestPaper[];
+  precomputedItems?: MistakeNotebookItem[];
   srsEnabled?: boolean;
   onToggleSrs?: (enabled: boolean) => void;
   srsDailyLimit?: SrsDailyLimit;
@@ -201,6 +202,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   mistakeMeta,
   offlineAnalyses = [],
   papers = [],
+  precomputedItems,
   srsEnabled = false,
   onToggleSrs,
   srsDailyLimit = 20,
@@ -257,6 +259,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [starFilter, setStarFilter] = useState<StarRatingFilter>('all');
   const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState<string>(initialSearch);
+  const deferredSearch = useDeferredValue(search);
   const [hideMastered, setHideMastered] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set());
@@ -267,6 +270,10 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   const [activeChapterTab, setActiveChapterTab] = useState<
     'all' | 'wrong' | 'left' | 'starred' | 'notes'
   >('all');
+  const [chapterVisibleCount, setChapterVisibleCount] = useState(25);
+  useEffect(() => {
+    setChapterVisibleCount(25);
+  }, [activeChapter?.subject, activeChapter?.chapter, activeChapterTab]);
   useBodyScrollLock(Boolean(activeChapter));
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({});
   const [editingRemarkIds, setEditingRemarkIds] = useState<Record<string, boolean>>({});
@@ -411,8 +418,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
   }, [dayTick, mistakeMeta, attempts.length, offlineAnalyses.length]);
 
   const allItems = useMemo(
-    () => buildMistakeNotebook(attempts, mistakeMeta, offlineAnalyses, papers),
-    [attempts, mistakeMeta, offlineAnalyses, papers]
+    () =>
+      precomputedItems ?? buildMistakeNotebook(attempts, mistakeMeta, offlineAnalyses, papers),
+    [precomputedItems, attempts, mistakeMeta, offlineAnalyses, papers]
   );
 
   const summary = useMemo(() => computeMistakeSummary(allItems, nowMs), [allItems, nowMs]);
@@ -520,7 +528,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
       srsScope: srsEnabled && viewMode === 'mistakes' && dueOnly ? srsScope : undefined,
       nowMs,
-      search,
+      search: deferredSearch,
       hideMastered: viewMode === 'mistakes' ? hideMastered : false,
     });
     for (const item of filteredForCounts) {
@@ -545,7 +553,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     dueOnly,
     srsScope,
     nowMs,
-    search,
+    deferredSearch,
     hideMastered,
     subjectOrder,
   ]);
@@ -573,7 +581,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       dueOnly: srsEnabled && viewMode === 'mistakes' && dueOnly,
       srsScope: srsEnabled && viewMode === 'mistakes' && dueOnly ? srsScope : undefined,
       nowMs,
-      search,
+      search: deferredSearch,
       hideMastered: viewMode === 'mistakes' ? hideMastered : false,
     });
     if (viewMode === 'marked') {
@@ -595,7 +603,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     dueOnly,
     srsScope,
     nowMs,
-    search,
+    deferredSearch,
     hideMastered,
   ]);
 
@@ -1603,7 +1611,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         )}
 
         {/* Status Pills & Search */}
-        <div className="flex flex-col gap-3 border-t border-[#EEF2F8] pt-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 border-t border-[#EEF2F8] pt-3 md:flex-row md:items-center md:justify-between">
           {viewMode === 'mistakes' ? (
             <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#EEF2F8] p-1">
               {(
@@ -1670,7 +1678,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 sm:w-56 sm:flex-initial">
+            <div className="relative flex-1 md:w-56 md:flex-initial">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]"
                 aria-hidden="true"
@@ -1681,7 +1689,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search chapter..."
                 aria-label="Search mistakes"
-                className="w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-base sm:text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-[#DCE5F2] bg-white py-1.5 pl-8 pr-2.5 text-base sm:text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
@@ -2123,7 +2131,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
           >
             {/* Sticky Chapter Header */}
             <header className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] pt-[var(--safe-top)]">
-              <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+              <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 py-3 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <button
                     type="button"
@@ -2177,7 +2185,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               </div>
 
               {/* Separated Tabs: All | Wrong | Left | Starred | Notes */}
-              <div className="mx-auto max-w-4xl px-4 pb-3 sm:px-6">
+              <div className="mx-auto max-w-5xl pb-3 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
                 <div
                   role="tablist"
                   aria-label="Filter questions in this chapter"
@@ -2228,8 +2236,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             </header>
 
             {/* Scrollable Question List */}
-            <div className="exam-scroll-container flex-1 overflow-y-auto px-4 py-4 pb-[calc(2rem+var(--safe-bottom))] sm:px-6">
-              <div className="mx-auto max-w-4xl space-y-3">
+            <div className="exam-scroll-container flex-1 overflow-y-auto py-4 pb-[calc(2rem+var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
+              <div className="mx-auto max-w-5xl space-y-3">
                 {(() => {
                   const list =
                     activeChapterTab === 'wrong'
@@ -2255,9 +2263,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                     );
                   }
 
+                  const visibleList = list.slice(0, chapterVisibleCount);
+                  const remainingCount = list.length - visibleList.length;
+
                   return (
+                    <>
                     <div className="app-card divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl">
-                      {list.map((item) => {
+                      {visibleList.map((item) => {
                             const isExpanded = expandedId === item.metaId;
                             const dueText = srsEnabled ? formatDueLabel(item, nowMs) : null;
                             const draftVal =
@@ -2654,6 +2666,18 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                             );
                       })}
                     </div>
+                    {remainingCount > 0 && (
+                      <div className="flex justify-center pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setChapterVisibleCount((c) => c + 25)}
+                          className="min-h-[42px] rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 py-2 text-xs font-bold text-[var(--accent-indigo)] hover:bg-[var(--bg-surface-muted)]"
+                        >
+                          Show {Math.min(25, remainingCount)} more ({remainingCount} remaining)
+                        </button>
+                      </div>
+                    )}
+                    </>
                   );
                 })()}
               </div>
@@ -3077,7 +3101,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             onClick={() => setMiniOpen(false)}
           >
             <div
-              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+              className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-md sm:rounded-3xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#EEF2F8] px-5 pt-4 pb-3">
@@ -3250,7 +3274,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             onClick={() => setSrsIntroOpen(false)}
           >
             <div
-              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+              className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-md sm:rounded-3xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#EEF2F8] px-5 pt-5 pb-3.5">
@@ -3405,7 +3429,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
             onClick={() => setSrsScopeModalOpen(false)}
           >
             <div
-              className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+              className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-md sm:rounded-3xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="shrink-0 flex items-start justify-between gap-3 border-b border-[#EEF2F8] px-5 pt-5 pb-3.5">

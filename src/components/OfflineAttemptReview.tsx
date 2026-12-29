@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -80,6 +80,10 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'starred' | QuestionResultStatus>('All');
   const [starFilter, setStarFilter] = useState<StarRatingFilter>('all');
+  const [visibleCount, setVisibleCount] = useState(25);
+  useEffect(() => {
+    setVisibleCount(25);
+  }, [subjectFilter, statusFilter, starFilter, offline.id]);
   const [expandedSolutionIds, setExpandedSolutionIds] = useState<Set<string>>(new Set());
   const [folderSheetItem, setFolderSheetItem] = useState<CustomFolderItem | null>(null);
   const canUseFolders = Boolean(onCreateCustomFolder && onSaveQuestionToFolders);
@@ -558,7 +562,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {filteredQuestions.map((oq, idx) => {
+              {filteredQuestions.slice(0, visibleCount).map((oq, idx) => {
                 const qNo = oq.qNo ?? idx + 1;
                 const metaId = getQuestionMetaId(oq);
                 const cardKey = metaId;
@@ -801,6 +805,18 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                   </LongPressQuestionCard>
                 );
               })}
+              {filteredQuestions.length > visibleCount && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 25)}
+                    className="min-h-[42px] rounded-full border border-slate-300 bg-white px-5 py-2 text-xs font-bold text-[#1E3A8A] hover:bg-slate-50"
+                  >
+                    Show {Math.min(25, filteredQuestions.length - visibleCount)} more (
+                    {filteredQuestions.length - visibleCount} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>

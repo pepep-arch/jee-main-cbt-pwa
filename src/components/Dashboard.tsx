@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, MotionConfig } from 'motion/react';
 import type { User as FirebaseUser } from 'firebase/auth';
@@ -93,7 +93,6 @@ import {
 } from '../utils/insights';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
-import { BugReportsDrawer } from './BugReportsDrawer';
 import {
   buildDailyRetryQueue,
   buildMistakeNotebook,
@@ -105,20 +104,50 @@ import {
   isDueForSrs,
 } from '../utils/mistakeNotebook';
 import { countSavedQuestionsAcrossFolders } from '../utils/customFolders';
-import { CategoryAnalyticsView } from './CategoryAnalyticsView';
-import { ChapterTopicAnalyticsView } from './ChapterTopicAnalyticsView';
-import { CompareAttemptsModal } from './CompareAttemptsModal';
-import { CustomFoldersView } from './CustomFoldersView';
-import { DeveloperUpdatesDrawer } from './DeveloperUpdatesDrawer';
-import { ExportResultModal } from './ExportResultModal';
-import { ImportFilesModal, type ImportActionResult } from './ImportFilesModal';
-import { MistakeNotebook } from './MistakeNotebook';
+import type { ImportActionResult } from './ImportFilesModal';
 import { OverallTrendChart } from './OverallTrendChart';
-import { ProfileView } from './ProfileView';
-import { SubjectAnalysisView } from './SubjectAnalysisView';
-import { SyllabusTracker } from './SyllabusTracker';
-import { TestsView, type TestsSubView } from './TestsView';
+import type { TestsSubView } from './TestsView';
 import type { MaintenanceStatus } from '../utils/maintenance';
+
+const BugReportsDrawer = lazy(() =>
+  import('./BugReportsDrawer').then((m) => ({ default: m.BugReportsDrawer }))
+);
+const CategoryAnalyticsView = lazy(() =>
+  import('./CategoryAnalyticsView').then((m) => ({ default: m.CategoryAnalyticsView }))
+);
+const ChapterTopicAnalyticsView = lazy(() =>
+  import('./ChapterTopicAnalyticsView').then((m) => ({ default: m.ChapterTopicAnalyticsView }))
+);
+const CompareAttemptsModal = lazy(() =>
+  import('./CompareAttemptsModal').then((m) => ({ default: m.CompareAttemptsModal }))
+);
+const CustomFoldersView = lazy(() =>
+  import('./CustomFoldersView').then((m) => ({ default: m.CustomFoldersView }))
+);
+const DeveloperUpdatesDrawer = lazy(() =>
+  import('./DeveloperUpdatesDrawer').then((m) => ({ default: m.DeveloperUpdatesDrawer }))
+);
+const ExportResultModal = lazy(() =>
+  import('./ExportResultModal').then((m) => ({ default: m.ExportResultModal }))
+);
+const ImportFilesModal = lazy(() =>
+  import('./ImportFilesModal').then((m) => ({ default: m.ImportFilesModal }))
+);
+const MistakeNotebook = lazy(() =>
+  import('./MistakeNotebook').then((m) => ({ default: m.MistakeNotebook }))
+);
+const ProfileView = lazy(() =>
+  import('./ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const SubjectAnalysisView = lazy(() =>
+  import('./SubjectAnalysisView').then((m) => ({ default: m.SubjectAnalysisView }))
+);
+const SyllabusTracker = lazy(() =>
+  import('./SyllabusTracker').then((m) => ({ default: m.SyllabusTracker }))
+);
+const TestsView = lazy(() =>
+  import('./TestsView').then((m) => ({ default: m.TestsView }))
+);
 
 interface DashboardProps {
   papers: TestPaper[];
@@ -432,24 +461,56 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [overallAttempts, overallOffline]
   );
 
+  const isOnOverallAnalysis = bottomTab === 'analysis' && analysisView === 'overall';
+
   const trendPoints = useMemo(
-    () => buildCategoryTrendPoints(overallAttempts, overallOffline, trendFilter),
-    [overallAttempts, overallOffline, trendFilter]
+    () =>
+      isOnOverallAnalysis
+        ? buildCategoryTrendPoints(overallAttempts, overallOffline, trendFilter)
+        : [],
+    [isOnOverallAnalysis, overallAttempts, overallOffline, trendFilter]
   );
 
   const timeSinkSummary = useMemo(
-    () => computeTimeSinkTraps(windowedAttempts, { subjectAware: true }),
-    [windowedAttempts]
+    () =>
+      isOnOverallAnalysis
+        ? computeTimeSinkTraps(windowedAttempts, { subjectAware: true })
+        : {
+            thresholdSeconds: 0,
+            trapCount: 0,
+            totalSecondsLost: 0,
+            totalMinutesLost: 0,
+            estimatedRecoverableMarks: 0,
+            items: [],
+          },
+    [isOnOverallAnalysis, windowedAttempts]
   );
 
   const subjectOrderInsights = useMemo(
-    () => computeSubjectOrderInsights(overallAttempts),
-    [overallAttempts]
+    () =>
+      isOnOverallAnalysis
+        ? computeSubjectOrderInsights(overallAttempts)
+        : {
+            totalIncludedAttempts: 0,
+            hasEnoughData: false,
+            rows: [],
+            bestRow: null,
+          },
+    [isOnOverallAnalysis, overallAttempts]
   );
 
   const focusRecommendations = useMemo(
-    () => computeFocusRecommendations(crossAnalytics, { maxChapters: 3, maxTopics: 4 }),
-    [crossAnalytics]
+    () =>
+      isOnOverallAnalysis
+        ? computeFocusRecommendations(crossAnalytics, { maxChapters: 3, maxTopics: 4 })
+        : {
+            weakChapters: [],
+            focusTopics: [],
+            totalWeakChapters: 0,
+            totalWeakTopics: 0,
+            totalTimeOnWeakChaptersSec: 0,
+          },
+    [isOnOverallAnalysis, crossAnalytics]
   );
 
   // Pass ALL attempts (including includeInAnalysis === false drills) so originMetaId re-attempts update Mistake Notebook
@@ -508,10 +569,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [reasonMarksCost]
   );
 
-  const allTimeCrossAnalytics = useMemo(
-    () => computeCrossAttemptAnalytics(analysisAttempts),
-    [analysisAttempts]
-  );
+  const isOnSyllabusView = bottomTab === 'analysis' && analysisView === 'syllabus';
+
+  const allTimeCrossAnalytics = useMemo(() => {
+    if (!isOnSyllabusView) {
+      return crossAnalytics;
+    }
+    if (timeWindow === 'all') {
+      return crossAnalytics;
+    }
+    return computeCrossAttemptAnalytics(analysisAttempts);
+  }, [isOnSyllabusView, timeWindow, crossAnalytics, analysisAttempts]);
 
   const dailyRetryGoal = Math.max(5, Math.min(30, userPrefs.dailyRetryGoal ?? 10));
   const [dailyGoalPickerOpen, setDailyGoalPickerOpen] = useState(false);
@@ -598,6 +666,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const combinedHistory = useMemo(() => {
+    if (!isOnOverallAnalysis) return [];
     const matchesCategory = (cat: 'gtm_official' | 'gtm_igtm' | 'pyq' | 'misc') => {
       if (historyCategoryFilter === 'all') return true;
       if (historyCategoryFilter === 'gtm') {
@@ -632,7 +701,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     }
     return items.sort((a, b) => b.sortTs - a.sortTs);
-  }, [attempts, offlineAnalyses, historyCategoryFilter, historyGtmSubFilter]);
+  }, [isOnOverallAnalysis, attempts, offlineAnalyses, historyCategoryFilter, historyGtmSubFilter]);
 
   const readSet = useMemo(() => new Set(userPrefs.readNotificationIds), [userPrefs.readNotificationIds]);
   const unreadCount = useMemo(
@@ -870,39 +939,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* TAB: TESTS (Ref: Screen 3) */}
         {bottomTab === 'tests' && (
-          <TestsView
-            subView={testsSubView}
-            onChangeSubView={setTestsSubView}
-            papers={papers}
-            attempts={attempts}
-            staticPyqCatalog={staticPyqCatalog}
-            pyqCatalog={pyqCatalog}
-            publicPapers={publicPapers}
-            loadingPublicPaperId={loadingPublicPaperId}
-            pyqYears={pyqYears}
-            cloudSignedIn={Boolean(authUser)}
-            storageMode={userPrefs.storageMode}
-            cloudEmail={authUser?.email ?? null}
-            syncingCloud={syncingCloud}
-            pyqCatalogIsLive={pyqCatalogIsLive}
-            onStartPaper={onStartPaper}
-            onStartPublicPaper={onStartPublicPaper}
-            onStartPyqEntry={onStartPyqEntry}
-            onRequestDeletePaper={(p) =>
-              setConfirmDelete({ kind: 'paper', id: p.testId, label: p.title })
+          <Suspense
+            fallback={
+              <div className="app-card rounded-3xl p-6 text-center text-sm font-medium text-[#64748B]">
+                Loading tests…
+              </div>
             }
-            onOpenImportPaper={() => {
-              setImportInitialMode('paper');
-              setImportModalOpen(true);
-            }}
-            onDownloadAll2026Pyqs={onDownloadAll2026Pyqs}
-            downloadingAllPyqs={downloadingAllPyqs}
-            pyqDownloadProgress={pyqDownloadProgress}
-            bookmarkedCount={bookmarkedCount}
-            onOpenBookmarked={() => openMistakeLibrary({ status: 'bookmarked' })}
-            onOpenProfileCloud={() => setBottomTab('profile')}
-            onSyncCloudNow={() => void onSyncCloudNow()}
-          />
+          >
+            <TestsView
+              subView={testsSubView}
+              onChangeSubView={setTestsSubView}
+              papers={papers}
+              attempts={attempts}
+              staticPyqCatalog={staticPyqCatalog}
+              pyqCatalog={pyqCatalog}
+              publicPapers={publicPapers}
+              loadingPublicPaperId={loadingPublicPaperId}
+              pyqYears={pyqYears}
+              cloudSignedIn={Boolean(authUser)}
+              storageMode={userPrefs.storageMode}
+              cloudEmail={authUser?.email ?? null}
+              syncingCloud={syncingCloud}
+              pyqCatalogIsLive={pyqCatalogIsLive}
+              onStartPaper={onStartPaper}
+              onStartPublicPaper={onStartPublicPaper}
+              onStartPyqEntry={onStartPyqEntry}
+              onRequestDeletePaper={(p) =>
+                setConfirmDelete({ kind: 'paper', id: p.testId, label: p.title })
+              }
+              onOpenImportPaper={() => {
+                setImportInitialMode('paper');
+                setImportModalOpen(true);
+              }}
+              onDownloadAll2026Pyqs={onDownloadAll2026Pyqs}
+              downloadingAllPyqs={downloadingAllPyqs}
+              pyqDownloadProgress={pyqDownloadProgress}
+              bookmarkedCount={bookmarkedCount}
+              onOpenBookmarked={() => openMistakeLibrary({ status: 'bookmarked' })}
+              onOpenProfileCloud={() => setBottomTab('profile')}
+              onSyncCloudNow={() => void onSyncCloudNow()}
+            />
+          </Suspense>
         )}
 
         {/* TAB: ANALYSIS — OVERALL (Default Home View, Ref: Screen 2) */}
@@ -2319,6 +2396,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </MotionConfig>
         )}
 
+        <Suspense
+          fallback={
+            <div className="app-card rounded-3xl p-6 text-center text-sm font-medium text-[#64748B]">
+              Loading view…
+            </div>
+          }
+        >
         {/* TAB: ANALYSIS — GTMs / IGTMs / PYQs DEEP DIVE */}
         {bottomTab === 'analysis' && analysisView === 'categories' && (
           <CategoryAnalyticsView
@@ -2398,6 +2482,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               offlineAnalyses={offlineAnalyses}
               papers={papers}
               mistakeMeta={mistakeMeta}
+              precomputedItems={mistakeNotebookItems}
               initialSubject={mistakePrefilter}
               initialChapter={mistakeChapterPrefilter}
               initialStatus={mistakeStatusPrefilter}
@@ -2482,6 +2567,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onSaveMaintenanceStatus={onSaveMaintenanceStatus}
             />
           ))}
+        </Suspense>
       </main>
 
       {/* Strictly 4-Tab Docked Bottom Navigation Bar (solid opaque surface, single source of truth) */}
@@ -2688,6 +2774,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           document.body
         )}
 
+      <Suspense fallback={null}>
       {/* Unified Import Files Modal (Ref: Screen 7) */}
       {importModalOpen && (
         <ImportFilesModal
@@ -2740,6 +2827,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onClearAllReports={onClearAllBugReports}
         />
       )}
+      </Suspense>
     </div>
   );
 };

@@ -128,6 +128,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
   const paperSubjects = useMemo(() => getPaperSubjects(paper), [paper]);
   const hasSubjects = paperSubjects.length > 0;
+  const mistakeMetaMap = useMemo(() => {
+    const map = new Map<string, MistakeMeta>();
+    for (const m of mistakeMeta) {
+      map.set(m.metaId, m);
+    }
+    return map;
+  }, [mistakeMeta]);
 
   const [session, setSession] = useState<InProgressExam>(() => {
     const firstQ = paper.questions[initialSession.currentQuestionIndex] ?? paper.questions[0];
@@ -1136,6 +1143,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     ]
   );
 
+  const handlePaletteSelect = useCallback(
+    (index: number) => {
+      navigateToQuestion(index, 'PALETTE_CLICK', 'PALETTE_JUMP');
+      setMobileDrawerOpen(false);
+    },
+    [navigateToQuestion]
+  );
+
   // Ref-based per-question active time + sectional countdown + silent 10s IndexedDB flush
   useEffect(() => {
     let tickCount = 0;
@@ -1949,12 +1964,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                       label={q.qNo}
                       isCurrent={index === session.currentQuestionIndex}
                       ariaLabel={`Jump to Question ${q.qNo}, ${q.subject}, status ${st.replace(/_/g, ' ')}`}
-                      onClick={() => {
-                        navigateToQuestion(index, 'PALETTE_CLICK', 'PALETTE_JUMP');
-                        if (mobileDrawerOpen) {
-                          setMobileDrawerOpen(false);
-                        }
-                      }}
+                      selectIndex={index}
+                      onSelectIndex={handlePaletteSelect}
                     />
                   );
                 })}
@@ -2114,7 +2125,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </span>
           {onSaveMistakeMeta && (() => {
             const metaId = buildMistakeMetaId(paper.testId, currentQuestion.id);
-            const existing = mistakeMeta.find((m) => m.metaId === metaId);
+            const existing = mistakeMetaMap.get(metaId);
             const currentStar = resolveStarRating(existing);
             const isBookmarked = currentStar > 0;
             const nextStar = isBookmarked ? 0 : 3;

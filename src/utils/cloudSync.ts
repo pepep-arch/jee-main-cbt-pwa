@@ -48,6 +48,7 @@ import type {
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { isPermissionDeniedOrNotFound } from './firestoreErrors';
 import { formatRelativeTime } from './adminConfig';
 import {
   type DeletedRecordTombstones,
@@ -109,7 +110,7 @@ export interface CloudCollectionDocIds {
   mistakeMeta: Set<string>;
   analyses: Set<string>;
   offlineAnalyses: Set<string>;
-  customFolders: Set<string>;
+  customFolders?: Set<string>;
 }
 
 export interface CloudPullResult {
@@ -119,6 +120,7 @@ export interface CloudPullResult {
   analyses: ImportedAnalysis[];
   offlineAnalyses: OfflineTestAnalysis[];
   customFolders: CustomFolder[];
+  foldersUnavailable?: boolean;
   existingDocIds?: CloudCollectionDocIds;
 }
 
@@ -576,6 +578,7 @@ export async function pushLocalBackupToCloud(params: {
     customFolderCount?: number;
   };
   knownExistingIds?: Partial<CloudCollectionDocIds>;
+  skipCustomFolders?: boolean;
   onProgress?: (label: string) => void;
 }): Promise<CloudPushResult> {
   const {
@@ -589,6 +592,7 @@ export async function pushLocalBackupToCloud(params: {
     profile,
     profileCounts,
     knownExistingIds,
+    skipCustomFolders = false,
     onProgress,
   } = params;
   const uid = user.uid;
@@ -646,11 +650,13 @@ export async function pushLocalBackupToCloud(params: {
       : offlineAnalyses.length > 0
         ? fetchIdsPaginated('offlineAnalyses', SYNC_PAGE_SIZE)
         : Promise.resolve(new Set<string>()),
-    knownExistingIds?.customFolders
-      ? Promise.resolve(knownExistingIds.customFolders)
-      : customFolders.length > 0
-        ? fetchIdsPaginated('customFolders', SYNC_PAGE_SIZE)
-        : Promise.resolve(new Set<string>()),
+    skipCustomFolders
+      ? Promise.resolve(new Set<string>())
+      : knownExistingIds?.customFolders
+        ? Promise.resolve(knownExistingIds.customFolders)
+        : customFolders.length > 0
+          ? fetchIdsPaginated('customFolders', SYNC_PAGE_SIZE)
+          : Promise.resolve(new Set<string>()),
   ]);
 
   onProgress?.('Syncing papers...');
@@ -905,51 +911,53 @@ export async function pushLocalBackupToCloud(params: {
     }
   }
 
-  onProgress?.('Syncing custom folders...');
-  for (const folder of customFolders) {
-    const docId = toSafeDocId(folder.folderId);
-    const cleanName = folder.name.trim().slice(0, 80);
-    if (!cleanName) {
-      if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
-      continue;
-    }
-    const cleanItems = stripUndefinedDeep(folder.items.slice(0, MAX_CUSTOM_FOLDER_ITEMS));
-    const payloadToCheck = {
-      name: cleanName,
-      color: normalizeFolderColor(folder.color),
-      items: cleanItems,
-      createdAtMs: Math.max(0, folder.createdAt),
-      updatedAtMs: Math.max(0, folder.updatedAt),
-    };
-    if (estimateByteSize(payloadToCheck) > MAX_DOC_BYTES) {
-      skippedOversized.push(`Folder: ${cleanName}`);
-      if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
-      continue;
-    }
-    const path = `users/${uid}/customFolders/${docId}`;
-    try {
-      const ref = doc(db, 'users', uid, 'customFolders', docId);
-      if (existingFolderIds.has(docId)) {
-        await setDoc(
-          ref,
-          {
-            ...payloadToCheck,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } else {
-        await setDoc(ref, {
-          ownerId: uid,
-          folderId: docId,
-          ...payloadToCheck,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+  if (!skipCustomFolders) {
+    onProgress?.('Syncing custom folders...');
+    for (const folder of customFolders) {
+      const docId = toSafeDocId(folder.folderId);
+      const cleanName = folder.name.trim().slice(0, 80);
+      if (!cleanName) {
+        if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
+        continue;
       }
-      customFoldersSynced += 1;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      const cleanItems = stripUndefinedDeep(folder.items.slice(0, MAX_CUSTOM_FOLDER_ITEMS));
+      const payloadToCheck = {
+        name: cleanName,
+        color: normalizeFolderColor(folder.color),
+        items: cleanItems,
+        createdAtMs: Math.max(0, folder.createdAt),
+        updatedAtMs: Math.max(0, folder.updatedAt),
+      };
+      if (estimateByteSize(payloadToCheck) > MAX_DOC_BYTES) {
+        skippedOversized.push(`Folder: ${cleanName}`);
+        if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
+        continue;
+      }
+      const path = `users/${uid}/customFolders/${docId}`;
+      try {
+        const ref = doc(db, 'users', uid, 'customFolders', docId);
+        if (existingFolderIds.has(docId)) {
+          await setDoc(
+            ref,
+            {
+              ...payloadToCheck,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } else {
+          await setDoc(ref, {
+            ownerId: uid,
+            folderId: docId,
+            ...payloadToCheck,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        customFoldersSynced += 1;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
     }
   }
 
@@ -980,11 +988,15 @@ export async function pushLocalBackupToCloud(params: {
         (profileCounts?.offlineAnalysisCount ?? offlineAnalysesSynced) -
           skippedNewCounts.offlineAnalyses
       ),
-      customFolderCount: Math.max(
-        0,
-        (profileCounts?.customFolderCount ?? customFoldersSynced) -
-          skippedNewCounts.customFolders
-      ),
+      ...(!skipCustomFolders
+        ? {
+            customFolderCount: Math.max(
+              0,
+              (profileCounts?.customFolderCount ?? customFoldersSynced) -
+                skippedNewCounts.customFolders
+            ),
+          }
+        : {}),
       updatedAt: serverTimestamp(),
     };
     const compactedPrefs = profile?.preferences
@@ -1028,6 +1040,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
   const foldersPath = `users/${userId}/customFolders`;
 
   try {
+    let foldersUnavailable = false;
     const [papersDocs, attemptsDocs, metaDocs, analysesDocs, offlineDocs, folderDocs] =
       await Promise.all([
         fetchAllOwnedDocs(papersPath, userId, SYNC_PAGE_SIZE),
@@ -1035,7 +1048,17 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
         fetchAllOwnedDocs(metaPath, userId, MISTAKE_META_PAGE_SIZE),
         fetchAllOwnedDocs(analysesPath, userId, SYNC_PAGE_SIZE),
         fetchAllOwnedDocs(offlinePath, userId, SYNC_PAGE_SIZE),
-        fetchAllOwnedDocs(foldersPath, userId, SYNC_PAGE_SIZE),
+        fetchAllOwnedDocs(foldersPath, userId, SYNC_PAGE_SIZE).catch((err) => {
+          if (isPermissionDeniedOrNotFound(err)) {
+            console.warn(
+              'Custom folders cloud sync skipped (latest Firestore rules may not be deployed yet):',
+              err
+            );
+            foldersUnavailable = true;
+            return [] as QueryDocumentSnapshot<DocumentData>[];
+          }
+          throw err;
+        }),
       ]);
 
     const existingDocIds: CloudCollectionDocIds = {
@@ -1044,7 +1067,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       mistakeMeta: new Set(metaDocs.map((d) => d.id)),
       analyses: new Set(analysesDocs.map((d) => d.id)),
       offlineAnalyses: new Set(offlineDocs.map((d) => d.id)),
-      customFolders: new Set(folderDocs.map((d) => d.id)),
+      ...(foldersUnavailable ? {} : { customFolders: new Set(folderDocs.map((d) => d.id)) }),
     };
 
     const papers = papersDocs
@@ -1134,6 +1157,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       analyses,
       offlineAnalyses,
       customFolders,
+      ...(foldersUnavailable ? { foldersUnavailable: true } : {}),
       existingDocIds,
     };
   } catch (error) {

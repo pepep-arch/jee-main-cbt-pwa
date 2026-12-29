@@ -96,6 +96,7 @@ import {
   submitUserRequest,
   updateUserRequestStatus,
 } from './utils/cloudSync';
+import { friendlyFirestoreError } from './utils/firestoreErrors';
 import { isAdminEmail } from './utils/adminConfig';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -905,7 +906,7 @@ export default function App() {
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to turn off Maintenance Mode.',
+        text: friendlyFirestoreError(err),
       });
     } finally {
       setTurningOffMaintenance(false);
@@ -1052,11 +1053,13 @@ export default function App() {
           );
         }
       }
-      for (const cf of pulled.customFolders) {
-        if (isTombstoned('customFolders', cf.folderId)) {
-          cloudDeletePromises.push(
-            deleteCloudCustomFolder(targetUser.uid, cf.folderId).catch(() => {})
-          );
+      if (!pulled.foldersUnavailable) {
+        for (const cf of pulled.customFolders) {
+          if (isTombstoned('customFolders', cf.folderId)) {
+            cloudDeletePromises.push(
+              deleteCloudCustomFolder(targetUser.uid, cf.folderId).catch(() => {})
+            );
+          }
         }
       }
       if (cloudDeletePromises.length > 0) {
@@ -1117,10 +1120,12 @@ export default function App() {
         return (an.updatedAt ?? an.importedAt ?? 0) > (c.updatedAt ?? c.importedAt ?? 0);
       });
       const offlineToPush = safeLocalOffline.filter((o) => !cloudOfflineIds.has(o.id));
-      const foldersToPush = safeLocalFolders.filter((cf) => {
-        const c = cloudFolderMap.get(cf.folderId);
-        return !c || cf.updatedAt > c.updatedAt;
-      });
+      const foldersToPush = pulled.foldersUnavailable
+        ? []
+        : safeLocalFolders.filter((cf) => {
+            const c = cloudFolderMap.get(cf.folderId);
+            return !c || cf.updatedAt > c.updatedAt;
+          });
 
       const localPrefsTs =
         typeof curPrefs.prefsUpdatedAt === 'number' && Number.isFinite(curPrefs.prefsUpdatedAt)
@@ -1175,10 +1180,14 @@ export default function App() {
           ...safeLocalOffline.map((x) => x.id),
           ...safePulled.offlineAnalyses.map((x) => x.id),
         ]).size,
-        customFolderCount: new Set([
-          ...safeLocalFolders.map((x) => x.folderId),
-          ...safePulled.customFolders.map((x) => x.folderId),
-        ]).size,
+        ...(!pulled.foldersUnavailable
+          ? {
+              customFolderCount: new Set([
+                ...safeLocalFolders.map((x) => x.folderId),
+                ...safePulled.customFolders.map((x) => x.folderId),
+              ]).size,
+            }
+          : {}),
       };
 
       // Re-merge any tombstones created while awaiting cloud pulls
@@ -1203,6 +1212,7 @@ export default function App() {
         },
         profileCounts: mergedCounts,
         knownExistingIds: pulled.existingDocIds,
+        skipCustomFolders: pulled.foldersUnavailable,
       });
 
       // Re-filter against any deletions made while uploading
@@ -1274,12 +1284,15 @@ export default function App() {
           pushRes.skippedOversized.length > 0
             ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
             : '';
+        const foldersNote = pulled.foldersUnavailable
+          ? ' Custom folders kept local until latest Firestore rules are deployed.'
+          : '';
         setFeedback({
-          type: pushRes.skippedOversized.length > 0 ? 'warning' : 'success',
+          type: pushRes.skippedOversized.length > 0 || pulled.foldersUnavailable ? 'warning' : 'success',
           text:
             pushedTotal === 0 && pulledTotal === 0 && localTombstoneDeletes === 0
-              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}.`
-              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}.`,
+              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}.${foldersNote}`
+              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}.${foldersNote}`,
         });
       }
     },
@@ -1321,7 +1334,7 @@ export default function App() {
       } catch (err) {
         setFeedback({
           type: 'error',
-          text: `Cloud sync failed: ${friendlyAuthError(err)}`,
+          text: `Cloud sync failed: ${friendlyFirestoreError(err)}`,
         });
         throw err;
       } finally {
