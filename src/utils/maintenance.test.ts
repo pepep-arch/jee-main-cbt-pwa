@@ -7,10 +7,12 @@ import {
   MAINTENANCE_STORAGE_KEY,
   OFFLINE_MAINTENANCE_MESSAGE,
   buildMaintenanceWritePayload,
+  compareAppVersions,
   evaluateMaintenanceGate,
   isEnvMaintenanceOverride,
   normalizeMaintenanceStatus,
   readCachedMaintenanceStatus,
+  sanitizeMinSupportedVersion,
   writeCachedMaintenanceStatus,
   type MaintenanceStatus,
 } from './maintenanceLogic';
@@ -222,3 +224,65 @@ test('maintenance message and ETA truncation respects UTF-8 byte limits', () => 
   assert.ok(new TextEncoder().encode(normalized.message).length <= MAINTENANCE_MESSAGE_MAX_LENGTH);
   assert.ok(new TextEncoder().encode(normalized.eta ?? '').length <= MAINTENANCE_ETA_MAX_LENGTH);
 });
+
+test('sanitizeMinSupportedVersion and compareAppVersions handle semver and invalid input', () => {
+  assert.equal(sanitizeMinSupportedVersion(' 1.2.0 '), '1.2.0');
+  assert.equal(sanitizeMinSupportedVersion('v2.10.0-beta.1'), 'v2.10.0-beta.1');
+  assert.equal(sanitizeMinSupportedVersion(''), undefined);
+  assert.equal(sanitizeMinSupportedVersion('invalid!'), undefined);
+  assert.equal(sanitizeMinSupportedVersion('1.2.3.4.5'), undefined);
+
+  assert.equal(compareAppVersions('1.2.0', '1.10.0'), -1);
+  assert.equal(compareAppVersions('v1.10.0', '1.2.0'), 1);
+  assert.equal(compareAppVersions('1.1.0', '1.1.0'), 0);
+  assert.equal(compareAppVersions('2026.12.29', '2026.12.30'), -1);
+});
+
+test('evaluateMaintenanceGate blocks outdated non-admins with update_required and allows admins/current builds', () => {
+  const liveWithMinVer: MaintenanceStatus = {
+    maintenanceMode: false,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    minSupportedVersion: '1.2.0',
+    verifiedAt: 500,
+  };
+
+  const outdated = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: liveWithMinVer,
+    cachedStatus: null,
+    currentAppVersion: '1.1.0',
+  });
+  assert.equal(outdated.access, 'block');
+  assert.equal(outdated.reason, 'update_required');
+  assert.equal(outdated.requiredVersion, '1.2.0');
+
+  const upToDate = evaluateMaintenanceGate({
+    isAdminSignedIn: false,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: liveWithMinVer,
+    cachedStatus: null,
+    currentAppVersion: '1.2.0',
+  });
+  assert.equal(upToDate.access, 'allow');
+  assert.equal(upToDate.reason, 'none');
+
+  const adminOutdated = evaluateMaintenanceGate({
+    isAdminSignedIn: true,
+    envOverride: false,
+    checkingInitial: false,
+    isOnline: true,
+    liveVerifiedThisSession: true,
+    liveStatus: liveWithMinVer,
+    cachedStatus: null,
+    currentAppVersion: '1.0.0',
+  });
+  assert.equal(adminOutdated.access, 'allow');
+});
+

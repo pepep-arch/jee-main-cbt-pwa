@@ -343,10 +343,11 @@ service cloud.firestore {
 
     function isValidAppConfigStatus(data) {
       return data.keys().hasAll(['maintenanceMode', 'message', 'updatedAt'])
-        && data.keys().hasOnly(['maintenanceMode', 'message', 'eta', 'updatedAt'])
+        && data.keys().hasOnly(['maintenanceMode', 'message', 'eta', 'minSupportedVersion', 'updatedAt'])
         && data.maintenanceMode is bool
         && data.message is string && data.message.size() <= 500
         && (!('eta' in data) || (data.eta is string && data.eta.size() <= 120))
+        && (!('minSupportedVersion' in data) || (data.minSupportedVersion is string && data.minSupportedVersion.size() >= 1 && data.minSupportedVersion.size() <= 32 && data.minSupportedVersion.matches('^[vV]?[0-9]+(\\.[0-9]+){0,3}(-[0-9A-Za-z.+-]+)?$')))
         && data.updatedAt == request.time;
     }
 

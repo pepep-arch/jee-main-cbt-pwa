@@ -40,6 +40,44 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
             checkUpdate(false);
           }
         });
+        pwaUpdateController.setCheckForUpdate(async () => {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return 'offline';
+          }
+          try {
+            if (registration.waiting) {
+              await updateSW(true);
+              return 'updated';
+            }
+            lastCheckAt = Date.now();
+            await registration.update();
+            if (registration.waiting || registration.installing) {
+              const targetWorker = registration.waiting ?? registration.installing;
+              if (targetWorker && targetWorker.state !== 'installed') {
+                await new Promise<void>((resolve) => {
+                  const timeout = window.setTimeout(resolve, 6000);
+                  targetWorker.addEventListener('statechange', () => {
+                    if (
+                      targetWorker.state === 'installed' ||
+                      targetWorker.state === 'activated' ||
+                      targetWorker.state === 'redundant'
+                    ) {
+                      window.clearTimeout(timeout);
+                      resolve();
+                    }
+                  });
+                });
+              }
+              if (registration.waiting) {
+                await updateSW(true);
+                return 'updated';
+              }
+            }
+            return 'up_to_date';
+          } catch {
+            return 'error';
+          }
+        });
       },
     });
     pwaUpdateController.setUpdateServiceWorker(() => updateSW(true));

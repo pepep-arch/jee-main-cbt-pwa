@@ -4,6 +4,8 @@ export interface PwaUpdateController {
   setExamState: (state: AppExamLifecycleState) => void;
   getExamState: () => AppExamLifecycleState;
   setUpdateServiceWorker: (fn: (() => Promise<void>) | null) => void;
+  setCheckForUpdate: (fn: (() => Promise<'updated' | 'up_to_date' | 'offline' | 'error'>) | null) => void;
+  checkAndApplyUpdate: () => Promise<'updated' | 'up_to_date' | 'offline' | 'error'>;
   notifyNeedRefresh: () => void;
   notifyNeedReload: () => void;
   notifyWaitingOnLaunch: () => void;
@@ -22,6 +24,7 @@ export function createPwaUpdateController(options?: {
 }): PwaUpdateController {
   let examState: AppExamLifecycleState = 'booting';
   let updateSW: (() => Promise<void>) | null = null;
+  let checkForUpdateFn: (() => Promise<'updated' | 'up_to_date' | 'offline' | 'error'>) | null = null;
   let pendingRefresh = false;
   let pendingReload = false;
   let waitingOnLaunch = false;
@@ -120,6 +123,24 @@ export function createPwaUpdateController(options?: {
       if (examState === 'idle' && waitingOnLaunch && updateSW) {
         void applyPendingUpdate();
       }
+    },
+
+    setCheckForUpdate(fn) {
+      checkForUpdateFn = fn;
+    },
+
+    async checkAndApplyUpdate() {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return 'offline';
+      }
+      if (pendingRefresh || waitingOnLaunch || pendingReload) {
+        const applied = await applyPendingUpdate();
+        if (applied) return 'updated';
+      }
+      if (!checkForUpdateFn) {
+        return 'up_to_date';
+      }
+      return checkForUpdateFn();
     },
 
     notifyNeedRefresh() {

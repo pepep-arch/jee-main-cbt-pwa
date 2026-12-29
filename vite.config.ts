@@ -220,6 +220,11 @@ export default defineConfig(({ command }) => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    define: {
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(
+        JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')).version
+      ),
+    },
     optimizeDeps: {
       include: ['motion/react'],
     },

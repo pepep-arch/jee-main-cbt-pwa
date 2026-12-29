@@ -229,6 +229,7 @@ interface DashboardProps {
     maintenanceMode: boolean;
     message: string;
     eta?: string;
+    minSupportedVersion?: string;
   }) => Promise<void>;
   onStartPaper: (paper: TestPaper) => void;
   onStartPublicPaper: (entry: PublicPaperEntry) => void;

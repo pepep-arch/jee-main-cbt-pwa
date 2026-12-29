@@ -5,11 +5,14 @@ export const OFFLINE_MAINTENANCE_MESSAGE =
   'JEE CBT is currently under maintenance or requires an internet connection to verify status. Please reconnect and tap Refresh Status.';
 export const MAINTENANCE_MESSAGE_MAX_LENGTH = 500;
 export const MAINTENANCE_ETA_MAX_LENGTH = 120;
+export const MIN_SUPPORTED_VERSION_MAX_LENGTH = 32;
+const VERSION_PATTERN = /^[vV]?[0-9]+(\.[0-9]+){0,3}(-[0-9A-Za-z.+-]+)?$/;
 
 export interface MaintenanceStatus {
   maintenanceMode: boolean;
   message: string;
   eta?: string;
+  minSupportedVersion?: string;
   verifiedAt: number;
 }
 
@@ -21,9 +24,15 @@ export interface MaintenanceGateInput {
   liveVerifiedThisSession: boolean;
   liveStatus: MaintenanceStatus | null;
   cachedStatus: MaintenanceStatus | null;
+  currentAppVersion?: string;
 }
 
-export type MaintenanceGateReason = 'none' | 'admin_bypass' | 'maintenance' | 'offline_unverified';
+export type MaintenanceGateReason =
+  | 'none'
+  | 'admin_bypass'
+  | 'maintenance'
+  | 'offline_unverified'
+  | 'update_required';
 
 export interface MaintenanceGateDecision {
   access: 'loading' | 'allow' | 'block';
@@ -31,6 +40,7 @@ export interface MaintenanceGateDecision {
   reason: MaintenanceGateReason;
   displayMessage: string;
   displayEta?: string;
+  requiredVersion?: string;
 }
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
@@ -64,16 +74,52 @@ export function sanitizeMaintenanceEta(raw: unknown): string | undefined {
   return truncateUtf8Bytes(trimmed, MAINTENANCE_ETA_MAX_LENGTH) || undefined;
 }
 
+export function sanitizeMinSupportedVersion(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MIN_SUPPORTED_VERSION_MAX_LENGTH) return undefined;
+  if (!VERSION_PATTERN.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/**
+ * Compares dotted numeric version strings (e.g. "1.2.0" vs "1.10.0", "2026.12.29" vs "2026.12.30").
+ * Returns -1 if current < minimum, 0 if equal, 1 if current > minimum.
+ */
+export function compareAppVersions(current: string, minimum: string): number {
+  const parse = (val: string) =>
+    val
+      .trim()
+      .replace(/^[vV]/, '')
+      .split(/[-+]/)[0]
+      .split('.')
+      .map((part) => Number.parseInt(part, 10))
+      .map((n) => (Number.isFinite(n) && n >= 0 ? n : 0));
+
+  const a = parse(current);
+  const b = parse(minimum);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av < bv) return -1;
+    if (av > bv) return 1;
+  }
+  return 0;
+}
+
 export function normalizeMaintenanceStatus(
   data: {
     maintenanceMode?: unknown;
     message?: unknown;
     eta?: unknown;
+    minSupportedVersion?: unknown;
     verifiedAt?: unknown;
   },
   fallbackVerifiedAt: number = Date.now()
 ): MaintenanceStatus {
   const eta = sanitizeMaintenanceEta(data.eta);
+  const minSupportedVersion = sanitizeMinSupportedVersion(data.minSupportedVersion);
   const verifiedAt =
     typeof data.verifiedAt === 'number' && Number.isFinite(data.verifiedAt) && data.verifiedAt >= 0
       ? data.verifiedAt
@@ -82,6 +128,7 @@ export function normalizeMaintenanceStatus(
     maintenanceMode: Boolean(data.maintenanceMode),
     message: sanitizeMaintenanceMessage(data.message),
     ...(eta ? { eta } : {}),
+    ...(minSupportedVersion ? { minSupportedVersion } : {}),
     verifiedAt,
   };
 }
@@ -131,10 +178,12 @@ export function writeCachedMaintenanceStatus(
         : null;
   if (!target) return;
   try {
+    const minSupportedVersion = sanitizeMinSupportedVersion(status.minSupportedVersion);
     const payload: MaintenanceStatus = {
       maintenanceMode: Boolean(status.maintenanceMode),
       message: sanitizeMaintenanceMessage(status.message),
       ...(status.eta ? { eta: sanitizeMaintenanceEta(status.eta) } : {}),
+      ...(minSupportedVersion ? { minSupportedVersion } : {}),
       verifiedAt: Number.isFinite(status.verifiedAt) ? status.verifiedAt : Date.now(),
     };
     target.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(payload));
@@ -147,17 +196,21 @@ export function buildMaintenanceWritePayload(params: {
   maintenanceMode: boolean;
   message: string;
   eta?: string;
+  minSupportedVersion?: string;
 }): {
   maintenanceMode: boolean;
   message: string;
   eta?: string;
+  minSupportedVersion?: string;
 } {
   const message = sanitizeMaintenanceMessage(params.message);
   const eta = sanitizeMaintenanceEta(params.eta);
+  const minSupportedVersion = sanitizeMinSupportedVersion(params.minSupportedVersion);
   return {
     maintenanceMode: Boolean(params.maintenanceMode),
     message,
     ...(eta ? { eta } : {}),
+    ...(minSupportedVersion ? { minSupportedVersion } : {}),
   };
 }
 
@@ -225,6 +278,21 @@ export function evaluateMaintenanceGate(input: MaintenanceGateInput): Maintenanc
       isMaintenanceOn: false,
       reason: 'offline_unverified',
       displayMessage: OFFLINE_MAINTENANCE_MESSAGE,
+    };
+  }
+
+  const requiredVersion = sanitizeMinSupportedVersion(input.liveStatus?.minSupportedVersion);
+  if (
+    requiredVersion &&
+    input.currentAppVersion &&
+    compareAppVersions(input.currentAppVersion, requiredVersion) < 0
+  ) {
+    return {
+      access: 'block',
+      isMaintenanceOn: false,
+      reason: 'update_required',
+      displayMessage: `A newer version of JEE CBT (${requiredVersion} or later) is required to continue. Please update the app below.`,
+      requiredVersion,
     };
   }
 

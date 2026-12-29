@@ -41,8 +41,11 @@ import {
   DEFAULT_MAINTENANCE_MESSAGE,
   MAINTENANCE_ETA_MAX_LENGTH,
   MAINTENANCE_MESSAGE_MAX_LENGTH,
+  MIN_SUPPORTED_VERSION_MAX_LENGTH,
+  sanitizeMinSupportedVersion,
   type MaintenanceStatus,
 } from '../utils/maintenance';
+import { getAppVersion } from '../utils/appVersion';
 import { friendlyFirestoreError } from '../utils/firestoreErrors';
 
 type BulkItemStatus = 'ready' | 'uploading' | 'published' | 'error';
@@ -107,6 +110,7 @@ interface DeveloperAdminPanelProps {
     maintenanceMode: boolean;
     message: string;
     eta?: string;
+    minSupportedVersion?: string;
   }) => Promise<void>;
 }
 
@@ -149,12 +153,16 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     maintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE
   );
   const [maintEta, setMaintEta] = useState<string>(maintenanceStatus.eta ?? '');
+  const [maintMinVersion, setMaintMinVersion] = useState<string>(
+    maintenanceStatus.minSupportedVersion ?? ''
+  );
   const [maintDirty, setMaintDirty] = useState<boolean>(false);
   const [maintSaving, setMaintSaving] = useState<boolean>(false);
   const [maintFeedback, setMaintFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const currentAppVersion = getAppVersion();
   const [requestFilter, setRequestFilter] = useState<'all' | 'open' | 'qp' | 'feature'>('all');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [statusDrafts, setStatusDrafts] = useState<Record<string, UserRequestStatus>>({});
@@ -167,24 +175,42 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     setMaintEnabled(maintenanceStatus.maintenanceMode);
     setMaintMessage(maintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE);
     setMaintEta(maintenanceStatus.eta ?? '');
-  }, [maintDirty, maintenanceStatus.maintenanceMode, maintenanceStatus.message, maintenanceStatus.eta]);
+    setMaintMinVersion(maintenanceStatus.minSupportedVersion ?? '');
+  }, [
+    maintDirty,
+    maintenanceStatus.maintenanceMode,
+    maintenanceStatus.message,
+    maintenanceStatus.eta,
+    maintenanceStatus.minSupportedVersion,
+  ]);
 
   const handleSaveMaintenance = async (e: React.FormEvent) => {
     e.preventDefault();
     setMaintFeedback(null);
+    const trimmedMinVersion = maintMinVersion.trim();
+    if (trimmedMinVersion && !sanitizeMinSupportedVersion(trimmedMinVersion)) {
+      setMaintFeedback({
+        type: 'error',
+        text: 'Minimum version must look like 1.1.0 (digits and dots, optional v prefix).',
+      });
+      return;
+    }
     setMaintSaving(true);
     try {
       await onSaveMaintenanceStatus({
         maintenanceMode: maintEnabled,
         message: maintMessage.trim() || DEFAULT_MAINTENANCE_MESSAGE,
         eta: maintEta.trim() || undefined,
+        minSupportedVersion: trimmedMinVersion || undefined,
       });
       setMaintDirty(false);
       setMaintFeedback({
         type: 'success',
         text: maintEnabled
           ? 'Maintenance Mode is now ON for all non-admin users.'
-          : 'App is now LIVE for all users.',
+          : trimmedMinVersion
+            ? `App is LIVE (minimum version ${trimmedMinVersion} enforced).`
+            : 'App is now LIVE for all users.',
       });
     } catch (err) {
       setMaintFeedback({
@@ -779,6 +805,28 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             placeholder="e.g. Back in 30 mins"
             className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
           />
+        </label>
+
+        <label className="block text-xs font-semibold text-[#475569]">
+          Minimum Supported Version{' '}
+          <span className="font-normal text-[#94A3B8]">
+            (optional · current build v{currentAppVersion})
+          </span>
+          <input
+            type="text"
+            maxLength={MIN_SUPPORTED_VERSION_MAX_LENGTH}
+            value={maintMinVersion}
+            disabled={maintSaving}
+            onChange={(e) => {
+              setMaintMinVersion(e.target.value);
+              setMaintDirty(true);
+            }}
+            placeholder={`e.g. ${currentAppVersion}`}
+            className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
+          />
+          <span className="mt-1 block text-[11px] font-normal text-[#64748B]">
+            Leave blank to allow all app versions. Older builds that verify online will be asked to update.
+          </span>
         </label>
 
         {maintFeedback && (

@@ -12,14 +12,17 @@ import {
   MAINTENANCE_ETA_MAX_LENGTH,
   MAINTENANCE_MESSAGE_MAX_LENGTH,
   MAINTENANCE_STORAGE_KEY,
+  MIN_SUPPORTED_VERSION_MAX_LENGTH,
   OFFLINE_MAINTENANCE_MESSAGE,
   buildMaintenanceWritePayload,
+  compareAppVersions,
   evaluateMaintenanceGate,
   isEnvMaintenanceOverride,
   normalizeMaintenanceStatus,
   readCachedMaintenanceStatus,
   sanitizeMaintenanceEta,
   sanitizeMaintenanceMessage,
+  sanitizeMinSupportedVersion,
   writeCachedMaintenanceStatus,
   type MaintenanceGateDecision,
   type MaintenanceGateInput,
@@ -32,14 +35,17 @@ export {
   MAINTENANCE_ETA_MAX_LENGTH,
   MAINTENANCE_MESSAGE_MAX_LENGTH,
   MAINTENANCE_STORAGE_KEY,
+  MIN_SUPPORTED_VERSION_MAX_LENGTH,
   OFFLINE_MAINTENANCE_MESSAGE,
   buildMaintenanceWritePayload,
+  compareAppVersions,
   evaluateMaintenanceGate,
   isEnvMaintenanceOverride,
   normalizeMaintenanceStatus,
   readCachedMaintenanceStatus,
   sanitizeMaintenanceEta,
   sanitizeMaintenanceMessage,
+  sanitizeMinSupportedVersion,
   writeCachedMaintenanceStatus,
 };
 export type {
@@ -178,6 +184,7 @@ export async function setMaintenanceStatus(params: {
   maintenanceMode: boolean;
   message: string;
   eta?: string;
+  minSupportedVersion?: string;
 }): Promise<MaintenanceStatus> {
   const sanitized = buildMaintenanceWritePayload(params);
   try {

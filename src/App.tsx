@@ -97,6 +97,7 @@ import {
   updateUserRequestStatus,
 } from './utils/cloudSync';
 import { friendlyFirestoreError } from './utils/firestoreErrors';
+import { getAppVersion } from './utils/appVersion';
 import { isAdminEmail } from './utils/adminConfig';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -856,13 +857,18 @@ export default function App() {
     liveVerifiedThisSession,
     liveStatus: liveMaintenanceStatus,
     cachedStatus: cachedMaintenanceStatus,
+    currentAppVersion: getAppVersion(),
   });
 
-  // Never abruptly unmount an active in-memory exam or lock out an offline-only strict exam resume.
-  const bypassMaintenanceForExam =
+  // Never abruptly unmount an active in-memory exam.
+  // When offline/unverified with a saved STRICT-MODE exam, keep Dashboard locked and allow resuming
+  // only that strict-mode exam directly from MaintenanceScreen.
+  const canResumeOfflineStrictExam =
     !maintenanceEnvOverride &&
-    ((view.name === 'exam' && maintenanceGate.reason === 'maintenance') ||
-      (maintenanceGate.reason === 'offline_unverified' && inProgress !== null));
+    maintenanceGate.reason === 'offline_unverified' &&
+    Boolean(inProgress && inProgress.strictMode);
+  const bypassMaintenanceForExam =
+    !maintenanceEnvOverride && view.name === 'exam';
   const isMaintenanceBlocking = maintenanceGate.access === 'block' && !bypassMaintenanceForExam;
   maintenanceBlockedRef.current = isMaintenanceBlocking;
 
@@ -879,7 +885,12 @@ export default function App() {
   }, [loading, maintenanceGate.access, isMaintenanceBlocking, view.name]);
 
   const handleSaveMaintenanceStatus = useCallback(
-    async (params: { maintenanceMode: boolean; message: string; eta?: string }) => {
+    async (params: {
+      maintenanceMode: boolean;
+      message: string;
+      eta?: string;
+      minSupportedVersion?: string;
+    }) => {
       const updated = await setMaintenanceStatus(params);
       maintenanceSeqRef.current += 1;
       setLiveMaintenanceStatus(updated);
@@ -889,7 +900,9 @@ export default function App() {
         type: 'success',
         text: updated.maintenanceMode
           ? 'Maintenance Mode enabled. Only you (Developer) can access the app.'
-          : 'Maintenance Mode disabled. App is now LIVE for everyone.',
+          : updated.minSupportedVersion
+            ? `App is LIVE (minimum version ${updated.minSupportedVersion} enforced).`
+            : 'Maintenance Mode disabled. App is now LIVE for everyone.',
       });
     },
     []
@@ -902,6 +915,7 @@ export default function App() {
         maintenanceMode: false,
         message: effectiveMaintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE,
         eta: undefined,
+        minSupportedVersion: effectiveMaintenanceStatus.minSupportedVersion,
       });
     } catch (err) {
       setFeedback({
@@ -2541,8 +2555,8 @@ export default function App() {
     );
   }
 
-  // Block all non-admin users when Maintenance Mode is ON or offline/unverified
-  // (unless finishing an active local exam or resuming a saved offline strict-mode exam).
+  // Block all non-admin users when Maintenance Mode is ON, update is required, or offline/unverified
+  // (active in-memory exams finish cleanly; strict-mode offline exams can only be resumed directly here).
   if (isMaintenanceBlocking) {
     return (
       <Suspense fallback={LazyViewFallback}>
@@ -2550,9 +2564,14 @@ export default function App() {
           message={maintenanceGate.displayMessage}
           eta={maintenanceGate.displayEta}
           isOfflineUnverified={maintenanceGate.reason === 'offline_unverified'}
+          isUpdateRequired={maintenanceGate.reason === 'update_required'}
+          requiredVersion={maintenanceGate.requiredVersion}
           checking={maintenanceRefreshing}
           signedInEmail={authUser?.email ?? null}
           isNonAdminSignedIn={Boolean(authUser && !isAdminSignedIn)}
+          canResumeOfflineStrictExam={canResumeOfflineStrictExam}
+          offlineStrictExamTitle={inProgress?.paperTitle}
+          onResumeOfflineStrictExam={canResumeOfflineStrictExam ? handleResumeExam : undefined}
           onRefreshStatus={() => checkLiveMaintenance({ showRefreshing: true })}
           onDeveloperSignIn={handleMaintenanceDevSignIn}
           onSignOut={handleCloudSignOut}
