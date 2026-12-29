@@ -190,6 +190,67 @@ service cloud.firestore {
       return color is string && color in ['indigo', 'amber', 'rose', 'emerald', 'slate'];
     }
 
+    function isValidCustomFolderSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll(['text'])
+        && snap.keys().hasOnly([
+          'text', 'options', 'correctAnswer', 'correctAnswers',
+          'acceptedNumericalValues', 'numericalRange', 'acceptedTextAnswers',
+          'solution', 'images', 'type', 'section', 'topic'
+        ])
+        && snap.text is string && snap.text.size() <= 500000
+        && (!('options' in snap) || (snap.options is list && snap.options.size() <= 20))
+        && (!('correctAnswer' in snap) || (
+          (snap.correctAnswer is string && snap.correctAnswer.size() <= 500)
+          || snap.correctAnswer is number
+        ))
+        && (!('correctAnswers' in snap) || (
+          snap.correctAnswers is list && snap.correctAnswers.size() <= 20
+          && (snap.correctAnswers.size() == 0 || (snap.correctAnswers[0] is string && snap.correctAnswers[0].size() <= 500))
+        ))
+        && (!('acceptedNumericalValues' in snap) || (
+          snap.acceptedNumericalValues is list && snap.acceptedNumericalValues.size() <= 20
+          && (snap.acceptedNumericalValues.size() == 0 || snap.acceptedNumericalValues[0] is number)
+        ))
+        && (!('numericalRange' in snap) || (
+          snap.numericalRange is map
+          && snap.numericalRange.keys().hasAll(['min', 'max'])
+          && snap.numericalRange.keys().hasOnly(['min', 'max'])
+          && snap.numericalRange.min is number
+          && snap.numericalRange.max is number
+        ))
+        && (!('acceptedTextAnswers' in snap) || (
+          snap.acceptedTextAnswers is list && snap.acceptedTextAnswers.size() <= 20
+          && (snap.acceptedTextAnswers.size() == 0 || (snap.acceptedTextAnswers[0] is string && snap.acceptedTextAnswers[0].size() <= 500))
+        ))
+        && (!('solution' in snap) || (snap.solution is string && snap.solution.size() <= 500000))
+        && (!('images' in snap) || (snap.images is list && snap.images.size() <= 50))
+        && (!('type' in snap) || (snap.type is string && snap.type in ['MCQ', 'MSQ', 'NUMERICAL', 'TEXT']))
+        && (!('section' in snap) || (snap.section is string && snap.section.size() <= 120))
+        && (!('topic' in snap) || (snap.topic is string && snap.topic.size() <= 200));
+    }
+
+    function isValidCustomFolderItem(item) {
+      return item is map
+        && item.keys().hasAll([
+          'metaId', 'testId', 'questionId', 'questionNumber', 'subject', 'sourceTitle', 'sourceKind', 'addedAt'
+        ])
+        && item.keys().hasOnly([
+          'metaId', 'testId', 'questionId', 'questionNumber', 'subject', 'chapter',
+          'sourceTitle', 'sourceKind', 'addedAt', 'questionSnapshot'
+        ])
+        && item.metaId is string && item.metaId.size() >= 1 && item.metaId.size() <= 200
+        && item.testId is string && item.testId.size() >= 1 && item.testId.size() <= 200
+        && item.questionId is string && item.questionId.size() >= 1 && item.questionId.size() <= 200
+        && item.questionNumber is number && item.questionNumber >= 1 && item.questionNumber <= 10000
+        && item.subject is string && item.subject.size() >= 1 && item.subject.size() <= 120
+        && (!('chapter' in item) || (item.chapter is string && item.chapter.size() >= 1 && item.chapter.size() <= 200))
+        && item.sourceTitle is string && item.sourceTitle.size() >= 1 && item.sourceTitle.size() <= 300
+        && item.sourceKind is string && item.sourceKind in ['cbt', 'offline']
+        && item.addedAt is number && item.addedAt >= 0
+        && (!('questionSnapshot' in item) || isValidCustomFolderSnapshot(item.questionSnapshot));
+    }
+
     function isValidCustomFolder(data, userId, docId) {
       return data.keys().hasAll([
           'ownerId', 'folderId', 'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
@@ -202,7 +263,10 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && isValidFolderColor(data.color)
         && data.items is list && data.items.size() <= 500
-        && (data.items.size() == 0 || data.items[0] is map)
+        && (data.items.size() == 0 || (
+          isValidCustomFolderItem(data.items[0])
+          && (data.items.size() == 1 || isValidCustomFolderItem(data.items[data.items.size() - 1]))
+        ))
         && data.createdAtMs is number && data.createdAtMs >= 0
         && data.updatedAtMs is number && data.updatedAtMs >= 0
         && data.createdAt is timestamp
@@ -288,7 +352,8 @@ service cloud.firestore {
 
     // Publicly readable app status config (Maintenance Mode); admin-only writes
     match /app_config/{docId} {
-      allow read: if true;
+      allow get: if docId == 'status';
+      allow list: if false;
       allow create, update: if docId == 'status'
         && isAdmin()
         && isValidAppConfigStatus(incoming());

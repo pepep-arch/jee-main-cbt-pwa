@@ -14,6 +14,7 @@ import type {
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { computePaperMaxMarks, resolveQuestionMarkingScheme } from './testParser';
+import { canonicalSubjectNameForMatch } from './scoring';
 
 export type StarRatingFilter = 'all' | '5' | '4plus' | '3plus';
 
@@ -1431,7 +1432,12 @@ export function filterMistakeItems(
       if (status !== 'all' && item.latestStatus !== status) return false;
     }
 
-    if (subject !== 'All' && item.subject !== subject) return false;
+    if (
+      subject !== 'All' &&
+      canonicalSubjectNameForMatch(item.subject) !== canonicalSubjectNameForMatch(subject)
+    ) {
+      return false;
+    }
     if (chapter !== 'All' && item.chapter !== chapter) return false;
     if (topic !== 'All' && item.topic !== topic) return false;
     if (reasonTag !== 'All' && item.reasonTag !== reasonTag) return false;

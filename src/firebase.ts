@@ -54,5 +54,9 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error:', errInfo.operationType, errInfo.path, errInfo.error);
-  throw new Error(errInfo.error);
+  const wrapped = new Error(errInfo.error) as Error & { code?: string };
+  if (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string') {
+    wrapped.code = (error as { code: string }).code;
+  }
+  throw wrapped;
 }

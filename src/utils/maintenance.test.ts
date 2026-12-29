@@ -186,7 +186,7 @@ test('evaluateMaintenanceGate blocks non-admins on env override, live ON, cached
   assert.equal(cachedOnBlocked.access, 'block');
   assert.equal(cachedOnBlocked.reason, 'maintenance');
 
-  // Offline / unverified even when cache says FALSE still blocks!
+  // Offline / unverified even when cache says FALSE still blocks and never leaks stale ETA
   const offlineBlocked = evaluateMaintenanceGate({
     isAdminSignedIn: false,
     envOverride: false,
@@ -194,11 +194,12 @@ test('evaluateMaintenanceGate blocks non-admins on env override, live ON, cached
     isOnline: false,
     liveVerifiedThisSession: false,
     liveStatus: null,
-    cachedStatus: offStatus,
+    cachedStatus: { ...offStatus, eta: 'Old stale ETA' },
   });
   assert.equal(offlineBlocked.access, 'block');
   assert.equal(offlineBlocked.reason, 'offline_unverified');
   assert.equal(offlineBlocked.displayMessage, OFFLINE_MAINTENANCE_MESSAGE);
+  assert.equal(offlineBlocked.displayEta, undefined);
 
   // Live server confirmed FALSE allows normal online use
   const allowed = evaluateMaintenanceGate({
@@ -213,4 +214,11 @@ test('evaluateMaintenanceGate blocks non-admins on env override, live ON, cached
   assert.equal(allowed.access, 'allow');
   assert.equal(allowed.isMaintenanceOn, false);
   assert.equal(allowed.reason, 'none');
+});
+
+test('maintenance message and ETA truncation respects UTF-8 byte limits', () => {
+  const emojiMsg = '🚀'.repeat(200); // 800 UTF-8 bytes, 400 UTF-16 code units
+  const normalized = normalizeMaintenanceStatus({ maintenanceMode: true, message: emojiMsg, eta: '⏰'.repeat(50) }, 1);
+  assert.ok(new TextEncoder().encode(normalized.message).length <= MAINTENANCE_MESSAGE_MAX_LENGTH);
+  assert.ok(new TextEncoder().encode(normalized.eta ?? '').length <= MAINTENANCE_ETA_MAX_LENGTH);
 });

@@ -110,18 +110,24 @@ export async function probeDeviceConnectivity(
 
   const controller = new AbortController();
   let timedOut = false;
-  const timer = globalThis.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
   try {
-    await fetchFn(`https://clients3.google.com/generate_204?t=${Date.now()}`, {
-      method: 'GET',
-      mode: 'no-cors',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
+    await Promise.race([
+      fetchFn(`https://clients3.google.com/generate_204?t=${Date.now()}`, {
+        method: 'GET',
+        mode: 'no-cors',
+        cache: 'no-store',
+        signal: controller.signal,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(new DOMException('Connectivity probe timed out', 'AbortError'));
+        }, timeoutMs);
+      }),
+    ]);
     return { browserOnline, probeSucceeded: true, probeTimedOut: false };
   } catch (err) {
     const aborted =
@@ -130,7 +136,9 @@ export async function probeDeviceConnectivity(
       (err instanceof Error && err.name === 'AbortError');
     return { browserOnline, probeSucceeded: false, probeTimedOut: aborted };
   } finally {
-    globalThis.clearTimeout(timer);
+    if (timer !== null) {
+      globalThis.clearTimeout(timer);
+    }
   }
 }
 

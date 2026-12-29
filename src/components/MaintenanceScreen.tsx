@@ -110,11 +110,12 @@ export const MaintenanceScreen: React.FC<MaintenanceScreenProps> = ({
             <span>{checking ? 'Checking Status…' : 'Refresh Status'}</span>
           </button>
 
-          {isNonAdminSignedIn && signedInEmail && (
+          {isNonAdminSignedIn && (
             <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E] space-y-1.5">
               <p>
-                Signed in as <span className="font-mono font-semibold">{signedInEmail}</span>, which
-                does not have developer access during maintenance.
+                Signed in as{' '}
+                <span className="font-mono font-semibold">{signedInEmail || 'your account'}</span>,
+                which does not have developer access during maintenance.
               </p>
               {onSignOut && (
                 <button

@@ -622,7 +622,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
     for (const o of offlineAnalyses) {
       const cat = !isStandard300MarkExam(o)
         ? 'misc'
-        : resolveAttemptCategory({ paperTitle: o.title, maxMarks: o.maxMarks });
+        : resolveAttemptCategory({
+            paperTitle: o.title,
+            maxMarks: o.maxMarks,
+            examType: o.examType,
+          });
       if (matchesCategory(cat)) {
         items.push({ kind: 'offline', sortTs: o.testDate, offline: o });
       }

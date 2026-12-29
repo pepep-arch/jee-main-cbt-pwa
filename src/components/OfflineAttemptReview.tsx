@@ -115,8 +115,8 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
     const metaId = buildMistakeMetaId(testId, oq.questionId);
     const existing = mistakeMetaMap.get(metaId);
     const nextReasonTag = existing ? existing.reasonTag : oq.reasonTag;
-    const nextRemark = existing?.remark !== undefined ? existing.remark : oq.remark;
-    const nextNote = existing?.note !== undefined ? existing.note : (oq.remark ?? '');
+    const nextRemark = existing ? existing.remark : oq.remark;
+    const nextNote = existing ? existing.note : (oq.remark ?? '');
 
     void onSaveMistakeMeta({
       metaId,
@@ -124,6 +124,9 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
       questionId: oq.questionId,
       bookmarked: nextRating > 0,
       starRating: nextRating,
+      ...(typeof existing?.syllabusPending === 'boolean'
+        ? { syllabusPending: existing.syllabusPending }
+        : {}),
       mastered: existing?.mastered ?? false,
       note: nextNote,
       ...(nextReasonTag ? { reasonTag: nextReasonTag } : {}),
@@ -295,7 +298,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                   Accuracy
                 </p>
                 <p className="font-mono text-sm font-bold text-[#10B981] tabular-nums">
-                  {offline.accuracy.toFixed(1)}%
+                  {Number.isFinite(offline.accuracy) ? offline.accuracy.toFixed(1) : '0.0'}%
                 </p>
               </div>
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-center">
@@ -351,7 +354,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
           )}
 
           {/* Subject-wise Breakdown */}
-          {offline.subjects.length > 0 && (
+          {Array.isArray(offline.subjects) && offline.subjects.length > 0 && (
             <div className="mt-5 overflow-x-auto border-t border-slate-100 pt-4">
               <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-slate-500">
                 Subject-wise Breakdown
@@ -377,7 +380,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                         {sub.score} / {sub.maxMarks}
                       </td>
                       <td className="py-2.5 px-2 text-right font-semibold text-[#10B981]">
-                        {sub.accuracy.toFixed(1)}%
+                        {Number.isFinite(sub.accuracy) ? sub.accuracy.toFixed(1) : '0.0'}%
                       </td>
                       <td className="py-2.5 px-2 text-right text-[#16A34A]">
                         {sub.correct ?? '—'}
@@ -557,15 +560,16 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
             <div className="space-y-4">
               {filteredQuestions.map((oq, idx) => {
                 const qNo = oq.qNo ?? idx + 1;
-                const cardKey = `${oq.questionId}-${oq.qNo ?? idx}`;
                 const metaId = getQuestionMetaId(oq);
+                const cardKey = metaId;
                 const savedMeta = mistakeMetaMap.get(metaId);
                 const starRating = savedMeta ? resolveStarRating(savedMeta) : resolveStarRating(oq);
                 const effectiveReason = normalizeMistakeReasonTag(
                   savedMeta ? savedMeta.reasonTag : oq.reasonTag
                 );
-                const effectiveRemark =
-                  savedMeta?.remark?.trim() || savedMeta?.note?.trim() || oq.remark?.trim() || '';
+                const effectiveRemark = savedMeta
+                  ? savedMeta.remark?.trim() || savedMeta.note?.trim() || ''
+                  : oq.remark?.trim() || '';
                 const isSolutionOpen = expandedSolutionIds.has(cardKey);
                 const isMulti = oq.type === 'MSQ';
                 const correctSet = normalizeAnswerTokens(oq.correctAnswer, isMulti);

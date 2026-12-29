@@ -915,6 +915,10 @@ export interface CustomFolderQuestionSnapshot {
   text: string;
   options?: Array<{ id?: string; label?: string; text: string }>;
   correctAnswer?: string | number;
+  correctAnswers?: string[];
+  acceptedNumericalValues?: number[];
+  numericalRange?: NumericalRange;
+  acceptedTextAnswers?: string[];
   solution?: string;
   images?: string[];
   type?: QuestionType;

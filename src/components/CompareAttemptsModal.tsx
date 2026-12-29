@@ -119,11 +119,19 @@ export const CompareAttemptsModal: React.FC<CompareAttemptsModalProps> = ({
   const [baseId, setBaseId] = useState<string>(() => resolveInitialId(initialBaseId, 1));
   const [targetId, setTargetId] = useState<string>(() => resolveInitialId(initialTargetId, 0));
 
-  // Guard against A === B when at least 2 records exist
+  // Keep baseId/targetId valid if records change and guard against A === B when >= 2 exist
   useEffect(() => {
-    if (sorted.length < 2 || baseId !== targetId) return;
-    const alt = sorted.find((r) => r.id !== targetId);
-    if (alt) setBaseId(alt.id);
+    if (sorted.length === 0) return;
+    const hasBase = sorted.some((r) => r.id === baseId);
+    const hasTarget = sorted.some((r) => r.id === targetId);
+    const nextTarget = hasTarget ? targetId : sorted[0].id;
+    let nextBase = hasBase ? baseId : (sorted[1]?.id ?? sorted[0].id);
+    if (sorted.length >= 2 && nextBase === nextTarget) {
+      const alt = sorted.find((r) => r.id !== nextTarget);
+      if (alt) nextBase = alt.id;
+    }
+    if (nextTarget !== targetId) setTargetId(nextTarget);
+    if (nextBase !== baseId) setBaseId(nextBase);
   }, [baseId, targetId, sorted]);
 
   const baseRecord = useMemo(

@@ -148,6 +148,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
     maintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE
   );
   const [maintEta, setMaintEta] = useState<string>(maintenanceStatus.eta ?? '');
+  const [maintDirty, setMaintDirty] = useState<boolean>(false);
   const [maintSaving, setMaintSaving] = useState<boolean>(false);
   const [maintFeedback, setMaintFeedback] = useState<{
     type: 'success' | 'error';
@@ -161,10 +162,11 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
   const [status, setStatus] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
   React.useEffect(() => {
+    if (maintDirty) return;
     setMaintEnabled(maintenanceStatus.maintenanceMode);
     setMaintMessage(maintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE);
     setMaintEta(maintenanceStatus.eta ?? '');
-  }, [maintenanceStatus.maintenanceMode, maintenanceStatus.message, maintenanceStatus.eta]);
+  }, [maintDirty, maintenanceStatus.maintenanceMode, maintenanceStatus.message, maintenanceStatus.eta]);
 
   const handleSaveMaintenance = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,6 +178,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
         message: maintMessage.trim() || DEFAULT_MAINTENANCE_MESSAGE,
         eta: maintEta.trim() || undefined,
       });
+      setMaintDirty(false);
       setMaintFeedback({
         type: 'success',
         text: maintEnabled
@@ -695,7 +698,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             <div className="min-w-0">
               <h3 className="font-display text-sm font-bold text-[#0F172A]">Maintenance Mode</h3>
               <p className="text-[11px] text-[#64748B]">
-                Blocks all non-admin users (online &amp; offline)
+                Blocks non-admins on launch or while online (admin always bypasses)
               </p>
             </div>
           </div>
@@ -719,6 +722,7 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
               disabled={maintSaving}
               onClick={() => {
                 setMaintEnabled((prev) => !prev);
+                setMaintDirty(true);
                 setMaintFeedback(null);
               }}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${
@@ -747,7 +751,10 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             maxLength={MAINTENANCE_MESSAGE_MAX_LENGTH}
             value={maintMessage}
             disabled={maintSaving}
-            onChange={(e) => setMaintMessage(e.target.value)}
+            onChange={(e) => {
+              setMaintMessage(e.target.value);
+              setMaintDirty(true);
+            }}
             placeholder={DEFAULT_MAINTENANCE_MESSAGE}
             className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
           />
@@ -760,7 +767,10 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
             maxLength={MAINTENANCE_ETA_MAX_LENGTH}
             value={maintEta}
             disabled={maintSaving}
-            onChange={(e) => setMaintEta(e.target.value)}
+            onChange={(e) => {
+              setMaintEta(e.target.value);
+              setMaintDirty(true);
+            }}
             placeholder="e.g. Back in 30 mins"
             className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
           />

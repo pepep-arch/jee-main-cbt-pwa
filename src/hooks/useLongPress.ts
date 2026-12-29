@@ -37,6 +37,7 @@ export function useLongPress({
   onLongPress,
 }: UseLongPressOptions): LongPressHandlers {
   const timerRef = useRef<number | null>(null);
+  const resetTriggerTimerRef = useRef<number | null>(null);
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
   const triggeredRef = useRef(false);
   const onLongPressRef = useRef(onLongPress);
@@ -50,21 +51,50 @@ export function useLongPress({
     startPosRef.current = null;
   }, []);
 
+  const scheduleTriggerReset = useCallback(() => {
+    if (resetTriggerTimerRef.current !== null) {
+      window.clearTimeout(resetTriggerTimerRef.current);
+    }
+    // Clear trailing click suppression shortly after pointer release so opening a
+    // portaled modal (whose backdrop absorbs the real click) cannot leave it stuck.
+    resetTriggerTimerRef.current = window.setTimeout(() => {
+      resetTriggerTimerRef.current = null;
+      triggeredRef.current = false;
+    }, 350);
+  }, []);
+
   useEffect(() => {
+    const handleBlur = () => {
+      clearTimer();
+      triggeredRef.current = false;
+    };
+    window.addEventListener('blur', handleBlur);
     return () => {
+      window.removeEventListener('blur', handleBlur);
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
+      if (resetTriggerTimerRef.current !== null) {
+        window.clearTimeout(resetTriggerTimerRef.current);
+      }
     };
-  }, []);
+  }, [clearTimer]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
       if (disabled) return;
+      if (!e.isPrimary) {
+        clearTimer();
+        return;
+      }
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (isInteractiveTarget(e.target)) return;
 
       triggeredRef.current = false;
+      if (resetTriggerTimerRef.current !== null) {
+        window.clearTimeout(resetTriggerTimerRef.current);
+        resetTriggerTimerRef.current = null;
+      }
       startPosRef.current = { x: e.clientX, y: e.clientY };
 
       if (timerRef.current !== null) {
@@ -80,14 +110,15 @@ export function useLongPress({
           // Ignore environments without vibration support
         }
         onLongPressRef.current();
+        scheduleTriggerReset();
       }, delayMs);
     },
-    [delayMs, disabled]
+    [clearTimer, delayMs, disabled, scheduleTriggerReset]
   );
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent) => {
-      if (!startPosRef.current || timerRef.current === null) return;
+      if (!e.isPrimary || !startPosRef.current || timerRef.current === null) return;
       const dx = Math.abs(e.clientX - startPosRef.current.x);
       const dy = Math.abs(e.clientY - startPosRef.current.y);
       if (dx > moveThresholdPx || dy > moveThresholdPx) {
@@ -100,6 +131,10 @@ export function useLongPress({
   const onClickCapture = useCallback((e: React.MouseEvent) => {
     if (triggeredRef.current) {
       triggeredRef.current = false;
+      if (resetTriggerTimerRef.current !== null) {
+        window.clearTimeout(resetTriggerTimerRef.current);
+        resetTriggerTimerRef.current = null;
+      }
       e.preventDefault();
       e.stopPropagation();
     }

@@ -95,6 +95,17 @@ export function normalizeFolderColor(value: unknown): FolderColorKey {
   return 'indigo';
 }
 
+export const MAX_CUSTOM_FOLDER_ITEMS = 500;
+
+export function normalizeSafeFolderId(rawId: string): string {
+  const safe = rawId
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .slice(0, 128);
+  return safe || generateCustomFolderId();
+}
+
 export function generateCustomFolderId(nowMs: number = Date.now()): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `FLD-${nowMs.toString(36)}-${rand}`;
@@ -112,7 +123,9 @@ export function createCustomFolder(params: {
     throw new Error('Folder name cannot be empty.');
   }
   return {
-    folderId: params.folderId?.trim() || generateCustomFolderId(nowMs),
+    folderId: params.folderId?.trim()
+      ? normalizeSafeFolderId(params.folderId)
+      : generateCustomFolderId(nowMs),
     name: cleanName,
     color: normalizeFolderColor(params.color),
     items: [],
@@ -151,6 +164,28 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
       typeof snap.correctAnswer === 'string' || typeof snap.correctAnswer === 'number'
         ? snap.correctAnswer
         : undefined;
+    const correctAnswers = Array.isArray(snap.correctAnswers)
+      ? snap.correctAnswers.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+      : undefined;
+    const acceptedNumericalValues = Array.isArray(snap.acceptedNumericalValues)
+      ? snap.acceptedNumericalValues.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      : undefined;
+    const nr = snap.numericalRange;
+    const numericalRange =
+      nr &&
+      typeof nr === 'object' &&
+      typeof (nr as { min?: unknown }).min === 'number' &&
+      Number.isFinite((nr as { min: number }).min) &&
+      typeof (nr as { max?: unknown }).max === 'number' &&
+      Number.isFinite((nr as { max: number }).max)
+        ? {
+            min: (nr as { min: number }).min,
+            max: (nr as { max: number }).max,
+          }
+        : undefined;
+    const acceptedTextAnswers = Array.isArray(snap.acceptedTextAnswers)
+      ? snap.acceptedTextAnswers.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      : undefined;
     const solution = typeof snap.solution === 'string' ? snap.solution : undefined;
     const images = Array.isArray(snap.images)
       ? snap.images.filter((img): img is string => typeof img === 'string')
@@ -163,6 +198,12 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
       text,
       ...(options && options.length > 0 ? { options } : {}),
       ...(correctAnswer !== undefined ? { correctAnswer } : {}),
+      ...(correctAnswers && correctAnswers.length > 0 ? { correctAnswers } : {}),
+      ...(acceptedNumericalValues && acceptedNumericalValues.length > 0
+        ? { acceptedNumericalValues }
+        : {}),
+      ...(numericalRange ? { numericalRange } : {}),
+      ...(acceptedTextAnswers && acceptedTextAnswers.length > 0 ? { acceptedTextAnswers } : {}),
       ...(solution !== undefined ? { solution } : {}),
       ...(images && images.length > 0 ? { images } : {}),
       ...(type ? { type } : {}),
@@ -197,9 +238,10 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
 export function sanitizeCustomFolder(raw: unknown): CustomFolder | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const folderId = typeof obj.folderId === 'string' ? obj.folderId.trim() : '';
+  const rawFolderId = typeof obj.folderId === 'string' ? obj.folderId.trim() : '';
   const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
-  if (!folderId || !name) return null;
+  if (!rawFolderId || !name) return null;
+  const folderId = normalizeSafeFolderId(rawFolderId);
 
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
   const seen = new Set<string>();
@@ -221,7 +263,7 @@ export function sanitizeCustomFolder(raw: unknown): CustomFolder | null {
     folderId,
     name,
     color: normalizeFolderColor(obj.color),
-    items: items.slice(0, 500),
+    items: items.slice(0, MAX_CUSTOM_FOLDER_ITEMS),
     createdAt,
     updatedAt,
   };
@@ -230,6 +272,7 @@ export function sanitizeCustomFolder(raw: unknown): CustomFolder | null {
 /**
  * Pure membership update across all folders for a single question item.
  * Returns only the folders whose membership actually changed (with updated timestamps).
+ * Enforces the 500-item per-folder cap so local state never diverges from cloud sync.
  */
 export function computeFolderMembershipUpdates(
   folders: CustomFolder[],
@@ -244,6 +287,11 @@ export function computeFolderMembershipUpdates(
     const shouldHave = selectedSet.has(folder.folderId);
     if (currentlyHas === shouldHave) {
       return folder;
+    }
+    if (shouldHave && folder.items.length >= MAX_CUSTOM_FOLDER_ITEMS) {
+      throw new Error(
+        `Folder "${folder.name}" has reached the maximum of ${MAX_CUSTOM_FOLDER_ITEMS} questions.`
+      );
     }
     const nextItems = shouldHave
       ? [{ ...item, addedAt: nowMs }, ...folder.items.filter((e) => e.metaId !== item.metaId)]
@@ -317,6 +365,16 @@ export function buildFolderItemFromQuestion(params: {
         text: o.html,
       })),
       correctAnswer: question.correctAnswer,
+      ...(question.correctAnswers && question.correctAnswers.length > 0
+        ? { correctAnswers: question.correctAnswers }
+        : {}),
+      ...(question.acceptedNumericalValues && question.acceptedNumericalValues.length > 0
+        ? { acceptedNumericalValues: question.acceptedNumericalValues }
+        : {}),
+      ...(question.numericalRange ? { numericalRange: question.numericalRange } : {}),
+      ...(question.acceptedTextAnswers && question.acceptedTextAnswers.length > 0
+        ? { acceptedTextAnswers: question.acceptedTextAnswers }
+        : {}),
       ...(question.solutionHtml ? { solution: question.solutionHtml } : {}),
       type: question.type,
       ...(question.section ? { section: question.section } : {}),
@@ -420,6 +478,16 @@ export function buildCustomFolderPracticePaper(
       questionHtml: text,
       options,
       correctAnswer: rawCorrect,
+      ...(snap?.correctAnswers && snap.correctAnswers.length > 0
+        ? { correctAnswers: snap.correctAnswers }
+        : {}),
+      ...(snap?.acceptedNumericalValues && snap.acceptedNumericalValues.length > 0
+        ? { acceptedNumericalValues: snap.acceptedNumericalValues }
+        : {}),
+      ...(snap?.numericalRange ? { numericalRange: snap.numericalRange } : {}),
+      ...(snap?.acceptedTextAnswers && snap.acceptedTextAnswers.length > 0
+        ? { acceptedTextAnswers: snap.acceptedTextAnswers }
+        : {}),
       solutionHtml: snap?.solution || '',
       originMetaId: item.metaId,
       originTestId: item.testId,

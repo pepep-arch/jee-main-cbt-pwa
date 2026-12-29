@@ -220,6 +220,9 @@ export default function App() {
   const [maintenanceChecking, setMaintenanceChecking] = useState(true);
   const [maintenanceRefreshing, setMaintenanceRefreshing] = useState(false);
   const [turningOffMaintenance, setTurningOffMaintenance] = useState(false);
+  const maintenanceSeqRef = useRef(0);
+  const maintenanceBlockedRef = useRef(false);
+  const lastDirectBackPopRef = useRef(false);
   const [publicPapers, setPublicPapers] = useState<PublicPaperEntry[]>([]);
   const [loadingPublicPaperId, setLoadingPublicPaperId] = useState<string | null>(null);
   const [staticPyqCatalog, setStaticPyqCatalog] = useState<PyqCatalogEntry[]>([]);
@@ -431,7 +434,14 @@ export default function App() {
   }, [syncHistory]);
 
   useEffect(() => {
-    const handleBackAction = (): boolean => {
+    const handleBackAction = (fromPopState: boolean): boolean => {
+      if (fromPopState && lastDirectBackPopRef.current) {
+        lastDirectBackPopRef.current = false;
+        return true;
+      }
+      if (maintenanceBlockedRef.current) {
+        return false;
+      }
       const overlayOutcome = consumeOverlayPopstate();
       if (overlayOutcome === 'ignored' || overlayOutcome === 'overlay_closed') {
         return true;
@@ -450,11 +460,19 @@ export default function App() {
         viewRef.current = nextView;
         setView(nextView);
         window.scrollTo(0, 0);
-        if (currentView.name === 'review' && histState?.jeeCbtView === 'exam') {
+        const shouldPopHistory =
+          (!fromPopState &&
+            (histState?.jeeCbtView === 'instructions' ||
+              histState?.jeeCbtView === 'review' ||
+              histState?.jeeCbtView === 'offline_review' ||
+              histState?.jeeCbtView === 'exam')) ||
+          (currentView.name === 'review' && histState?.jeeCbtView === 'exam');
+        if (shouldPopHistory) {
           try {
+            lastDirectBackPopRef.current = !fromPopState;
             window.history.back();
           } catch {
-            // Ignore history restrictions
+            lastDirectBackPopRef.current = false;
           }
         }
         return true;
@@ -472,11 +490,11 @@ export default function App() {
     };
 
     const handlePopState = () => {
-      handleBackAction();
+      handleBackAction(true);
     };
 
-    (window as unknown as { __jeeCbtHandleBack?: () => boolean }).__jeeCbtHandleBack =
-      handleBackAction;
+    (window as unknown as { __jeeCbtHandleBack?: () => boolean }).__jeeCbtHandleBack = () =>
+      handleBackAction(false);
     window.addEventListener('popstate', handlePopState);
     return () => {
       delete (window as unknown as { __jeeCbtHandleBack?: () => boolean }).__jeeCbtHandleBack;
@@ -500,16 +518,6 @@ export default function App() {
       window.scrollTo(0, 0);
     }
   }, [view.name, activeReviewId]);
-
-  useEffect(() => {
-    if (loading) {
-      pwaUpdateController.setExamState('booting');
-    } else if (view.name === 'exam') {
-      pwaUpdateController.setExamState('exam');
-    } else {
-      pwaUpdateController.setExamState('idle');
-    }
-  }, [loading, view.name]);
 
   const refreshAllFromDB = useCallback(async () => {
     const [p, a, off, an, br, mm, cf, active, summary] = await Promise.all([
@@ -712,9 +720,11 @@ export default function App() {
 
   // Live server Maintenance Mode check + real-time listener + online/offline/visibility re-checks
   const checkLiveMaintenance = useCallback(async (opts?: { showRefreshing?: boolean }) => {
+    const seq = ++maintenanceSeqRef.current;
     if (opts?.showRefreshing) setMaintenanceRefreshing(true);
     try {
       const result = await fetchLiveMaintenanceStatus();
+      if (seq !== maintenanceSeqRef.current) return;
       if (result.verified && result.status) {
         setLiveMaintenanceStatus(result.status);
         setCachedMaintenanceStatus(result.status);
@@ -723,8 +733,12 @@ export default function App() {
         setCachedMaintenanceStatus(result.status);
       }
     } finally {
-      setMaintenanceChecking(false);
-      if (opts?.showRefreshing) setMaintenanceRefreshing(false);
+      if (seq === maintenanceSeqRef.current) {
+        setMaintenanceChecking(false);
+        if (opts?.showRefreshing) setMaintenanceRefreshing(false);
+      } else if (opts?.showRefreshing) {
+        setMaintenanceRefreshing(false);
+      }
     }
   }, []);
 
@@ -736,6 +750,7 @@ export default function App() {
       ({ status, fromCache }) => {
         if (!active) return;
         if (!fromCache) {
+          maintenanceSeqRef.current += 1;
           setLiveMaintenanceStatus(status);
           setCachedMaintenanceStatus(status);
           setLiveVerifiedThisSession(true);
@@ -793,9 +808,30 @@ export default function App() {
     cachedStatus: cachedMaintenanceStatus,
   });
 
+  // Never abruptly unmount an active in-memory exam or lock out an offline-only strict exam resume.
+  const bypassMaintenanceForExam =
+    !maintenanceEnvOverride &&
+    ((view.name === 'exam' && maintenanceGate.reason === 'maintenance') ||
+      (maintenanceGate.reason === 'offline_unverified' && inProgress !== null));
+  const isMaintenanceBlocking = maintenanceGate.access === 'block' && !bypassMaintenanceForExam;
+  maintenanceBlockedRef.current = isMaintenanceBlocking;
+
+  useEffect(() => {
+    if (loading || maintenanceGate.access === 'loading') {
+      pwaUpdateController.setExamState('booting');
+    } else if (isMaintenanceBlocking) {
+      pwaUpdateController.setExamState('idle');
+    } else if (view.name === 'exam') {
+      pwaUpdateController.setExamState('exam');
+    } else {
+      pwaUpdateController.setExamState('idle');
+    }
+  }, [loading, maintenanceGate.access, isMaintenanceBlocking, view.name]);
+
   const handleSaveMaintenanceStatus = useCallback(
     async (params: { maintenanceMode: boolean; message: string; eta?: string }) => {
       const updated = await setMaintenanceStatus(params);
+      maintenanceSeqRef.current += 1;
       setLiveMaintenanceStatus(updated);
       setCachedMaintenanceStatus(updated);
       setLiveVerifiedThisSession(true);
@@ -815,7 +851,7 @@ export default function App() {
       await handleSaveMaintenanceStatus({
         maintenanceMode: false,
         message: effectiveMaintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE,
-        eta: effectiveMaintenanceStatus.eta,
+        eta: undefined,
       });
     } catch (err) {
       setFeedback({
@@ -825,11 +861,7 @@ export default function App() {
     } finally {
       setTurningOffMaintenance(false);
     }
-  }, [
-    effectiveMaintenanceStatus.eta,
-    effectiveMaintenanceStatus.message,
-    handleSaveMaintenanceStatus,
-  ]);
+  }, [effectiveMaintenanceStatus.message, handleSaveMaintenanceStatus]);
   useEffect(() => {
     let active = true;
     async function loadLiveCatalog() {
@@ -1411,11 +1443,28 @@ export default function App() {
 
   const handleMaintenanceDevSignIn = useCallback(async () => {
     try {
-      await handleGoogleSignIn();
+      const user = await signInWithGoogleForBackup();
+      if (isAdminEmail(user.email) && user.emailVerified) {
+        const prevOwner = getLocalDataOwner();
+        if (resolveAccountDataIsolation(prevOwner, user.uid) === 'conflict' && prevOwner) {
+          syncPausedForConflictRef.current = true;
+          setAccountConflict({
+            user,
+            previousOwnerUid: prevOwner,
+            pendingProfile: { storageMode: 'cloud' },
+          });
+        } else {
+          setLocalDataOwner(user.uid);
+          syncPausedForConflictRef.current = false;
+          void syncWithFirebase(user, { storageMode: 'cloud' }).catch((err) => {
+            console.warn('Background sync after admin maintenance sign-in failed:', err);
+          });
+        }
+      }
     } catch (err) {
       throw new Error(friendlyAuthError(err));
     }
-  }, [handleGoogleSignIn]);
+  }, [syncWithFirebase]);
 
   const handleCloudSignOut = useCallback(async () => {
     try {
@@ -2038,7 +2087,7 @@ export default function App() {
         type: 'error',
         text: `Submission save failed: ${errMsg}`,
       });
-      return;
+      throw err;
     }
     setPendingFailedAttempt(null);
     await refreshAllFromDB();
@@ -2050,14 +2099,23 @@ export default function App() {
       !syncPausedForConflictRef.current &&
       (typeof navigator === 'undefined' || navigator.onLine !== false);
     if (shouldSyncBeforeReload) {
-      await Promise.race([
-        runSilentBackgroundSync({ immediate: true }),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
-      ]);
+      let timerId: number | null = null;
+      try {
+        await Promise.race([
+          runSilentBackgroundSync({ immediate: true }),
+          new Promise<void>((resolve) => {
+            timerId = window.setTimeout(resolve, 4000);
+          }),
+        ]);
+      } finally {
+        if (timerId !== null) window.clearTimeout(timerId);
+      }
     } else {
       scheduleBackgroundSync(1000);
     }
-    void pwaUpdateController.applyDeferredUpdateAfterExam();
+    if (viewRef.current.name !== 'exam') {
+      void pwaUpdateController.applyDeferredUpdateAfterExam();
+    }
   };
 
   const handleRetrySavePendingAttempt = async () => {
@@ -2065,6 +2123,8 @@ export default function App() {
     setRetryingSaveAttempt(true);
     try {
       await handleExamSubmitted(pendingFailedAttempt.attempt);
+    } catch {
+      // handleExamSubmitted already updated pendingFailedAttempt and error feedback.
     } finally {
       setRetryingSaveAttempt(false);
     }
@@ -2245,6 +2305,7 @@ export default function App() {
       for (const a of refreshed.attempts) clearTombstone('attempts', a.attemptId);
       for (const an of refreshed.analyses) clearTombstone('analyses', an.analysisId);
       for (const off of refreshed.offlineAnalyses) clearTombstone('offlineAnalyses', off.id);
+      for (const cf of refreshed.customFolders) clearTombstone('customFolders', cf.folderId);
       setFeedback({
         type: summary.skippedPapers.length > 0 ? 'warning' : 'success',
         text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.offlineAnalysisCount ?? 0} offline tests.`,
@@ -2419,7 +2480,8 @@ export default function App() {
   }
 
   // Block all non-admin users when Maintenance Mode is ON or offline/unverified
-  if (maintenanceGate.access === 'block') {
+  // (unless finishing an active local exam or resuming a saved offline strict-mode exam).
+  if (isMaintenanceBlocking) {
     return (
       <MaintenanceScreen
         message={maintenanceGate.displayMessage}

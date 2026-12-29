@@ -327,6 +327,9 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
       questionId: target.questionId,
       bookmarked: nextRating > 0,
       starRating: nextRating,
+      ...(typeof existingMeta?.syllabusPending === 'boolean'
+        ? { syllabusPending: existingMeta.syllabusPending }
+        : {}),
       mastered: getEffectiveMastered(questionId, existingMeta),
       note: existingMeta?.note ?? '',
       ...(existingMeta?.reasonTag ? { reasonTag: existingMeta.reasonTag } : {}),
@@ -342,6 +345,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     if (!onSaveMistakeMeta) return;
     const target = getMetaTarget(questionId);
     const existingMeta = mistakeMetaMap.get(target.metaId);
+    const existingStar = resolveStarRating(existingMeta);
     const cleanNote = noteDraft.trim();
     setNoteSaving(true);
     try {
@@ -349,7 +353,11 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         metaId: target.metaId,
         testId: target.testId,
         questionId: target.questionId,
-        bookmarked: existingMeta?.bookmarked ?? false,
+        bookmarked: existingStar > 0,
+        starRating: existingStar,
+        ...(typeof existingMeta?.syllabusPending === 'boolean'
+          ? { syllabusPending: existingMeta.syllabusPending }
+          : {}),
         mastered: getEffectiveMastered(questionId, existingMeta),
         note: cleanNote,
         remark: cleanNote,

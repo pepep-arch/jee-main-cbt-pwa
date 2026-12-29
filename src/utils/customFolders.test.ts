@@ -124,3 +124,75 @@ test('buildCustomFolderPracticePaper builds runnable paper and skips un-keyed it
   const emptyFolder = createCustomFolder({ folderId: 'F2', name: 'Empty', nowMs: 100 });
   assert.throws(() => buildCustomFolderPracticePaper(emptyFolder), /no practiceable/i);
 });
+
+test('custom folder practice preserves range numerical, multi-value numerical, text, and MSQ grading fields', () => {
+  const folder = createCustomFolder({ folderId: 'my folder:1', name: 'Special Keys', nowMs: 100 });
+  assert.equal(folder.folderId, 'my_folder_1');
+
+  folder.items = [
+    makeItem({
+      metaId: 'T1::num1',
+      questionId: 'num1',
+      questionSnapshot: {
+        text: 'Range Q',
+        correctAnswer: '2.5–3.5',
+        numericalRange: { min: 2.5, max: 3.5 },
+        type: 'NUMERICAL',
+      },
+    }),
+    makeItem({
+      metaId: 'T1::num2',
+      questionId: 'num2',
+      questionSnapshot: {
+        text: 'Multi Num Q',
+        correctAnswer: '1 or 2',
+        acceptedNumericalValues: [1, 2],
+        type: 'NUMERICAL',
+      },
+    }),
+    makeItem({
+      metaId: 'T1::txt1',
+      questionId: 'txt1',
+      questionSnapshot: {
+        text: 'Text Q',
+        correctAnswer: 'foo / bar',
+        acceptedTextAnswers: ['foo', 'bar'],
+        type: 'TEXT',
+      },
+    }),
+    makeItem({
+      metaId: 'T1::msq1',
+      questionId: 'msq1',
+      questionSnapshot: {
+        text: 'MSQ Q',
+        options: [
+          { id: 'A', label: 'A', text: 'Opt A' },
+          { id: 'B', label: 'B', text: 'Opt B' },
+          { id: 'C', label: 'C', text: 'Opt C' },
+        ],
+        correctAnswer: 'A,C',
+        correctAnswers: ['A', 'C'],
+        type: 'MSQ',
+      },
+    }),
+  ];
+
+  const sanitized = sanitizeCustomFolder(folder);
+  assert.ok(sanitized);
+  const paper = buildCustomFolderPracticePaper(sanitized, 999);
+  assert.deepEqual(paper.questions[0].numericalRange, { min: 2.5, max: 3.5 });
+  assert.deepEqual(paper.questions[1].acceptedNumericalValues, [1, 2]);
+  assert.deepEqual(paper.questions[2].acceptedTextAnswers, ['foo', 'bar']);
+  assert.deepEqual(paper.questions[3].correctAnswers, ['A', 'C']);
+});
+
+test('computeFolderMembershipUpdates enforces 500-item folder cap', () => {
+  const full = createCustomFolder({ folderId: 'FULL', name: 'Full', nowMs: 100 });
+  full.items = Array.from({ length: 500 }, (_, i) =>
+    makeItem({ metaId: `T1::q${i}`, questionId: `q${i}`, questionNumber: i + 1 })
+  );
+  assert.throws(
+    () => computeFolderMembershipUpdates([full], makeItem({ metaId: 'T1::q501' }), ['FULL']),
+    /500/
+  );
+});

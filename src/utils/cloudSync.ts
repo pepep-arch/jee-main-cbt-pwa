@@ -54,7 +54,11 @@ import {
   sanitizeDeletedTombstones,
   sanitizeUsername,
 } from './appPrefs';
-import { sanitizeCustomFolder } from './customFolders';
+import {
+  MAX_CUSTOM_FOLDER_ITEMS,
+  normalizeFolderColor,
+  sanitizeCustomFolder,
+} from './customFolders';
 import { normalizeMistakeReasonTag, resolveStarRating } from './mistakeNotebook';
 import { computePaperMaxMarks, validateAndNormalizePaper } from './scoring';
 
@@ -904,16 +908,21 @@ export async function pushLocalBackupToCloud(params: {
   onProgress?.('Syncing custom folders...');
   for (const folder of customFolders) {
     const docId = toSafeDocId(folder.folderId);
-    const cleanItems = stripUndefinedDeep(folder.items.slice(0, 500));
+    const cleanName = folder.name.trim().slice(0, 80);
+    if (!cleanName) {
+      if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
+      continue;
+    }
+    const cleanItems = stripUndefinedDeep(folder.items.slice(0, MAX_CUSTOM_FOLDER_ITEMS));
     const payloadToCheck = {
-      name: folder.name.slice(0, 80),
-      color: folder.color,
+      name: cleanName,
+      color: normalizeFolderColor(folder.color),
       items: cleanItems,
       createdAtMs: Math.max(0, folder.createdAt),
       updatedAtMs: Math.max(0, folder.updatedAt),
     };
     if (estimateByteSize(payloadToCheck) > MAX_DOC_BYTES) {
-      skippedOversized.push(`Folder: ${folder.name}`);
+      skippedOversized.push(`Folder: ${cleanName}`);
       if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
       continue;
     }
@@ -1026,7 +1035,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
         fetchAllOwnedDocs(metaPath, userId, MISTAKE_META_PAGE_SIZE),
         fetchAllOwnedDocs(analysesPath, userId, SYNC_PAGE_SIZE),
         fetchAllOwnedDocs(offlinePath, userId, SYNC_PAGE_SIZE),
-        fetchAllOwnedDocs(foldersPath, userId, SYNC_PAGE_SIZE).catch(() => []),
+        fetchAllOwnedDocs(foldersPath, userId, SYNC_PAGE_SIZE),
       ]);
 
     const existingDocIds: CloudCollectionDocIds = {

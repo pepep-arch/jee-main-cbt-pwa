@@ -380,7 +380,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <img
-              src="/assets/aistudio/1796991996817_b594f91a.png"
+              src="/icon.svg"
               alt="CBT Engine logo"
               className="h-8 w-8 rounded-lg object-cover shrink-0 ring-1 ring-white/20"
             />

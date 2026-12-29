@@ -466,9 +466,38 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
         .map((s) => {
           const secInstructions = normalizeStringList(s.instructions);
           if (s.maxAttempt !== undefined) {
-            if (typeof s.maxAttempt !== 'number' || !Number.isFinite(s.maxAttempt) || s.maxAttempt <= 0) {
+            if (
+              typeof s.maxAttempt !== 'number' ||
+              !Number.isFinite(s.maxAttempt) ||
+              !Number.isInteger(s.maxAttempt) ||
+              s.maxAttempt <= 0
+            ) {
               throw new Error(
-                `Section "${s.name.trim()}": maxAttempt (${String(s.maxAttempt)}) must be greater than 0.`
+                `Section "${s.name.trim()}": maxAttempt (${String(s.maxAttempt)}) must be a whole number greater than 0.`
+              );
+            }
+          }
+          if (s.markingScheme && typeof s.markingScheme === 'object') {
+            const sm = s.markingScheme;
+            if (typeof sm.correct === 'number' && Number.isFinite(sm.correct) && sm.correct <= 0) {
+              throw new Error(
+                `Section "${s.name.trim()}": markingScheme.correct (${sm.correct}) must be greater than 0.`
+              );
+            }
+            if (typeof sm.wrong === 'number' && Number.isFinite(sm.wrong) && sm.wrong > 0) {
+              throw new Error(
+                `Section "${s.name.trim()}": markingScheme.wrong (${sm.wrong}) cannot be positive.`
+              );
+            }
+            if (
+              typeof sm.partial === 'number' &&
+              Number.isFinite(sm.partial) &&
+              typeof sm.correct === 'number' &&
+              Number.isFinite(sm.correct) &&
+              sm.partial > sm.correct
+            ) {
+              throw new Error(
+                `Section "${s.name.trim()}": markingScheme.partial (${sm.partial}) cannot exceed correct (${sm.correct}).`
               );
             }
           }
@@ -478,9 +507,9 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
               ? { subject: s.subject.trim() }
               : {}),
             ...(typeof s.maxAttempt === 'number' &&
-            Number.isFinite(s.maxAttempt) &&
+            Number.isInteger(s.maxAttempt) &&
             s.maxAttempt > 0
-              ? { maxAttempt: Math.floor(s.maxAttempt) }
+              ? { maxAttempt: s.maxAttempt }
               : {}),
             ...(typeof s.durationMinutes === 'number' &&
             Number.isFinite(s.durationMinutes) &&
@@ -878,7 +907,19 @@ export function validateAndNormalizePaper(raw: unknown): TestPaper {
     }
     const hasQuestionMarkingOverride = Object.keys(qMarkingOverride).length > 0;
     if (hasQuestionMarkingOverride) {
-      normalizePartialMarkingRule(qMarkingOverride, defaultRule);
+      let effectiveBase =
+        type === 'MCQ'
+          ? markingScheme.mcq
+          : type === 'MSQ'
+            ? markingScheme.msq ?? defaultRule
+            : type === 'TEXT'
+              ? markingScheme.text ?? defaultRule
+              : markingScheme.numerical;
+      const sectionRule = getSectionRule(sections, subject, section);
+      if (sectionRule?.markingScheme) {
+        effectiveBase = normalizePartialMarkingRule(sectionRule.markingScheme, effectiveBase);
+      }
+      normalizePartialMarkingRule(qMarkingOverride, effectiveBase);
     }
 
     const passageId =

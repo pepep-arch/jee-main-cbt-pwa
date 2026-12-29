@@ -51,22 +51,29 @@ export const AddToFolderSheet: React.FC<AddToFolderSheetProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.metaId]);
 
+  const saveBusyRef = React.useRef(saveBusy);
+  const createBusyRef = React.useRef(createBusy);
+  const onCloseRef = React.useRef(onClose);
+  saveBusyRef.current = saveBusy;
+  createBusyRef.current = createBusy;
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saveBusy && !createBusy) {
+      if (e.key === 'Escape' && !saveBusyRef.current && !createBusyRef.current) {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     const unregister = registerOverlayBackHandler('add-to-folder-sheet', () => {
-      if (!saveBusy && !createBusy) onClose();
+      if (!saveBusyRef.current && !createBusyRef.current) onCloseRef.current();
     });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       unregister();
     };
-  }, [createBusy, onClose, saveBusy]);
+  }, []);
 
   const toggleFolder = (folderId: string) => {
     setSelectedIds((prev) => {

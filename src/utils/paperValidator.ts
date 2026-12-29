@@ -34,13 +34,13 @@ export interface PaperValidationPreview {
 export const MAX_IMPORT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 const SINGLE_BACKSLASH_LATEX_RE =
-  /(?<!\\)\\(?=(times|theta|tan|to|text|tau|tilde|triangle|frac|forall|nu|neq|nabla|beta|bar|begin|binom|rho|right|rightarrow)(?![a-zA-Z]))/g;
+  /(^|[^\\])((?:\\\\)*)\\(?=(times|theta|tan|to|text|tau|tilde|triangle|frac|forall|nu|neq|nabla|beta|bar|begin|binom|rho|right|rightarrow)(?![a-zA-Z]))/g;
 
 export function repairLatexJsonBackslashes(raw: string): { repaired: string; count: number } {
   let count = 0;
-  const repaired = raw.replace(SINGLE_BACKSLASH_LATEX_RE, () => {
+  const repaired = raw.replace(SINGLE_BACKSLASH_LATEX_RE, (_m, p1: string, p2: string) => {
     count += 1;
-    return '\\\\';
+    return `${p1}${p2}\\\\`;
   });
   return { repaired, count };
 }
@@ -109,36 +109,45 @@ function parseJsonWithLocation(
   try {
     return { ok: true, data: JSON.parse(repaired), latexRepairsCount };
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : 'Invalid JSON syntax.';
-    const lineColMatch = rawMsg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
-    if (lineColMatch) {
+    // Re-parse original rawText on failure so line/column offsets are not skewed by inserted backslashes.
+    let errForLocation: unknown = err;
+    if (latexRepairsCount > 0) {
+      try {
+        JSON.parse(rawText);
+      } catch (origErr) {
+        errForLocation = origErr;
+      }
+    }
+    const rawMsg = errForLocation instanceof Error ? errForLocation.message : 'Invalid JSON syntax.';
+  const lineColMatch = rawMsg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
+  if (lineColMatch) {
+    return {
+      ok: false,
+      latexRepairsCount,
+      issue: {
+        location: `Line ${lineColMatch[1]}, Col ${lineColMatch[2]}`,
+        message: rawMsg,
+      },
+    };
+  }
+  const posMatch = rawMsg.match(/position\s+(\d+)/i);
+  if (posMatch) {
+    const idx = Number(posMatch[1]);
+    if (Number.isFinite(idx) && idx >= 0) {
+      const upTo = rawText.slice(0, idx);
+      const lines = upTo.split('\n');
+      const line = lines.length;
+      const col = (lines[lines.length - 1]?.length ?? 0) + 1;
       return {
         ok: false,
         latexRepairsCount,
         issue: {
-          location: `Line ${lineColMatch[1]}, Col ${lineColMatch[2]}`,
+          location: `Line ${line}, Col ${col}`,
           message: rawMsg,
         },
       };
     }
-    const posMatch = rawMsg.match(/position\s+(\d+)/i);
-    if (posMatch) {
-      const idx = Number(posMatch[1]);
-      if (Number.isFinite(idx) && idx >= 0) {
-        const upTo = rawText.slice(0, idx);
-        const lines = upTo.split('\n');
-        const line = lines.length;
-        const col = (lines[lines.length - 1]?.length ?? 0) + 1;
-        return {
-          ok: false,
-          latexRepairsCount,
-          issue: {
-            location: `Line ${line}, Col ${col}`,
-            message: rawMsg,
-          },
-        };
-      }
-    }
+  }
     return {
       ok: false,
       latexRepairsCount,

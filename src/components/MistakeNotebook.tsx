@@ -623,7 +623,14 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       setActiveChapter(null)
     );
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !srsSession && !miniOpen) {
+      if (
+        e.key === 'Escape' &&
+        !srsSession &&
+        !miniOpen &&
+        !folderSheetItem &&
+        !srsIntroOpen &&
+        !srsScopeModalOpen
+      ) {
         setActiveChapter(null);
       }
     };
@@ -632,7 +639,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       unregister();
       window.removeEventListener('keydown', onKey);
     };
-  }, [activeChapter, srsSession, miniOpen]);
+  }, [activeChapter, srsSession, miniOpen, folderSheetItem, srsIntroOpen, srsScopeModalOpen]);
 
   const openChapterWindow = (
     subject: string,
@@ -657,11 +664,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
     );
     const left = items.filter((item) => item.latestStatus === 'unattempted');
     const starred = items
-      .filter((item) => item.starRating > 0 && matchesStarRatingFilter(item.starRating, viewMode === 'marked' ? starFilter : 'all'))
+      .filter((item) => item.starRating > 0)
       .sort((a, b) => b.starRating - a.starRating || b.lastAttemptAt - a.lastAttemptAt || a.qNo - b.qNo);
     const notes = items.filter((item) => Boolean(item.remark && item.remark.trim().length > 0));
     return { items, wrong, left, starred, notes };
-  }, [activeChapter, allItems, viewMode, starFilter]);
+  }, [activeChapter, allItems]);
 
   // Mini-test pool calculation
   const miniAvailableChapters = useMemo(() => {
@@ -798,9 +805,13 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       setEditingRemarkIds((prev) => ({ ...prev, [item.metaId]: false }));
       return;
     }
-    await saveMetaWithFeedback(item, buildMetaPayload(item, { remark: cleaned, note: cleaned }));
-    clearRemarkDraft(item.metaId);
-    setEditingRemarkIds((prev) => ({ ...prev, [item.metaId]: false }));
+    try {
+      await saveMetaWithFeedback(item, buildMetaPayload(item, { remark: cleaned, note: cleaned }));
+      clearRemarkDraft(item.metaId);
+      setEditingRemarkIds((prev) => ({ ...prev, [item.metaId]: false }));
+    } catch {
+      // Keep draft open; saveMetaWithFeedback already surfaces the error toast.
+    }
   };
 
   const handleSrsToggleClick = () => {
@@ -869,8 +880,11 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
       let nextItems = srsSession.items;
       let nextRequeuedIds = srsSession.requeuedMetaIds;
       if (rating === 'again') {
+        const itemsWithUpdatedCurrent = srsSession.items.map((it, i) =>
+          i === srsSession.index ? { ...it, srs: nextSrs } : it
+        );
         const res = requeueItemOnAgain(
-          srsSession.items,
+          itemsWithUpdatedCurrent,
           srsSession.index,
           srsSession.requeuedMetaIds
         );
@@ -1471,15 +1485,15 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         {/* 3-Column Equal-Width Subject Bar (Phy / Chem / Math) */}
         {(() => {
           const coreSubjects = [
-            { label: 'Phy', match: (s: string) => s.toLowerCase().startsWith('phys') },
-            { label: 'Chem', match: (s: string) => s.toLowerCase().startsWith('chem') },
-            { label: 'Math', match: (s: string) => s.toLowerCase().startsWith('math') },
+            { label: 'Phy', value: 'Physics', match: (s: string) => s.toLowerCase().startsWith('phys') },
+            { label: 'Chem', value: 'Chemistry', match: (s: string) => s.toLowerCase().startsWith('chem') },
+            { label: 'Math', value: 'Mathematics', match: (s: string) => s.toLowerCase().startsWith('math') },
           ].map((def) => {
-            const matched = subjectTabs.entries.find(([name]) => def.match(name));
+            const matched = subjectTabs.entries.filter(([name]) => def.match(name));
             return {
               shortLabel: def.label,
-              value: matched ? matched[0] : def.label === 'Phy' ? 'Physics' : def.label === 'Chem' ? 'Chemistry' : 'Mathematics',
-              count: matched ? matched[1] : 0,
+              value: matched.length > 0 ? matched[0][0] : def.value,
+              count: matched.reduce((sum, [, cnt]) => sum + cnt, 0),
             };
           });
           const extraSubjects = subjectTabs.entries.filter(
@@ -1867,24 +1881,6 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                       const nextMode: NotebookViewMode = isMistake ? 'mistakes' : 'marked';
                       if (nextMode === 'mistakes' && item.mastered) {
                         setHideMastered(false);
-                      }
-                      const targetPool =
-                        nextMode === 'marked'
-                          ? allItems.filter((i) => i.bookmarked)
-                          : allItems.filter(
-                              (i) => i.timesMissed > 0 || i.latestStatus !== 'correct' || i.mastered
-                            );
-                      const targetGroups = groupMistakesBySubjectChapter(targetPool, nowMs);
-                      let resolvedKey = `${item.subject.trim() || 'General'}::${
-                        item.chapter.trim() || 'Uncategorized'
-                      }`;
-                      outer: for (const sg of targetGroups) {
-                        for (const cg of sg.chapters) {
-                          if (cg.items.some((ci) => ci.metaId === item.metaId)) {
-                            resolvedKey = `${sg.subject}::${cg.chapter}`;
-                            break outer;
-                          }
-                        }
                       }
                       openChapterWindow(
                         item.subject.trim() || 'General',
@@ -2468,11 +2464,6 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                           [item.metaId]: e.target.value,
                                         }))
                                       }
-                                      onBlur={() => {
-                                        if (item.remark.trim().length === 0 && isDirty) {
-                                          void handleSaveRemark(item);
-                                        }
-                                      }}
                                       onKeyDown={(e) => {
                                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && isDirty) {
                                           e.preventDefault();

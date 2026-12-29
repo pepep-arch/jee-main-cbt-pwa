@@ -171,8 +171,10 @@ function classifySectionBucket(section: string | undefined): 1 | 2 | null {
   if (!section) return null;
   const s = section.trim().toLowerCase();
   if (!s) return null;
-  if (/\b(sec|section)?\s*[-_.]?\s*(a|i|1)\b/.test(s) && !/\b(ii|2)\b/.test(s)) return 1;
-  if (/\b(sec|section)?\s*[-_.]?\s*(b|ii|2)\b/.test(s)) return 2;
+  if (/\b(?:sec|section)\s*[-_.]?\s*(?:b|ii|2)\b/.test(s)) return 2;
+  if (/\b(?:sec|section)\s*[-_.]?\s*(?:a|i|1)\b/.test(s)) return 1;
+  if (/^(?:b|ii|2)\b/.test(s)) return 2;
+  if (/^(?:a|i|1)\b/.test(s)) return 1;
   return null;
 }
 
@@ -383,11 +385,20 @@ function buildOfflineRecord(off: OfflineTestAnalysis): UnifiedFullTestRecord {
     };
   }
 
-  const totalCorrect = off.totalCorrect ?? (off.questions ? off.questions.filter((q) => q.status === 'correct').length : derivedCorrect);
-  const totalWrong = off.totalWrong ?? (off.questions ? off.questions.filter((q) => q.status === 'wrong').length : derivedWrong);
+  const derivedTotal = derivedCorrect + derivedWrong + derivedUnattempted;
+  const hasQuestions = Array.isArray(off.questions) && off.questions.length > 0;
+  const useQuestionCounts = hasQuestions && (derivedTotal === 0 || off.questions!.length >= derivedTotal);
+  const totalCorrect =
+    off.totalCorrect ??
+    (useQuestionCounts ? off.questions!.filter((q) => q.status === 'correct').length : derivedCorrect);
+  const totalWrong =
+    off.totalWrong ??
+    (useQuestionCounts ? off.questions!.filter((q) => q.status === 'wrong').length : derivedWrong);
   const totalUnattempted =
     off.totalUnattempted ??
-    (off.questions ? off.questions.filter((q) => q.status === 'unattempted').length : derivedUnattempted);
+    (useQuestionCounts
+      ? off.questions!.filter((q) => q.status === 'unattempted').length
+      : derivedUnattempted);
   const totalQuestions = totalCorrect + totalWrong + totalUnattempted;
   const denom = totalQuestions > 0 ? totalQuestions : 75;
   const attempted = totalCorrect + totalWrong;

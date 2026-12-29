@@ -35,7 +35,7 @@ import type {
   SubjectName,
   TestPaper,
 } from '../types/exam';
-import { buildMistakeMetaId } from '../utils/mistakeNotebook';
+import { buildMistakeMetaId, resolveStarRating } from '../utils/mistakeNotebook';
 import {
   FONT_SCALE_META,
   loadExamFontScale,
@@ -484,23 +484,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         window.clearTimeout(autoSaveRetryTimerRef.current);
         autoSaveRetryTimerRef.current = null;
       }
-      if (strictTimerRef.current !== null) {
-        window.clearInterval(strictTimerRef.current);
-        strictTimerRef.current = null;
-      }
-      if (strictOnlineTimerRef.current !== null) {
-        window.clearInterval(strictOnlineTimerRef.current);
-        strictOnlineTimerRef.current = null;
-      }
 
-      dismissOverlaySilently('submit-exam-modal');
       dismissOverlaySilently('mobile-palette-drawer');
       dismissOverlaySilently('bug-report-modal');
       dismissOverlaySilently('diagram-lightbox');
       dismissOverlaySilently('exam-shortcuts-modal');
       dismissOverlaySilently('scratchpad-overlay');
       calcOpenRef.current = false;
-      setShowSubmitModal(false);
       setMobileDrawerOpen(false);
       setCalcOpen(false);
       setShortcutsOpen(false);
@@ -510,7 +500,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       const atSec = getElapsedSec(now);
       const currentQ = paper.questions[sessionRef.current.currentQuestionIndex];
       const baseSnap = buildMergedSessionSnapshot(sessionRef.current, now);
-      const snap = baseSnap;
+      const snap = autoSubmitted
+        ? applyDraftCommitForPreview(baseSnap, draftAnswerRef.current)
+        : baseSnap;
       if (currentQ) {
         const committedVal =
           sanitizeSavedAnswer(
@@ -525,9 +517,6 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         });
       }
 
-      sessionRef.current = snap;
-      setStrictExitTimestamp(snap.sessionId, null);
-
       const attempt = evaluateExamAttempt({
         paper,
         session: snap,
@@ -539,6 +528,18 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       try {
         await onExamSubmitted(attempt);
+        if (strictTimerRef.current !== null) {
+          window.clearInterval(strictTimerRef.current);
+          strictTimerRef.current = null;
+        }
+        if (strictOnlineTimerRef.current !== null) {
+          window.clearInterval(strictOnlineTimerRef.current);
+          strictOnlineTimerRef.current = null;
+        }
+        sessionRef.current = snap;
+        setStrictExitTimestamp(snap.sessionId, null);
+        dismissOverlaySilently('submit-exam-modal');
+        setShowSubmitModal(false);
       } catch (err) {
         submittedRef.current = false;
         showTransientNotice(
@@ -550,7 +551,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         setIsSubmitting(false);
       }
     },
-    [buildMergedSessionSnapshot, getElapsedSec, onExamSubmitted, paper, showTransientNotice]
+    [
+      applyDraftCommitForPreview,
+      buildMergedSessionSnapshot,
+      getElapsedSec,
+      onExamSubmitted,
+      paper,
+      showTransientNotice,
+    ]
   );
 
   const handleTimerExpire = useCallback(() => {
@@ -2107,7 +2115,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           {onSaveMistakeMeta && (() => {
             const metaId = buildMistakeMetaId(paper.testId, currentQuestion.id);
             const existing = mistakeMeta.find((m) => m.metaId === metaId);
-            const isBookmarked = Boolean(existing?.bookmarked);
+            const currentStar = resolveStarRating(existing);
+            const isBookmarked = currentStar > 0;
+            const nextStar = isBookmarked ? 0 : 3;
             return (
               <button
                 type="button"
@@ -2119,6 +2129,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                     testId: paper.testId,
                     questionId: currentQuestion.id,
                     bookmarked: !isBookmarked,
+                    starRating: nextStar,
+                    ...(typeof existing?.syllabusPending === 'boolean'
+                      ? { syllabusPending: existing.syllabusPending }
+                      : {}),
                     mastered: existing?.mastered ?? false,
                     note: existing?.note ?? '',
                     ...(existing?.reasonTag ? { reasonTag: existing.reasonTag } : {}),
@@ -2267,7 +2281,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-2.5 py-2 sm:flex-nowrap sm:px-5 sm:py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <img
-              src="/assets/aistudio/1796991996817_b594f91a.png"
+              src="/icon.svg"
               alt="CBT Engine logo"
               className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
             />

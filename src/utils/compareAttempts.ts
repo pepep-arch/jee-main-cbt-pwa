@@ -532,10 +532,48 @@ export function buildUnifiedComparison(
   a: ComparableTestRecord,
   b: ComparableTestRecord
 ): UnifiedComparisonResult {
+  const mergeSubjectRow = (
+    map: Map<string, ComparableSubjectSummary>,
+    row: ComparableSubjectSummary
+  ) => {
+    const normalizedLabel = normalizeSubjectLabel(row.subject);
+    const key = normalizedLabel.toLowerCase();
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, { ...row, subject: normalizedLabel });
+      return;
+    }
+    const correct =
+      prev.correct !== null || row.correct !== null
+        ? (prev.correct ?? 0) + (row.correct ?? 0)
+        : null;
+    const wrong =
+      prev.wrong !== null || row.wrong !== null
+        ? (prev.wrong ?? 0) + (row.wrong ?? 0)
+        : null;
+    const denom = (correct ?? 0) + (wrong ?? 0);
+    map.set(key, {
+      ...prev,
+      subject: normalizedLabel,
+      score: Number((prev.score + row.score).toFixed(2)),
+      maxMarks: prev.maxMarks + row.maxMarks,
+      correct,
+      wrong,
+      accuracy:
+        denom > 0 && correct !== null
+          ? Number(((correct / denom) * 100).toFixed(1))
+          : Number(((prev.accuracy + row.accuracy) / 2).toFixed(1)),
+      activeTimeSeconds:
+        prev.activeTimeSeconds !== null || row.activeTimeSeconds !== null
+          ? (prev.activeTimeSeconds ?? 0) + (row.activeTimeSeconds ?? 0)
+          : null,
+    });
+  };
+
   const aMap = new Map<string, ComparableSubjectSummary>();
-  for (const s of a.subjects) aMap.set(normalizeSubjectLabel(s.subject).toLowerCase(), s);
+  for (const s of a.subjects) mergeSubjectRow(aMap, s);
   const bMap = new Map<string, ComparableSubjectSummary>();
-  for (const s of b.subjects) bMap.set(normalizeSubjectLabel(s.subject).toLowerCase(), s);
+  for (const s of b.subjects) mergeSubjectRow(bMap, s);
 
   const labelByKey = new Map<string, string>();
   for (const [k, v] of aMap.entries()) labelByKey.set(k, v.subject);
@@ -565,7 +603,8 @@ export function buildUnifiedComparison(
     };
   });
 
-  // Chapter-wise overlaps
+  // Chapter-wise overlaps (only compare chapters that were actually attempted so skipped chapters
+  // never appear as fake "+100%" gains or "Recurring Weak Chapters").
   const aChapMap = new Map<string, ComparableChapterSummary>();
   for (const ch of a.chapters) {
     aChapMap.set(`${ch.subject.toLowerCase()}::${ch.chapter.toLowerCase()}`, ch);
@@ -575,6 +614,9 @@ export function buildUnifiedComparison(
     const key = `${chB.subject.toLowerCase()}::${chB.chapter.toLowerCase()}`;
     const chA = aChapMap.get(key);
     if (!chA) continue;
+    const aAttempted = chA.correct + chA.wrong > 0;
+    const bAttempted = chB.correct + chB.wrong > 0;
+    if (!aAttempted || !bAttempted) continue;
     overlappingChapters.push({
       subject: chB.subject,
       chapter: chB.chapter,

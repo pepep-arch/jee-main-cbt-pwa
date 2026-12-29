@@ -23,16 +23,21 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         if (registration.waiting) {
           pwaUpdateController.notifyWaitingOnLaunch();
         }
-        const checkUpdate = () => {
+        const UPDATE_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
+        let lastCheckAt = Date.now();
+        const checkUpdate = (force = false) => {
           if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+          const now = Date.now();
+          if (!force && now - lastCheckAt < UPDATE_CHECK_COOLDOWN_MS) return;
+          lastCheckAt = now;
           void registration.update().catch(() => {
             // Ignore transient network errors when checking for SW updates
           });
         };
-        window.addEventListener('online', checkUpdate);
+        window.addEventListener('online', () => checkUpdate(true));
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') {
-            checkUpdate();
+            checkUpdate(false);
           }
         });
       },

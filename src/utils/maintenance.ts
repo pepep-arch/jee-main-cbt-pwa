@@ -73,11 +73,16 @@ function getStatusDocRef() {
   return doc(db, APP_CONFIG_COLLECTION, APP_CONFIG_STATUS_DOC);
 }
 
+const MAINTENANCE_FETCH_TIMEOUT_MS = 7000;
+
 /**
  * Fetches `app_config/status` directly from Firestore servers (bypassing local cache).
  * Never trusts cached Firestore snapshots to unlock the app.
+ * Uses a timeout so captive portals / stalled connections fail promptly into retry UI.
  */
-export async function fetchLiveMaintenanceStatus(): Promise<LiveMaintenanceFetchResult> {
+export async function fetchLiveMaintenanceStatus(
+  timeoutMs: number = MAINTENANCE_FETCH_TIMEOUT_MS
+): Promise<LiveMaintenanceFetchResult> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
       verified: false,
@@ -86,8 +91,16 @@ export async function fetchLiveMaintenanceStatus(): Promise<LiveMaintenanceFetch
     };
   }
 
+  let timeoutId: ReturnType<typeof globalThis.setTimeout> | null = null;
   try {
-    const snap = await getDocFromServer(getStatusDocRef());
+    const snap = await Promise.race([
+      getDocFromServer(getStatusDocRef()),
+      new Promise<never>((_, reject) => {
+        timeoutId = globalThis.setTimeout(() => {
+          reject(new Error('Status check timed out.'));
+        }, timeoutMs);
+      }),
+    ]);
     const now = Date.now();
     const status: MaintenanceStatus = snap.exists()
       ? normalizeMaintenanceStatus(snap.data() as Record<string, unknown>, now)
@@ -104,6 +117,10 @@ export async function fetchLiveMaintenanceStatus(): Promise<LiveMaintenanceFetch
       status: readCachedMaintenanceStatus(),
       error: err instanceof Error ? err.message : String(err),
     };
+  } finally {
+    if (timeoutId !== null) {
+      globalThis.clearTimeout(timeoutId);
+    }
   }
 }
 

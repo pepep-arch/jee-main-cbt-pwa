@@ -33,18 +33,35 @@ export interface MaintenanceGateDecision {
   displayEta?: string;
 }
 
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+export function truncateUtf8Bytes(input: string, maxBytes: number): string {
+  const sliced = input.slice(0, maxBytes);
+  if (!utf8Encoder) return sliced;
+  if (utf8Encoder.encode(sliced).length <= maxBytes) return sliced;
+  let result = '';
+  let byteCount = 0;
+  for (const ch of sliced) {
+    const len = utf8Encoder.encode(ch).length;
+    if (byteCount + len > maxBytes) break;
+    result += ch;
+    byteCount += len;
+  }
+  return result;
+}
+
 export function sanitizeMaintenanceMessage(raw: unknown): string {
   if (typeof raw !== 'string') return DEFAULT_MAINTENANCE_MESSAGE;
   const trimmed = raw.trim();
   if (!trimmed) return DEFAULT_MAINTENANCE_MESSAGE;
-  return trimmed.slice(0, MAINTENANCE_MESSAGE_MAX_LENGTH);
+  return truncateUtf8Bytes(trimmed, MAINTENANCE_MESSAGE_MAX_LENGTH);
 }
 
 export function sanitizeMaintenanceEta(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  return trimmed.slice(0, MAINTENANCE_ETA_MAX_LENGTH);
+  return truncateUtf8Bytes(trimmed, MAINTENANCE_ETA_MAX_LENGTH) || undefined;
 }
 
 export function normalizeMaintenanceStatus(
@@ -145,12 +162,13 @@ export function buildMaintenanceWritePayload(params: {
 }
 
 /**
- * Strict access gate for Maintenance Mode + Offline Lockout:
+ * Strict access gate for Maintenance Mode + Launch Verification:
  * - Verified Developer Admin is ALWAYS allowed (online or offline).
  * - Build-time override (`VITE_MAINTENANCE_MODE === 'true'`) blocks everyone else immediately.
  * - Initial live check holds a neutral loading screen so main app never flashes underneath.
  * - Non-admins are blocked whenever live or cached status has `maintenanceMode === true`,
- *   OR when offline / live server has not confirmed `maintenanceMode === false` this session.
+ *   OR before the live server confirms `maintenanceMode === false` this session.
+ * - Once verified online this session, students may go offline (e.g., Offline-Only Strict Mode exams).
  */
 export function evaluateMaintenanceGate(input: MaintenanceGateInput): MaintenanceGateDecision {
   const effectiveStatus = input.liveStatus ?? input.cachedStatus;
@@ -201,13 +219,12 @@ export function evaluateMaintenanceGate(input: MaintenanceGateInput): Maintenanc
     };
   }
 
-  if (!input.liveVerifiedThisSession || (!input.isOnline && !input.liveVerifiedThisSession)) {
+  if (!input.liveVerifiedThisSession) {
     return {
       access: 'block',
       isMaintenanceOn: false,
       reason: 'offline_unverified',
       displayMessage: OFFLINE_MAINTENANCE_MESSAGE,
-      displayEta: input.cachedStatus?.eta,
     };
   }
 

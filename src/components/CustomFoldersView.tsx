@@ -280,9 +280,13 @@ export const CustomFoldersView: React.FC<CustomFoldersViewProps> = ({
                     <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {options.map((opt, idx) => {
                         const label = (opt.label || opt.id || String.fromCharCode(65 + idx)).trim();
+                        const keyTokens = correctKey
+                          .split(',')
+                          .map((t) => t.trim().toUpperCase())
+                          .filter(Boolean);
                         const isKey =
-                          correctKey.toUpperCase() === label.toUpperCase() ||
-                          (opt.id && correctKey.toUpperCase() === opt.id.toUpperCase());
+                          keyTokens.includes(label.toUpperCase()) ||
+                          (Boolean(opt.id) && keyTokens.includes((opt.id ?? '').trim().toUpperCase()));
                         return (
                           <div
                             key={`${label}-${idx}`}
