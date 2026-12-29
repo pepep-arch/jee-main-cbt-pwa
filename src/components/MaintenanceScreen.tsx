@@ -14,6 +14,7 @@ import {
 import { JeeLogoMark } from './AppBrand';
 import { getAppVersion, isNativeAndroidShell } from '../utils/appVersion';
 import { pwaUpdateController } from '../utils/pwaUpdate';
+import { openExternalDownloadUrl } from '../utils/fileDownload';
 import type { ApkUpdateInfo } from '../utils/appUpdate';
 
 interface MaintenanceScreenProps {
@@ -207,6 +208,11 @@ export const MaintenanceScreen: React.FC<MaintenanceScreenProps> = ({
                 href={apkInfo.downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (openExternalDownloadUrl(apkInfo.downloadUrl!)) {
+                    e.preventDefault();
+                  }
+                }}
                 className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#059669] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#047857]"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />

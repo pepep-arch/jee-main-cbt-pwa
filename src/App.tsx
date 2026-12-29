@@ -195,19 +195,7 @@ type AppView =
   | { name: 'review'; attemptId: string }
   | { name: 'offline_review'; offlineId: string };
 
-function downloadJsonFile(filename: string, payload: unknown) {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+import { downloadJsonFile } from './utils/fileDownload';
 
 type DashboardTab = 'tests' | 'analysis' | 'mistakes' | 'profile';
 const VALID_DASHBOARD_TABS = new Set<DashboardTab>(['tests', 'analysis', 'mistakes', 'profile']);

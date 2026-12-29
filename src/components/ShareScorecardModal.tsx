@@ -5,6 +5,7 @@ import type { ExamAttempt } from '../types/exam';
 import { formatDurationShort } from '../utils/scoring';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { downloadBlobFile, downloadDataUrlFile } from '../utils/fileDownload';
 
 interface ShareScorecardModalProps {
   attempt: ExamAttempt;
@@ -395,15 +396,20 @@ export const ShareScorecardModal: React.FC<ShareScorecardModalProps> = ({ attemp
 
   const filename = `JEE_Scorecard_${attempt.testId.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
 
-  const handleDownload = () => {
-    if (!previewUrl) return;
-    const a = document.createElement('a');
-    a.href = previewUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setNotice('Scorecard PNG downloaded.');
+  const handleDownload = async () => {
+    if (!previewUrl && !pngBlob) return;
+    try {
+      const outcome = pngBlob
+        ? await downloadBlobFile(filename, pngBlob)
+        : await downloadDataUrlFile(filename, previewUrl!, 'image/png');
+      setNotice(
+        outcome === 'native'
+          ? `Saved ${filename} to Downloads.`
+          : 'Scorecard PNG downloaded.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save scorecard PNG.');
+    }
   };
 
   const handleShare = async () => {

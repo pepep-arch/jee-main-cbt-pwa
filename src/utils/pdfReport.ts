@@ -10,6 +10,7 @@ import type { CombinedDashboardMetrics, CombinedSubjectView } from './offlineAna
 import type { TimeSinkTrapSummary } from './insights';
 import { formatDurationShort } from './scoring';
 import { resolveAttemptBehaviorSummary } from './telemetry';
+import { downloadBlobFile, hasNativeAndroidDownloader } from './fileDownload';
 
 const PAGE_W = 210; // A4 mm
 const PAGE_H = 297;
@@ -1036,6 +1037,11 @@ export async function shareOrDownloadPdfDocument(
 ): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const blob = doc.output('blob');
 
+  if (hasNativeAndroidDownloader()) {
+    await downloadBlobFile(filename, blob);
+    return 'downloaded';
+  }
+
   if (typeof navigator !== 'undefined' && typeof File !== 'undefined' && navigator.share) {
     try {
       const file = new File([blob], filename, { type: 'application/pdf' });
@@ -1055,15 +1061,7 @@ export async function shareOrDownloadPdfDocument(
     }
   }
 
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  await downloadBlobFile(filename, blob);
   return 'downloaded';
 }
 

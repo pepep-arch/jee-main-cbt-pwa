@@ -147,18 +147,7 @@ type ActiveSheet =
   | 'request_sheet'
   | 'formats_sheet';
 
-function downloadJsonFile(filename: string, payload: unknown): void {
-  const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+import { downloadJsonFile, openExternalDownloadUrl } from '../utils/fileDownload';
 
 const USER_REQUEST_BADGE: Record<UserRequestStatus, { label: string; className: string }> = {
   open: { label: 'Open', className: 'bg-[#FFFBEB] text-[#B45309]' },
@@ -1935,6 +1924,11 @@ const AppUpdateCheckRow: React.FC = () => {
             href={updateState.downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => {
+              if (openExternalDownloadUrl(updateState.downloadUrl!)) {
+                e.preventDefault();
+              }
+            }}
             className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent-indigo)] px-4 py-1.5 text-xs font-bold text-white hover:bg-[var(--accent-indigo-hv)] whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1951,6 +1945,11 @@ const AppUpdateCheckRow: React.FC = () => {
               href={updateState.releaseUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => {
+                if (openExternalDownloadUrl(updateState.releaseUrl!)) {
+                  e.preventDefault();
+                }
+              }}
               className="text-xs font-bold text-[var(--accent-indigo)] hover:underline whitespace-nowrap"
             >
               Open Builds
