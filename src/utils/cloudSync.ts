@@ -48,7 +48,7 @@ import type {
 } from '../types/exam';
 import { MISTAKE_REASON_TAGS } from '../types/exam';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
-import { isPermissionDeniedOrNotFound } from './firestoreErrors';
+import { getFirestoreErrorCode, isPermissionDeniedOrNotFound } from './firestoreErrors';
 import { formatRelativeTime } from './adminConfig';
 import {
   type DeletedRecordTombstones,
@@ -102,6 +102,7 @@ export interface CloudPushResult {
   offlineAnalysesSynced: number;
   customFoldersSynced: number;
   skippedOversized: string[];
+  skippedInvalid: string[];
 }
 
 export interface CloudCollectionDocIds {
@@ -172,18 +173,35 @@ function toSafeUsername(raw: string): string {
 }
 
 /**
- * Recursively strips `undefined` object keys so Firestore receives clean native Maps/Lists.
+ * Recursively sanitizes values for Firestore:
+ * - Drops `undefined` object keys, empty keys, and reserved `__*__` keys
+ * - Converts `undefined` array entries to `null`
+ * - Converts nested arrays (unsupported by Firestore) to JSON strings
+ * - Replaces non-finite numbers (`NaN`, `Infinity`) with `0`
  */
 function stripUndefinedDeep<T>(value: T): T {
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : 0) as unknown as T;
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+    return value.map((item) => {
+      if (item === undefined) return null;
+      if (Array.isArray(item)) {
+        try {
+          return JSON.stringify(stripUndefinedDeep(item));
+        } catch {
+          return '[]';
+        }
+      }
+      return stripUndefinedDeep(item);
+    }) as unknown as T;
   }
   if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
+      if (v === undefined) continue;
+      if (!k || (k.startsWith('__') && k.endsWith('__'))) continue;
+      out[k] = stripUndefinedDeep(v);
     }
     return out as T;
   }
@@ -268,6 +286,7 @@ function compactPreferencesForCloud(
     let count = 0;
     for (const [k, v] of Object.entries(prefs.chapterStatusMap)) {
       if (count >= 250) break;
+      if (!k || (k.startsWith('__') && k.endsWith('__'))) continue;
       if (v === 'revising' || v === 'confident') {
         cleanMap[hashBoundedKey(k, k, 120)] = v;
         count += 1;
@@ -597,12 +616,30 @@ export async function pushLocalBackupToCloud(params: {
   } = params;
   const uid = user.uid;
   const skippedOversized: string[] = [];
+  const skippedInvalid: string[] = [];
   const skippedNewCounts = {
     papers: 0,
     attempts: 0,
     analyses: 0,
     offlineAnalyses: 0,
     customFolders: 0,
+  };
+
+  const handleDocWriteError = (
+    error: unknown,
+    path: string,
+    label: string,
+    isNew: boolean,
+    bucket?: keyof typeof skippedNewCounts
+  ): void => {
+    if (getFirestoreErrorCode(error) === 'invalid-argument') {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('Firestore invalid-argument skipped:', path, detail);
+      skippedInvalid.push(`${label}: ${detail.slice(0, 120)}`);
+      if (isNew && bucket) skippedNewCounts[bucket] += 1;
+      return;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
   };
 
   let papersSynced = 0;
@@ -697,7 +734,7 @@ export async function pushLocalBackupToCloud(params: {
       }
       papersSynced += 1;
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleDocWriteError(error, path, `Paper "${paper.title}"`, !existingPaperIds.has(docId), 'papers');
     }
   }
 
@@ -741,7 +778,7 @@ export async function pushLocalBackupToCloud(params: {
       }
       attemptsSynced += 1;
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleDocWriteError(error, path, `Attempt "${attempt.paperTitle}"`, !existingAttemptIds.has(docId), 'attempts');
     }
   }
 
@@ -821,7 +858,7 @@ export async function pushLocalBackupToCloud(params: {
       }
       mistakeMetaSynced += 1;
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleDocWriteError(error, path, `Note "${meta.metaId}"`, !existingMetaIds.has(docId));
     }
   }
 
@@ -863,7 +900,7 @@ export async function pushLocalBackupToCloud(params: {
       }
       analysesSynced += 1;
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleDocWriteError(error, path, `Analysis "${analysis.title}"`, !existingAnalysisIds.has(docId), 'analyses');
     }
   }
 
@@ -907,7 +944,7 @@ export async function pushLocalBackupToCloud(params: {
       }
       offlineAnalysesSynced += 1;
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleDocWriteError(error, path, `Offline test "${off.title}"`, !existingOfflineIds.has(docId), 'offlineAnalyses');
     }
   }
 
@@ -956,7 +993,7 @@ export async function pushLocalBackupToCloud(params: {
         }
         customFoldersSynced += 1;
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
+        handleDocWriteError(error, path, `Folder "${cleanName}"`, !existingFolderIds.has(docId), 'customFolders');
       }
     }
   }
@@ -1028,6 +1065,7 @@ export async function pushLocalBackupToCloud(params: {
     offlineAnalysesSynced,
     customFoldersSynced,
     skippedOversized,
+    skippedInvalid,
   };
 }
 

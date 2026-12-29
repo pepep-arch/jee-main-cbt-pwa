@@ -65,7 +65,10 @@ export function friendlyFirestoreError(error: unknown): string {
     return 'Cloud sync was interrupted. Please try again.';
   }
   if (code === 'invalid-argument') {
-    return 'Some data could not be synced to the cloud because its format was rejected.';
+    const cleanDetail = raw.replace(/^\[invalid-argument\]\s*/i, '').slice(0, 140);
+    return cleanDetail
+      ? `Some data could not be synced to the cloud because its format was rejected (${cleanDetail}).`
+      : 'Some data could not be synced to the cloud because its format was rejected.';
   }
 
   return raw || 'A cloud sync error occurred. Your data is safe on this device.';

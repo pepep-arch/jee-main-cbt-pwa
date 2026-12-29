@@ -1286,15 +1286,23 @@ export default function App() {
           pushRes.skippedOversized.length > 0
             ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
             : '';
+        const invalidNote =
+          pushRes.skippedInvalid.length > 0
+            ? ` (${pushRes.skippedInvalid.length} rejected: ${pushRes.skippedInvalid[0]})`
+            : '';
         const foldersNote = pulled.foldersUnavailable
           ? ' Custom folders kept local until latest Firestore rules are deployed.'
           : '';
+        const hasWarn =
+          pushRes.skippedOversized.length > 0 ||
+          pushRes.skippedInvalid.length > 0 ||
+          Boolean(pulled.foldersUnavailable);
         setFeedback({
-          type: pushRes.skippedOversized.length > 0 || pulled.foldersUnavailable ? 'warning' : 'success',
+          type: hasWarn ? 'warning' : 'success',
           text:
             pushedTotal === 0 && pulledTotal === 0 && localTombstoneDeletes === 0
-              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}.${foldersNote}`
-              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}.${foldersNote}`,
+              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}${invalidNote}.${foldersNote}`
+              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}${invalidNote}.${foldersNote}`,
         });
       }
     },
