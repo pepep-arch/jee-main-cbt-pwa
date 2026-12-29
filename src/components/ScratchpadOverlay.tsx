@@ -365,14 +365,18 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
     };
   }, [isOpen, questionKey, effectiveDocked, resizeAndRedraw]);
 
-  const getPoint = (e: React.PointerEvent<HTMLCanvasElement>): StrokePoint => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      pressure: e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5,
-    };
-  };
+  const strokeCacheRef = useRef<{
+    rect: DOMRect;
+    ctx: CanvasRenderingContext2D;
+    dpr: number;
+    palette: ReturnType<typeof getCanvasPalette>;
+  } | null>(null);
+
+  const getPointFromRect = (e: React.PointerEvent<HTMLCanvasElement>, rect: DOMRect): StrokePoint => ({
+    x: e.clientX - rect.left,
+    y: e.clientY - rect.top,
+    pressure: e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5,
+  });
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (stylusOnly && e.pointerType === 'touch') return;
@@ -387,7 +391,7 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
       // Some webviews/Safari states reject pointer capture transiently
     }
 
-    const p0 = getPoint(e);
+    const p0 = getPointFromRect(e, rect);
     const stroke: Stroke = {
       questionKey,
       color: penColor,
@@ -399,12 +403,13 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
     };
     activeStrokeRef.current = stroke;
 
-    // Fast dot draw immediately
+    // Fast dot draw immediately & cache stroke resources for 120Hz moves
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (canvas && ctx) {
       const palette = getCanvasPalette();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      strokeCacheRef.current = { rect, ctx, dpr, palette };
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawSingleStroke(ctx, stroke, palette, rect.width, rect.height);
@@ -414,19 +419,17 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeStrokeRef.current || activePointerIdRef.current !== e.pointerId) return;
+    const cache = strokeCacheRef.current;
+    if (!cache) return;
     const stroke = activeStrokeRef.current;
-    const nextPt = getPoint(e);
+    const nextPt = getPointFromRect(e, cache.rect);
     const pts = stroke.points;
     const lastPt = pts[pts.length - 1];
     if (Math.hypot(nextPt.x - lastPt.x, nextPt.y - lastPt.y) < 0.75) return;
     pts.push(nextPt);
 
-    // Incremental segment draw for smooth 60–120fps Apple Pencil response
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-    const palette = getCanvasPalette();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Incremental segment draw for smooth 60–120fps Apple Pencil / stylus response
+    const { ctx, palette, dpr } = cache;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.lineCap = 'round';
@@ -456,6 +459,7 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
     const completed = activeStrokeRef.current;
     activePointerIdRef.current = null;
     activeStrokeRef.current = null;
+    strokeCacheRef.current = null;
     if (!completed) return;
 
     commitStroke(completed);
@@ -659,7 +663,7 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Rough Scratchpad for ${questionLabel}`}

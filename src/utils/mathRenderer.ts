@@ -300,18 +300,23 @@ export function stripDangerousClassTokens(classValue: string): string {
 }
 
 let purifyHooksRegistered = false;
+const MATH_HTML_CACHE_LIMIT = 600;
+const mathHtmlCache = new Map<string, string>();
 
 function ensurePurifyOverlayHooks(): void {
   if (purifyHooksRegistered || typeof DOMPurify?.addHook !== 'function') return;
   purifyHooksRegistered = true;
   DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+    const attrName = data.attrName;
+    if (attrName !== 'style' && attrName !== 'class') return;
+    if (typeof data.attrValue !== 'string') return;
     const isKatexNode =
       node instanceof Element &&
       Boolean(node.closest('.katex, .katex-display, math'));
     if (isKatexNode) return;
-    if (data.attrName === 'style' && typeof data.attrValue === 'string') {
+    if (attrName === 'style') {
       data.attrValue = stripDangerousInlineStyle(data.attrValue);
-    } else if (data.attrName === 'class' && typeof data.attrValue === 'string') {
+    } else {
       data.attrValue = stripDangerousClassTokens(data.attrValue);
     }
   });
@@ -321,9 +326,17 @@ function ensurePurifyOverlayHooks(): void {
  * Renders inline ($...$, \(...\)) and display ($$...$$, \[...\]) LaTeX expressions
  * while preserving embedded HTML, <svg> diagrams, and base64 <img> tags, then
  * sanitizes the final HTML with DOMPurify to block XSS and UI-overlay vectors.
+ * Results are cached in a bounded LRU map to eliminate repeat KaTeX/DOMPurify work.
  */
 export function renderMathHtml(rawHtml: string): string {
   if (!rawHtml) return '';
+  const cached = mathHtmlCache.get(rawHtml);
+  if (cached !== undefined) {
+    // Refresh recency for simple LRU eviction
+    mathHtmlCache.delete(rawHtml);
+    mathHtmlCache.set(rawHtml, cached);
+    return cached;
+  }
   ensurePurifyOverlayHooks();
   const processed = renderLatexOutsideTags(rawHtml);
 
@@ -337,8 +350,14 @@ export function renderMathHtml(rawHtml: string): string {
     ALLOWED_URI_REGEXP: /^(?:(?:https?:)|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
   });
 
-  return sanitized.replace(
+  const result = sanitized.replace(
     /<table\b[^>]*>[\s\S]*?<\/table>/gi,
     (tableHtml) => `<div class="math-table-scroll">${tableHtml}</div>`
   );
+  if (mathHtmlCache.size >= MATH_HTML_CACHE_LIMIT) {
+    const oldestKey = mathHtmlCache.keys().next().value;
+    if (oldestKey !== undefined) mathHtmlCache.delete(oldestKey);
+  }
+  mathHtmlCache.set(rawHtml, result);
+  return result;
 }

@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { FileDown, FileText, Loader2, X } from 'lucide-react';
 import type { ExamAttempt } from '../types/exam';
 import type { ResultExportOptions } from '../utils/scoring';
-import { exportAttemptPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
@@ -111,6 +110,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
               if (exportingPdf) return;
               setExportingPdf(true);
               try {
+                const { exportAttemptPdfReport } = await import('../utils/pdfReport');
                 await exportAttemptPdfReport(attempt);
                 onClose();
               } finally {

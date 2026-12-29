@@ -233,7 +233,7 @@ export const CustomFoldersView: React.FC<CustomFoldersViewProps> = ({
               return (
                 <article
                   key={item.metaId}
-                  className="rounded-2xl border border-[#E8E6E0] bg-white p-4 shadow-2xs"
+                  className="cv-auto-card rounded-2xl border border-[#E8E6E0] bg-white p-4 shadow-2xs"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EFECE6] pb-2.5">
                     <div className="min-w-0">
@@ -458,7 +458,7 @@ export const CustomFoldersView: React.FC<CustomFoldersViewProps> = ({
       )}
 
       {/* Folder Cards */}
-      <div className="space-y-2.5" ref={menuContainerRef}>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3" ref={menuContainerRef}>
         {folders.map((folder) => {
           const style = FOLDER_COLOR_META[folder.color] ?? FOLDER_COLOR_META.indigo;
           const chapterCount = countDistinctChaptersInFolder(folder);

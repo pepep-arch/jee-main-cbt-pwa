@@ -126,7 +126,7 @@ export const AddToFolderSheet: React.FC<AddToFolderSheetProps> = ({
 
   const sheet = (
     <div
-      className="fixed inset-0 z-[90] flex items-end justify-center bg-black/40 backdrop-blur-[1.5px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[90] flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Add Q.${item.questionNumber} to Folder`}
@@ -135,7 +135,7 @@ export const AddToFolderSheet: React.FC<AddToFolderSheetProps> = ({
       }}
     >
       <div
-        className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-[#E8E6E0] bg-white shadow-2xl sm:rounded-3xl"
+        className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-[#E8E6E0] bg-white shadow-2xl sm:max-w-md sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag Handle */}

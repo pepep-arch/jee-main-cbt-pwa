@@ -31,8 +31,8 @@ export const StarRatingPicker: React.FC<StarRatingPickerProps> = ({
   ariaLabel = 'Revision priority rating',
   className = '',
 }) => {
-  const starSizeCls = size === 'md' ? 'h-4 w-4' : 'h-3.5 w-3.5';
-  const btnSizeCls = size === 'md' ? 'h-7 w-7' : 'h-6 w-6';
+  const starSizeCls = size === 'md' ? 'h-4 w-4' : 'h-3.5 w-3.5 md:h-4 md:w-4';
+  const btnSizeCls = size === 'md' ? 'h-8 w-8' : 'h-7 w-7 md:h-8 md:w-8';
   const label = value === 0 ? null : STAR_RATING_LABELS[value];
 
   return (

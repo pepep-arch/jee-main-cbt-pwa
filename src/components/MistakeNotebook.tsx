@@ -63,7 +63,6 @@ import {
 } from '../utils/mistakeNotebook';
 import { SRS_DAILY_LIMIT_OPTIONS } from '../utils/appPrefs';
 import { formatDurationShort } from '../utils/scoring';
-import { exportMistakesPdfReport } from '../utils/pdfReport';
 import { registerOverlayBackHandler } from '../utils/historyNav';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { markdownToSafeHtml } from '../utils/studyNotes';
@@ -992,6 +991,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
               : `${subjectFilter} Mistakes`
             : 'Mistake Notebook';
 
+      const { exportMistakesPdfReport } = await import('../utils/pdfReport');
       const outcome = await exportMistakesPdfReport({
         items: filteredItems,
         title,
@@ -1420,16 +1420,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 )}
               </button>
 
-              <AnimatePresence initial={false}>
-                {reasonsExpanded && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="overflow-hidden"
-                  >
-                    <div className="space-y-2 pt-2">
+              {reasonsExpanded && (
+                <div className="ui-fade-in overflow-hidden">
+                  <div className="space-y-2 pt-2">
                       {reasonFilter !== 'All' && (
                         <div className="flex justify-end">
                           <button
@@ -1475,9 +1468,8 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                         })}
                       </div>
                     </div>
-                  </motion.div>
+                  </div>
                 )}
-              </AnimatePresence>
             </div>
           );
         })()}
@@ -2021,7 +2013,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                           )}
                         </button>
                         {isUnitExpanded && (
-                        <div className="cv-auto-row divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                        <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] md:grid md:grid-cols-2 md:divide-y-0">
                           {unitChapters.map((chapGroup) => {
                             const key = `${subjGroup.subject}::${chapGroup.chapter}`;
                             const drillableChapterItems = chapGroup.items.filter(
@@ -2030,7 +2022,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                             return (
                               <div
                                 key={key}
-                                className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4"
+                                className="cv-auto-row flex items-center justify-between gap-3 px-4 py-3.5 md:border-b md:border-r md:border-[var(--border-subtle)] sm:px-5 sm:py-4"
                               >
                                 <button
                                   type="button"
@@ -2301,9 +2293,9 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                                 key={item.metaId}
                                 onLongPress={openFolderSheet}
                                 active={folderSheetItem?.metaId === item.metaId}
-                                className="space-y-3 p-4 sm:p-5 transition-colors hover:bg-[#F8FAFF]"
+                                className="cv-auto-card space-y-3 p-4 sm:p-5 transition-colors hover:bg-[#F8FAFF]"
                               >
-                                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                                <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
                                   <div className="min-w-0 flex-1 space-y-1">
                                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64748B]">
                                       <span className="font-mono font-bold text-[#0F172A] tabular-nums">
@@ -2675,7 +2667,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+            className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/50 sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label={srsSession.title}
@@ -3078,7 +3070,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+            className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Create Mini-Test"
@@ -3251,7 +3243,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[85] flex items-end justify-center bg-[#0F172A]/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+            className="fixed inset-0 z-[85] flex items-end justify-center bg-[#0F172A]/50 sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="srs-intro-title"
@@ -3283,7 +3275,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </button>
               </div>
 
-              <div className="space-y-4 px-5 py-4">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
                 <ul className="space-y-2.5 text-sm leading-relaxed text-[#334155]">
                   <li className="flex items-start gap-2.5">
                     <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563EB]" aria-hidden="true" />
@@ -3406,7 +3398,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[85] flex items-end justify-center bg-[#0F172A]/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+            className="fixed inset-0 z-[85] flex items-end justify-center bg-[#0F172A]/50 sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="srs-scope-title"
@@ -3438,7 +3430,7 @@ export const MistakeNotebook: React.FC<MistakeNotebookProps> = ({
                 </button>
               </div>
 
-              <div className="space-y-2.5 px-5 py-4" role="radiogroup" aria-label="Smart Retry review scope">
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-5 py-4" role="radiogroup" aria-label="Smart Retry review scope">
                 <button
                   type="button"
                   role="radio"

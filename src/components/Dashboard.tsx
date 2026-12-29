@@ -84,7 +84,6 @@ import {
   computeFocusRecommendations,
   filterCombinedByTimeWindow,
 } from '../utils/analytics';
-import { exportAnalyticsSummaryPdfReport } from '../utils/pdfReport';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import {
   computeSubjectOrderInsights,
@@ -575,6 +574,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setExportingPdf(true);
     setPdfNotice(null);
     try {
+      const { exportAnalyticsSummaryPdfReport } = await import('../utils/pdfReport');
       const outcome = await exportAnalyticsSummaryPdfReport({
         displayName: userPrefs.displayName,
         timeWindow,
@@ -635,7 +635,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [attempts, offlineAnalyses, historyCategoryFilter, historyGtmSubFilter]);
 
   const readSet = useMemo(() => new Set(userPrefs.readNotificationIds), [userPrefs.readNotificationIds]);
-  const unreadCount = notifications.filter((n) => !readSet.has(n.id)).length;
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !readSet.has(n.id)).length,
+    [notifications, readSet]
+  );
 
   const analysisCountByAttempt = useMemo(() => {
     const map = new Map<string, number>();
@@ -655,10 +658,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [currentDayKey]
   );
 
-  const allTimeMetrics = useMemo(
-    () => computeCombinedDashboardMetrics(analysisAttempts, offlineAnalyses),
-    [analysisAttempts, offlineAnalyses]
-  );
+  const allTimeMetrics = useMemo(() => {
+    if (
+      timeWindow === 'all' &&
+      overallAttempts.length === analysisAttempts.length &&
+      overallOffline.length === offlineAnalyses.length
+    ) {
+      return metrics;
+    }
+    return computeCombinedDashboardMetrics(analysisAttempts, offlineAnalyses);
+  }, [timeWindow, overallAttempts.length, overallOffline.length, metrics, analysisAttempts, offlineAnalyses]);
 
   // 4th customizable KPI stat value
   const fourthStatLabel = FOURTH_STAT_META[userPrefs.fourthStatKind].shortLabel;
@@ -930,7 +939,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div
                   role="tablist"
                   aria-label="Analysis time window"
-                  className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[#DCE5F2] bg-white p-1 shadow-2xs sm:rounded-full"
+                  className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[#DCE5F2] bg-white p-1 shadow-2xs"
                 >
                   {(
                     [
@@ -1329,7 +1338,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                 {/* Segmented Toggle: Overall | GTMs / PYQs | Chapters | Subject-wise | Syllabus */}
                 <div
-                  className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1 sm:rounded-full"
+                  className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1"
                   role="tablist"
                   aria-label="Analysis navigation"
                 >
@@ -1411,7 +1420,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     Open Topic Drilldown
                   </button>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
                   {subjectViews.map((sv, idx) => {
                     const barCls =
                       sv.accuracy >= 75
@@ -1533,7 +1542,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
 
                   {spotlightChapters.length > 0 && (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
                       {spotlightChapters.map((item) => (
                         <button
                           key={item.id}
@@ -1589,7 +1598,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
             {/* Negative-Marking Leak & Speed-vs-Accuracy Quadrant */}
             {windowedAttempts.length > 0 && (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {/* Negative-Marking Leak Card */}
                 <motion.section
                   initial={{ opacity: 0, y: 12 }}
@@ -2049,7 +2058,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           key={attempt.attemptId}
                           className="app-card rounded-3xl p-5 transition-colors hover:border-[#CBD5E1]"
                         >
-                          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
                             <div className="min-w-0 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-bold text-[#2563EB]">
@@ -2478,9 +2487,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Strictly 4-Tab Docked Bottom Navigation Bar (solid opaque surface, single source of truth) */}
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[var(--safe-bottom)]"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[var(--safe-bottom)] md:bottom-[calc(1rem+var(--safe-bottom))] md:left-1/2 md:right-auto md:w-[calc(100%-2rem)] md:max-w-md md:-translate-x-1/2 md:rounded-full md:border md:border-[var(--border-strong)] md:pb-0 md:shadow-lg"
       >
-        <div className="mx-auto grid h-[64px] max-w-5xl grid-cols-4 items-center px-2 sm:px-6">
+        <div className="mx-auto grid h-[64px] max-w-5xl grid-cols-4 items-center px-2 sm:px-4 md:px-2">
           {/* Tab 1: Tests */}
           <button
             type="button"
@@ -2587,7 +2596,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F172A]/55 p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Customize 4th Stat Card"
@@ -2636,7 +2645,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F172A]/45 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0F172A]/55 p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-delete-title"

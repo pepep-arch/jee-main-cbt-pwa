@@ -25,6 +25,29 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   );
 }
 
+const blurListeners = new Set<() => void>();
+let blurListenerAttached = false;
+
+function handleSharedBlur() {
+  for (const fn of blurListeners) fn();
+}
+
+function subscribeSharedBlur(fn: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  blurListeners.add(fn);
+  if (!blurListenerAttached) {
+    blurListenerAttached = true;
+    window.addEventListener('blur', handleSharedBlur);
+  }
+  return () => {
+    blurListeners.delete(fn);
+    if (blurListeners.size === 0 && blurListenerAttached) {
+      blurListenerAttached = false;
+      window.removeEventListener('blur', handleSharedBlur);
+    }
+  };
+}
+
 /**
  * Fires `onLongPress` after holding a pointer/touch for ~450ms without dragging > 10px.
  * Automatically ignores interactive child controls (buttons, stars, inputs) and suppresses
@@ -68,9 +91,9 @@ export function useLongPress({
       clearTimer();
       triggeredRef.current = false;
     };
-    window.addEventListener('blur', handleBlur);
+    const unsubscribeBlur = subscribeSharedBlur(handleBlur);
     return () => {
-      window.removeEventListener('blur', handleBlur);
+      unsubscribeBlur();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }

@@ -56,7 +56,6 @@ import {
   resolveStarRating,
   type StarRatingFilter,
 } from '../utils/mistakeNotebook';
-import { exportAttemptPdfReport } from '../utils/pdfReport';
 import { buildFolderCountByMetaId, buildFolderItemFromQuestion } from '../utils/customFolders';
 import { AddToFolderSheet } from './AddToFolderSheet';
 import { ExportResultModal } from './ExportResultModal';
@@ -591,8 +590,8 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
       />
 
       {/* Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white pt-[var(--safe-top)]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 py-3.5 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -653,6 +652,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                 if (exportingPdf) return;
                 setExportingPdf(true);
                 try {
+                  const { exportAttemptPdfReport } = await import('../utils/pdfReport');
                   await exportAttemptPdfReport(attempt);
                 } catch (err) {
                   window.alert(
@@ -662,7 +662,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                   setExportingPdf(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-[#1E3A8A] transition-all hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap"
             >
               {exportingPdf ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

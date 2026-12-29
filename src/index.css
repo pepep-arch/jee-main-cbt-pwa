@@ -36,6 +36,8 @@
   /* Safe-area tokens */
   --safe-top:          env(safe-area-inset-top, 0px);
   --safe-bottom:       env(safe-area-inset-bottom, 0px);
+  --safe-left:         env(safe-area-inset-left, 0px);
+  --safe-right:        env(safe-area-inset-right, 0px);
 }
 
 html[data-theme="light"] {
@@ -73,9 +75,6 @@ html[data-theme="dark"] {
   html {
     scroll-padding-top: calc(3.5rem + var(--safe-top));
     scroll-padding-bottom: calc(4.5rem + var(--safe-bottom));
-    @media (prefers-reduced-motion: no-preference) {
-      scroll-behavior: smooth;
-    }
   }
 
   html,
@@ -86,11 +85,9 @@ html[data-theme="dark"] {
 
   body {
     font-family: var(--font-sans);
-    font-size-adjust: from-font;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, h4 {
@@ -119,7 +116,7 @@ html[data-theme="dark"] {
   [role="tab"] {
     user-select: none;
     -webkit-user-select: none;
-    transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+    transition: transform 90ms cubic-bezier(0.2, 0, 0, 1);
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -166,7 +163,19 @@ html[data-theme="dark"] {
 
 .cv-auto-row {
   content-visibility: auto;
-  contain-intrinsic-size: 0 72px;
+  contain-intrinsic-size: auto none auto 72px;
+}
+
+.cv-auto-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 220px;
+}
+
+@supports not (content-visibility: auto) {
+  .cv-auto-row,
+  .cv-auto-card {
+    contain: layout style paint;
+  }
 }
 
 .tabular-nums {
@@ -300,7 +309,7 @@ button[role="checkbox"] .math-content img {
   color: #1E293B;
 }
 
-/* Docked Question Palette sidebar on tablets/desktops (>=768px) and landscape phones (>=640px landscape) */
+/* Docked Question Palette sidebar on landscape tablets/desktops (>=960px or landscape >=768px) */
 .palette-docked-sidebar {
   display: none;
 }
@@ -309,7 +318,7 @@ button[role="checkbox"] .math-content img {
   display: flex;
 }
 
-@media (min-width: 768px), (min-width: 640px) and (orientation: landscape) {
+@media (min-width: 960px), (min-width: 768px) and (orientation: landscape) {
   .palette-docked-sidebar {
     display: flex;
     flex-direction: column;

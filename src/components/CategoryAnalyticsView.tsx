@@ -195,7 +195,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
           </div>
 
           <div
-            className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1 sm:rounded-full"
+            className="inline-flex w-fit max-w-full flex-wrap items-center rounded-2xl bg-[#EEF2F8] p-1"
             role="tablist"
             aria-label="Analysis navigation"
           >
@@ -682,7 +682,7 @@ export const CategoryAnalyticsView: React.FC<CategoryAnalyticsViewProps> = ({
           </section>
 
           {/* 5. Chapter & Mistake-Tag Intelligence */}
-          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="app-card rounded-3xl p-5 space-y-4">
               <div>
                 <h3 className="font-display text-base font-bold text-[#0F172A]">

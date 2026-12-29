@@ -2278,14 +2278,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
     <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
       {/* Top CBT Header */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[var(--bg-obsidian)] pt-[var(--safe-top)] text-white">
-        <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-2.5 py-2 sm:flex-nowrap sm:px-5 sm:py-2.5">
+        <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2 pl-[max(0.625rem,var(--safe-left))] pr-[max(0.625rem,var(--safe-right))] lg:flex-nowrap sm:py-2.5 sm:pl-[max(1.25rem,var(--safe-left))] sm:pr-[max(1.25rem,var(--safe-right))]">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <img
               src="/icon.svg"
               alt="CBT Engine logo"
               className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
             />
-            <h1 className="sr-only sm:not-sr-only sm:truncate sm:text-base sm:font-bold">
+            <h1 className="sr-only sm:not-sr-only sm:min-w-[80px] sm:truncate sm:text-base sm:font-bold">
               {paper.title}
             </h1>
             {session.strictMode && (
@@ -2659,8 +2659,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
           {/* Sticky Bottom Action Bar */}
           <div
-            className={`exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-xs ${
-              compactActionBar ? 'px-2 pt-1.5' : 'px-2 pt-1.5 sm:px-5 sm:py-3'
+            className={`exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white pb-[calc(0.4rem+env(safe-area-inset-bottom))] pl-[max(0.5rem,var(--safe-left))] pr-[max(0.5rem,var(--safe-right))] ${
+              compactActionBar
+                ? 'pt-1.5'
+                : 'pt-1.5 sm:pt-3 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pl-[max(1.25rem,var(--safe-left))] sm:pr-[max(1.25rem,var(--safe-right))]'
             }`}
           >
             <div
@@ -2827,7 +2829,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       )}
       {shortcutsOpen && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Keyboard Shortcuts"
@@ -2880,7 +2882,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
       {isPaused && (
         <div
-          className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/95 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/95 p-4"
           role="dialog"
           aria-modal="true"
           aria-label={isUntimed ? 'Practice Paused' : 'Test Paused'}

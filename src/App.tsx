@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
 import { AlertTriangle, Loader2 } from 'lucide-react';
-import { auth } from './firebase';
+import { auth, db } from './firebase';
 import type {
   AttemptErrorTag,
   BugReport,
@@ -147,17 +148,43 @@ import {
 } from './data/phase1Catalog';
 import { SAMPLE_TEST_01_RAW, createSeedData } from './data/sampleTest';
 import { Dashboard } from './components/Dashboard';
-import { InstructionsScreen, type LaunchTimerConfig } from './components/InstructionsScreen';
-import { ExamInterface } from './components/ExamInterface';
-import { AttemptReview } from './components/AttemptReview';
-import { OfflineAttemptReview } from './components/OfflineAttemptReview';
-import { BugReportModal } from './components/BugReportModal';
+import type { LaunchTimerConfig } from './components/InstructionsScreen';
 import type { ImportActionResult } from './components/ImportFilesModal';
-import { OpeningSplashDemo } from './components/OpeningSplashDemo';
-import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { JeeLogoMark } from './components/AppBrand';
 import { consumeOverlayPopstate } from './utils/historyNav';
 import { pwaUpdateController } from './utils/pwaUpdate';
+
+const InstructionsScreen = lazy(() =>
+  import('./components/InstructionsScreen').then((m) => ({ default: m.InstructionsScreen }))
+);
+const ExamInterface = lazy(() =>
+  import('./components/ExamInterface').then((m) => ({ default: m.ExamInterface }))
+);
+const AttemptReview = lazy(() =>
+  import('./components/AttemptReview').then((m) => ({ default: m.AttemptReview }))
+);
+const OfflineAttemptReview = lazy(() =>
+  import('./components/OfflineAttemptReview').then((m) => ({ default: m.OfflineAttemptReview }))
+);
+const BugReportModal = lazy(() =>
+  import('./components/BugReportModal').then((m) => ({ default: m.BugReportModal }))
+);
+const OpeningSplashDemo = lazy(() =>
+  import('./components/OpeningSplashDemo').then((m) => ({ default: m.OpeningSplashDemo }))
+);
+const MaintenanceScreen = lazy(() =>
+  import('./components/MaintenanceScreen').then((m) => ({ default: m.MaintenanceScreen }))
+);
+
+const LazyViewFallback = (
+  <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col items-center justify-center gap-3 px-4">
+    <JeeLogoMark size="sm" />
+    <div className="flex items-center gap-2 text-xs font-medium text-[#64748B]">
+      <Loader2 className="h-4 w-4 animate-spin text-[#4F46E5]" aria-hidden="true" />
+      <span>Loading…</span>
+    </div>
+  </div>
+);
 
 type AppView =
   | { name: 'dashboard' }
@@ -713,9 +740,31 @@ export default function App() {
     };
   }, []);
 
-  // Load live PYQ catalog, Public Developer Papers & Developer Notifications from Firestore (clean offline fallback)
+  // Match firestore.rules isAdmin(): bootstrapped verified email OR admins/{uid} doc
+  const [adminDocUid, setAdminDocUid] = useState<string | null>(null);
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified || isAdminEmail(authUser.email)) {
+      setAdminDocUid(null);
+      return;
+    }
+    let active = true;
+    const uid = authUser.uid;
+    getDoc(doc(db, 'admins', uid))
+      .then((snap) => {
+        if (active) setAdminDocUid(snap.exists() ? uid : null);
+      })
+      .catch(() => {
+        if (active) setAdminDocUid(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser]);
+
   const isAdminSignedIn = Boolean(
-    authUser && isAdminEmail(authUser.email) && authUser.emailVerified
+    authUser &&
+      authUser.emailVerified &&
+      (isAdminEmail(authUser.email) || adminDocUid === authUser.uid)
   );
 
   // Live server Maintenance Mode check + real-time listener + online/offline/visibility re-checks
@@ -2483,17 +2532,19 @@ export default function App() {
   // (unless finishing an active local exam or resuming a saved offline strict-mode exam).
   if (isMaintenanceBlocking) {
     return (
-      <MaintenanceScreen
-        message={maintenanceGate.displayMessage}
-        eta={maintenanceGate.displayEta}
-        isOfflineUnverified={maintenanceGate.reason === 'offline_unverified'}
-        checking={maintenanceRefreshing}
-        signedInEmail={authUser?.email ?? null}
-        isNonAdminSignedIn={Boolean(authUser && !isAdminSignedIn)}
-        onRefreshStatus={() => checkLiveMaintenance({ showRefreshing: true })}
-        onDeveloperSignIn={handleMaintenanceDevSignIn}
-        onSignOut={handleCloudSignOut}
-      />
+      <Suspense fallback={LazyViewFallback}>
+        <MaintenanceScreen
+          message={maintenanceGate.displayMessage}
+          eta={maintenanceGate.displayEta}
+          isOfflineUnverified={maintenanceGate.reason === 'offline_unverified'}
+          checking={maintenanceRefreshing}
+          signedInEmail={authUser?.email ?? null}
+          isNonAdminSignedIn={Boolean(authUser && !isAdminSignedIn)}
+          onRefreshStatus={() => checkLiveMaintenance({ showRefreshing: true })}
+          onDeveloperSignIn={handleMaintenanceDevSignIn}
+          onSignOut={handleCloudSignOut}
+        />
+      </Suspense>
     );
   }
 
@@ -2523,13 +2574,15 @@ export default function App() {
             )}
           </div>
         )}
-        <OpeningSplashDemo
-          showSplashFirst={true}
-          showEntryDemo={!userPrefs.hasCompletedOnboarding}
-          initialStorageMode={userPrefs.storageMode}
-          onComplete={handleSplashComplete}
-          onSkip={handleSkipDemo}
-        />
+        <Suspense fallback={LazyViewFallback}>
+          <OpeningSplashDemo
+            showSplashFirst={true}
+            showEntryDemo={!userPrefs.hasCompletedOnboarding}
+            initialStorageMode={userPrefs.storageMode}
+            onComplete={handleSplashComplete}
+            onSkip={handleSkipDemo}
+          />
+        </Suspense>
       </>
     );
   }
@@ -2652,32 +2705,36 @@ export default function App() {
       )}
 
       {view.name === 'instructions' && (
-        <InstructionsScreen
-          paper={view.paper}
-          initialTimerMode={userPrefs.defaultTimerMode ?? 'default'}
-          initialAllowScratchpad={Boolean(userPrefs.defaultAllowScratchpad)}
-          initialSoftPacingAlert={userPrefs.softPacingAlertEnabled !== false}
-          onCancel={navigateBackToDashboard}
-          onStartExam={(strictMode, timerConfig) =>
-            void handleLaunchExam(view.paper, strictMode, timerConfig)
-          }
-        />
+        <Suspense fallback={LazyViewFallback}>
+          <InstructionsScreen
+            paper={view.paper}
+            initialTimerMode={userPrefs.defaultTimerMode ?? 'default'}
+            initialAllowScratchpad={Boolean(userPrefs.defaultAllowScratchpad)}
+            initialSoftPacingAlert={userPrefs.softPacingAlertEnabled !== false}
+            onCancel={navigateBackToDashboard}
+            onStartExam={(strictMode, timerConfig) =>
+              void handleLaunchExam(view.paper, strictMode, timerConfig)
+            }
+          />
+        </Suspense>
       )}
 
       {view.name === 'exam' && (
-        <ExamInterface
-          paper={view.paper}
-          initialSession={view.session}
-          mistakeMeta={mistakeMeta}
-          onSaveMistakeMeta={handleSaveMistakeMeta}
-          onExamSubmitted={handleExamSubmitted}
-          onSaveAndExit={() => {
-            void refreshAllFromDB();
-            navigateBackToDashboard();
-          }}
-          backBlockedTick={examBackBlockedTick}
-          onOpenBugReport={(ctx) => setBugReportContext({ view: 'exam', ...ctx })}
-        />
+        <Suspense fallback={LazyViewFallback}>
+          <ExamInterface
+            paper={view.paper}
+            initialSession={view.session}
+            mistakeMeta={mistakeMeta}
+            onSaveMistakeMeta={handleSaveMistakeMeta}
+            onExamSubmitted={handleExamSubmitted}
+            onSaveAndExit={() => {
+              void refreshAllFromDB();
+              navigateBackToDashboard();
+            }}
+            backBlockedTick={examBackBlockedTick}
+            onOpenBugReport={(ctx) => setBugReportContext({ view: 'exam', ...ctx })}
+          />
+        </Suspense>
       )}
 
       {view.name === 'review' && (() => {
@@ -2698,23 +2755,25 @@ export default function App() {
         }
         const linkedAnalyses = analyses.filter((an) => an.attemptId === activeAttempt.attemptId);
         return (
-          <AttemptReview
-            key={activeAttempt.attemptId}
-            attempt={activeAttempt}
-            analyses={linkedAnalyses}
-            mistakeMeta={mistakeMeta}
-            onSaveMistakeMeta={handleSaveMistakeMeta}
-            customFolders={customFolders}
-            onCreateCustomFolder={handleCreateCustomFolder}
-            onSaveQuestionToFolders={handleSaveQuestionToFolders}
-            onUpdateReflection={handleUpdateAttemptReflection}
-            onBackToDashboard={navigateBackToDashboard}
-            onExportResult={handleExportAttemptResult}
-            onImportAnalysis={handleImportAnalysis}
-            onOpenBugReport={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
-            feedbackMessage={feedback}
-            onDismissFeedback={() => setFeedback(null)}
-          />
+          <Suspense fallback={LazyViewFallback}>
+            <AttemptReview
+              key={activeAttempt.attemptId}
+              attempt={activeAttempt}
+              analyses={linkedAnalyses}
+              mistakeMeta={mistakeMeta}
+              onSaveMistakeMeta={handleSaveMistakeMeta}
+              customFolders={customFolders}
+              onCreateCustomFolder={handleCreateCustomFolder}
+              onSaveQuestionToFolders={handleSaveQuestionToFolders}
+              onUpdateReflection={handleUpdateAttemptReflection}
+              onBackToDashboard={navigateBackToDashboard}
+              onExportResult={handleExportAttemptResult}
+              onImportAnalysis={handleImportAnalysis}
+              onOpenBugReport={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
+              feedbackMessage={feedback}
+              onDismissFeedback={() => setFeedback(null)}
+            />
+          </Suspense>
         );
       })()}
 
@@ -2735,26 +2794,30 @@ export default function App() {
           );
         }
         return (
-          <OfflineAttemptReview
-            key={activeOffline.id}
-            offline={activeOffline}
-            mistakeMeta={mistakeMeta}
-            onSaveMistakeMeta={handleSaveMistakeMeta}
-            customFolders={customFolders}
-            onCreateCustomFolder={handleCreateCustomFolder}
-            onSaveQuestionToFolders={handleSaveQuestionToFolders}
-            onBackToDashboard={navigateBackToDashboard}
-          />
+          <Suspense fallback={LazyViewFallback}>
+            <OfflineAttemptReview
+              key={activeOffline.id}
+              offline={activeOffline}
+              mistakeMeta={mistakeMeta}
+              onSaveMistakeMeta={handleSaveMistakeMeta}
+              customFolders={customFolders}
+              onCreateCustomFolder={handleCreateCustomFolder}
+              onSaveQuestionToFolders={handleSaveQuestionToFolders}
+              onBackToDashboard={navigateBackToDashboard}
+            />
+          </Suspense>
         );
       })()}
 
       {bugReportContext && (
-        <BugReportModal
-          context={bugReportContext}
-          onClose={() => setBugReportContext(null)}
-          onSubmitReport={handleSubmitBugReport}
-          onDownloadReport={handleDownloadBugReport}
-        />
+        <Suspense fallback={null}>
+          <BugReportModal
+            context={bugReportContext}
+            onClose={() => setBugReportContext(null)}
+            onSubmitReport={handleSubmitBugReport}
+            onDownloadReport={handleDownloadBugReport}
+          />
+        </Suspense>
       )}
 
       {pendingFailedAttempt && (
@@ -2800,7 +2863,7 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Local Account Data Isolation"
-          className="fixed inset-0 z-[97] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[97] flex items-center justify-center bg-slate-900/65 p-4"
         >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
             <h2 className="text-base font-bold text-slate-900">

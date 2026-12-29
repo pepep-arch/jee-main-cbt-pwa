@@ -164,7 +164,7 @@ export const DiagramLightbox: React.FC<DiagramLightboxProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={alt || 'Diagram zoom viewer'}
-      className="fixed inset-0 z-[80] flex flex-col bg-slate-950/90 backdrop-blur-xs"
+      className="fixed inset-0 z-[80] flex flex-col bg-slate-950/95"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();

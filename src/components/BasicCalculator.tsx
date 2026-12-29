@@ -54,8 +54,9 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   const [copied, setCopied] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 68 };
+    const paletteOffset = window.innerWidth >= 960 ? 304 : 24;
     return {
-      x: Math.max(12, window.innerWidth - CALC_WIDTH - 24),
+      x: Math.max(12, window.innerWidth - CALC_WIDTH - paletteOffset),
       y: 68,
     };
   });
@@ -101,7 +102,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
     const handleResize = () => {
       setPosition((prev) => ({
         x: Math.max(8, Math.min(prev.x, window.innerWidth - CALC_WIDTH - 8)),
-        y: Math.max(CALC_MIN_TOP, Math.min(prev.y, window.innerHeight - 120)),
+        y: Math.max(CALC_MIN_TOP, Math.min(prev.y, Math.max(CALC_MIN_TOP, window.innerHeight - 240))),
       }));
     };
     window.addEventListener('resize', handleResize);
@@ -276,7 +277,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
           ? { left: `${position.x}px`, top: `${position.y}px`, width: `${CALC_WIDTH}px` }
           : undefined
       }
-      className="fixed inset-x-3 bottom-16 z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-slate-300 bg-white shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/40 md:inset-x-auto md:bottom-auto md:max-h-none md:overflow-visible"
+      className="fixed inset-x-3 bottom-16 z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-slate-300 bg-white shadow-2xl focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/40 md:inset-x-auto md:bottom-auto md:max-h-[calc(100dvh-5rem)] md:overflow-y-auto"
     >
       {/* Title Bar (Draggable on desktop) */}
       <div

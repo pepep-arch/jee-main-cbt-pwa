@@ -24,7 +24,7 @@ export const FolderIconButton: React.FC<FolderIconButtonProps> = ({
     }}
     title={folderCount > 0 ? `Saved in ${folderCount} folder${folderCount === 1 ? '' : 's'}` : 'Add to folder'}
     aria-label={ariaLabel}
-    className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+    className={`relative inline-flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
       folderCount > 0
         ? 'border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5] hover:bg-[#E0E7FF]'
         : 'border-[#E8E6E0] bg-white text-[#6B7280] hover:border-[#C7D2FE] hover:bg-[#EEF2FF]/60 hover:text-[#4F46E5]'

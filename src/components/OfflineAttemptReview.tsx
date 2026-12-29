@@ -237,8 +237,8 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
   return (
     <div className="min-h-[100dvh] bg-[#F4F6F8] pb-[calc(3rem+env(safe-area-inset-bottom))]">
       {/* Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white pt-[var(--safe-top)]">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 py-3.5 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -271,7 +271,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
         {/* Scorecard Summary Card */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -616,7 +616,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                     key={cardKey}
                     onLongPress={openFolderSheet}
                     active={folderSheetItem?.metaId === metaId}
-                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+                    className="cv-auto-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
                   >
                     {/* Card Header */}
                     <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-slate-100 pb-3">

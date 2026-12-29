@@ -94,7 +94,7 @@ export const OpeningSplashDemo: React.FC<OpeningSplashDemoProps> = ({
           <motion.div
             animate={{ scale: [1, 1.07, 1], opacity: [0.7, 0.35, 0.7] }}
             transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut', delay: 0.2 }}
-            className="absolute h-36 w-36 rounded-full border border-[#93C5FD]/60 bg-white/60 backdrop-blur-[2px]"
+            className="absolute h-36 w-36 rounded-full border border-[#93C5FD]/60 bg-white/75"
             aria-hidden="true"
           />
           <div className="relative z-10">

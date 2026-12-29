@@ -349,7 +349,7 @@ export const ImportFilesModal: React.FC<ImportFilesModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-[#0F172A]/55 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Import Files"

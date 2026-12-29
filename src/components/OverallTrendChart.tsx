@@ -54,7 +54,7 @@ function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
   return d;
 }
 
-export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
+export const OverallTrendChart: React.FC<OverallTrendChartProps> = React.memo(({
   points,
   categoryFilter = 'all',
   onCategoryFilterChange,
@@ -76,47 +76,85 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
-  const minRawPct = points.length > 0 ? Math.min(0, ...points.map((p) => p.scorePercent)) : 0;
-  const yMin = minRawPct < 0 ? Math.max(-100, Math.floor(minRawPct / 25) * 25) : 0;
-  const yRange = 100 - yMin;
+  const chartGeom = React.useMemo(() => {
+    const minRawPct = points.length > 0 ? Math.min(0, ...points.map((p) => p.scorePercent)) : 0;
+    const yMin = minRawPct < 0 ? Math.max(-100, Math.floor(minRawPct / 25) * 25) : 0;
+    const yRange = 100 - yMin;
 
-  const xFor = (i: number) =>
-    points.length <= 1 ? padL + innerW / 2 : padL + (i / (points.length - 1)) * innerW;
-  const yFor = (pct: number) =>
-    padT + innerH - ((Math.max(yMin, Math.min(100, pct)) - yMin) / yRange) * innerH;
+    const xFor = (i: number) =>
+      points.length <= 1 ? padL + innerW / 2 : padL + (i / (points.length - 1)) * innerW;
+    const yFor = (pct: number) =>
+      padT + innerH - ((Math.max(yMin, Math.min(100, pct)) - yMin) / yRange) * innerH;
 
-  const scoreCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(p.scorePercent) }));
-  const accCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(p.accuracy) }));
+    const scoreCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(p.scorePercent) }));
+    const accCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(p.accuracy) }));
 
-  const scorePath = buildSmoothPath(scoreCoords);
-  const accPath = buildSmoothPath(accCoords);
+    const scorePath = buildSmoothPath(scoreCoords);
+    const accPath = buildSmoothPath(accCoords);
 
-  const baselineY = yFor(0);
-  const scoreArea =
-    scoreCoords.length > 1
-      ? `${scorePath} L ${scoreCoords[scoreCoords.length - 1].x.toFixed(1)} ${baselineY} L ${scoreCoords[0].x.toFixed(1)} ${baselineY} Z`
-      : '';
-  const accArea =
-    accCoords.length > 1
-      ? `${accPath} L ${accCoords[accCoords.length - 1].x.toFixed(1)} ${baselineY} L ${accCoords[0].x.toFixed(1)} ${baselineY} Z`
-      : '';
+    const baselineY = yFor(0);
+    const scoreArea =
+      scoreCoords.length > 1
+        ? `${scorePath} L ${scoreCoords[scoreCoords.length - 1].x.toFixed(1)} ${baselineY} L ${scoreCoords[0].x.toFixed(1)} ${baselineY} Z`
+        : '';
+    const accArea =
+      accCoords.length > 1
+        ? `${accPath} L ${accCoords[accCoords.length - 1].x.toFixed(1)} ${baselineY} L ${accCoords[0].x.toFixed(1)} ${baselineY} Z`
+        : '';
 
-  const goalScore =
-    typeof targetScore === 'number' && Number.isFinite(targetScore) && targetScore > 0
-      ? Math.min(360, Math.round(targetScore))
-      : null;
-  const referenceMaxMarks =
-    points.length > 0 && points[points.length - 1].maxMarks > 0
-      ? points[points.length - 1].maxMarks
-      : 300;
-  const goalExceedsPaper = goalScore !== null && goalScore > referenceMaxMarks;
-  const goalPct =
-    goalScore !== null && !goalExceedsPaper
-      ? Math.max(0, Math.min(100, (goalScore / referenceMaxMarks) * 100))
-      : null;
-  const goalY = goalPct !== null ? yFor(goalPct) : null;
-  const goalLabelText =
-    goalScore !== null ? `Goal ${goalScore}/${referenceMaxMarks}` : '';
+    const goalScore =
+      typeof targetScore === 'number' && Number.isFinite(targetScore) && targetScore > 0
+        ? Math.min(360, Math.round(targetScore))
+        : null;
+    const referenceMaxMarks =
+      points.length > 0 && points[points.length - 1].maxMarks > 0
+        ? points[points.length - 1].maxMarks
+        : 300;
+    const goalExceedsPaper = goalScore !== null && goalScore > referenceMaxMarks;
+    const goalPct =
+      goalScore !== null && !goalExceedsPaper
+        ? Math.max(0, Math.min(100, (goalScore / referenceMaxMarks) * 100))
+        : null;
+    const goalY = goalPct !== null ? yFor(goalPct) : null;
+    const goalLabelText =
+      goalScore !== null ? `Goal ${goalScore}/${referenceMaxMarks}` : '';
+
+    return {
+      yMin,
+      xFor,
+      yFor,
+      scoreCoords,
+      accCoords,
+      scorePath,
+      accPath,
+      baselineY,
+      scoreArea,
+      accArea,
+      goalScore,
+      referenceMaxMarks,
+      goalExceedsPaper,
+      goalY,
+      goalLabelText,
+    };
+  }, [points, targetScore, innerW, innerH]);
+
+  const {
+    yMin,
+    xFor,
+    yFor,
+    scoreCoords,
+    accCoords,
+    scorePath,
+    accPath,
+    baselineY,
+    scoreArea,
+    accArea,
+    goalScore,
+    referenceMaxMarks,
+    goalExceedsPaper,
+    goalY,
+    goalLabelText,
+  } = chartGeom;
 
   const hovered = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : null;
 
@@ -429,4 +467,4 @@ export const OverallTrendChart: React.FC<OverallTrendChartProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -288,6 +288,12 @@ export const TestsView: React.FC<TestsViewProps> = ({
   }, [papers, pyq2026StaticIdSet]);
 
   const chapterwiseIndex = useMemo(() => {
+    if (subView !== 'pyqs' || pyqMode !== 'chapterwise') {
+      return {
+        subjects: [] as string[],
+        subjMap: new Map<string, Map<string, Array<{ question: Question; paper: TestPaper }>>>(),
+      };
+    }
     const subjDisplay = new Map<string, string>();
     const subjMap = new Map<string, Map<string, { label: string; rows: Array<{ question: Question; paper: TestPaper }> }>>();
     const seenQuestions = new Set<string>();
@@ -345,7 +351,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       displaySubjMap.set(label, out);
     }
     return { subjects, subjMap: displaySubjMap };
-  }, [cached2026Papers]);
+  }, [cached2026Papers, subView, pyqMode]);
 
   const activeChapSubject = chapterwiseIndex.subjects.includes(chapSubject)
     ? chapSubject
@@ -1138,7 +1144,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   </span>
                 </div>
 
-                <div className="space-y-3.5">
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                   {group.items.map((entry) => {
                     const attempted = fullAttemptLookup.isAttempted(
                       [entry.id, entry.paper?.testId, entry.publicEntry?.id],
@@ -1321,7 +1327,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {filteredPublicMocks.map((entry) => {
                 const isLoading = loadingPublicPaperId === entry.id;
                 const attempted = fullAttemptLookup.isAttempted(
@@ -1663,7 +1669,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {filteredLocalPapers.map((paper) => {
             const subjects = getPaperSubjects(paper);
             const durText =
