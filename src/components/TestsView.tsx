@@ -797,7 +797,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                 <p className="font-display text-sm font-bold text-[#0F172A]">
                   {all2026Cached
                     ? 'All 2026 PYQ papers saved offline'
-                    : 'Download All 2026 Papers for Offline'}
+                    : 'Offline Access for 2026 PYQs'}
                 </p>
                 <p className="text-xs text-[#64748B] font-mono tabular-nums">
                   {cachedCount} / {total2026} cached (~4.5 MB total)
@@ -826,7 +826,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                 ) : (
                   <>
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Download All 2026 Papers for Offline
+                    Download All 2026 Papers
                   </>
                 )}
               </button>
@@ -1108,14 +1108,18 @@ export const TestsView: React.FC<TestsViewProps> = ({
         {totalVisible === 0 ? (
           <div className="app-card rounded-3xl p-8 text-center">
             <p className="text-sm font-semibold text-[#0F172A]">
-              {hasAnyPyqs
-                ? `No papers for ${selectedYear} match your current filters`
-                : 'No PYQ papers published yet'}
+              {!hasAnyPyqs
+                ? 'No PYQ papers published yet'
+                : yearPyqs.length === 0
+                  ? `No ${selectedYear} papers available yet`
+                  : `No papers for ${selectedYear} match your current filters`}
             </p>
             <p className="mt-1 text-xs text-[#64748B]">
-              {hasAnyPyqs
-                ? 'Try clearing filters or choosing another year above.'
-                : 'Official shift papers published by the developer will appear here.'}
+              {!hasAnyPyqs
+                ? 'Official shift papers published by the developer will appear here.'
+                : yearPyqs.length === 0
+                  ? `Official ${selectedYear} shift papers will appear here once published. Try another year above.`
+                  : 'Try clearing filters or choosing another year above.'}
             </p>
             {(searchQuery || notAttemptedOnly || sessionFilter !== 'all') && (
               <button

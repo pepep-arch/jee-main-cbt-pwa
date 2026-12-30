@@ -982,8 +982,8 @@ export function computeCrossAttemptAnalytics(
     subjectRows,
     chapterRows,
     topicRows,
-    weakestChapter: attemptedChapters[0] ?? null,
-    weakestTopic: attemptedTopics[0] ?? null,
+    weakestChapter: attemptedChapters.find((c) => c.accuracy < 100) ?? null,
+    weakestTopic: attemptedTopics.find((t) => t.accuracy < 100) ?? null,
     negativeLeak: {
       totalMarksLost: totalLossRounded,
       wrongNegativeCount: totalWrongNegCount,

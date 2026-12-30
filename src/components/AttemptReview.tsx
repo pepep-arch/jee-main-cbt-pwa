@@ -884,20 +884,20 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
               {/* Dynamic Subject Breakdown Table (hidden when flat/uncategorized test has no subjects) */}
               {attempt.subjectStats.length > 0 && (
-                <div className="mt-5 w-full max-w-full overflow-x-auto -mx-1 px-1">
+                <div className="mt-5 w-full max-w-full overflow-x-auto">
                   <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700">
                         <th className="px-3.5 py-2.5">Subject</th>
-                        <th className="px-3.5 py-2.5 text-right">Score</th>
-                        <th className="px-3.5 py-2.5 text-right text-[#16A34A]">Correct</th>
+                        <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Score</th>
+                        <th className="px-3.5 py-2.5 text-right text-[#16A34A] whitespace-nowrap">Correct</th>
                         {hasPartial && (
-                          <th className="px-3.5 py-2.5 text-right text-[#D97706]">Partial</th>
+                          <th className="px-3.5 py-2.5 text-right text-[#D97706] whitespace-nowrap">Partial</th>
                         )}
-                        <th className="px-3.5 py-2.5 text-right text-[#DC2626]">Wrong</th>
-                        <th className="px-3.5 py-2.5 text-right text-slate-500">Unattempted</th>
-                        <th className="px-3.5 py-2.5 text-right">Accuracy (%)</th>
-                        <th className="px-3.5 py-2.5 text-right">Active Time</th>
+                        <th className="px-3.5 py-2.5 text-right text-[#DC2626] whitespace-nowrap">Wrong</th>
+                        <th className="px-3.5 py-2.5 text-right text-slate-500 whitespace-nowrap">Unattempted</th>
+                        <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Accuracy (%)</th>
+                        <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Active Time</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 font-mono tabular-nums text-slate-800">
@@ -911,10 +911,10 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                         )
                         .map((s) => (
                         <tr key={s.subject}>
-                          <td className="px-3.5 py-2.5 font-sans font-semibold text-slate-900">
+                          <td className="px-3.5 py-2.5 font-sans font-semibold text-slate-900 whitespace-nowrap">
                             {s.subject}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-bold text-[#1E3A8A]">
+                          <td className="px-3.5 py-2.5 text-right font-bold text-[#1E3A8A] whitespace-nowrap">
                             {s.score} / {s.maxMarks}
                           </td>
                           <td className="px-3.5 py-2.5 text-right font-semibold text-[#16A34A]">
@@ -1730,27 +1730,24 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                                 Q.{row.qNo}
                               </span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 whitespace-nowrap shrink-0">
                                 {formatSectionLabel(row.section, true)}
                               </span>
                               {hasAnySubjects && (
-                                <span className="text-xs font-medium text-slate-600">
+                                <span className="text-xs font-medium text-slate-600 whitespace-nowrap">
                                   {row.subject}
                                 </span>
                               )}
                               {hasNote && (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200 whitespace-nowrap shrink-0">
                                   <NotebookPen className="h-2.5 w-2.5" aria-hidden="true" />
                                   Note
                                 </span>
                               )}
                             </div>
-                            {row.chapter && (
-                              <p className="mt-1 truncate text-xs text-slate-500">{row.chapter}</p>
-                            )}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
@@ -1778,6 +1775,10 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             </span>
                           </div>
                         </div>
+
+                        {row.chapter && (
+                          <p className="mt-1.5 text-xs text-slate-500">{row.chapter}</p>
+                        )}
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
                           <div className="min-w-0 space-y-1">
@@ -1825,7 +1826,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               </div>
               ) : (
               /* Desktop Table (mounted only at >= 1024px) */
-              <div className="mt-4 w-full max-w-full overflow-x-auto -mx-1 px-1">
+              <div className="mt-4 w-full max-w-full overflow-x-auto">
                 <table className="w-full min-w-[700px] border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">

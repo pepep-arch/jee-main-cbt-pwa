@@ -248,13 +248,15 @@ export const OpeningSplashDemo: React.FC<OpeningSplashDemoProps> = ({
               {isFinalSlide ? 'Get Started' : 'Continue'}
             </button>
 
-            <button
-              type="button"
-              onClick={onSkip}
-              className="mt-3 min-h-[36px] text-sm font-medium text-[#64748B] transition-colors hover:text-[#0F172A]"
-            >
-              Skip Demo
-            </button>
+            {!isFinalSlide && (
+              <button
+                type="button"
+                onClick={onSkip}
+                className="mt-3 min-h-[36px] text-sm font-medium text-[#64748B] transition-colors hover:text-[#0F172A]"
+              >
+                Skip Demo
+              </button>
+            )}
           </motion.div>
         ) : (
           <p className="mt-3 text-xs font-medium text-[#64748B]">

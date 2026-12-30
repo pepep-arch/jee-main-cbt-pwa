@@ -1678,9 +1678,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
   useEffect(() => {
     if (!shortcutsOpen) return;
-    return registerOverlayBackHandler('exam-shortcuts-modal', () => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const unregister = registerOverlayBackHandler('exam-shortcuts-modal', () => {
       setShortcutsOpen(false);
     });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unregister();
+    };
   }, [shortcutsOpen]);
 
   useEffect(() => {

@@ -334,13 +334,26 @@ export const OverallAnalyticsPanel: React.FC<OverallAnalyticsPanelProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-xs text-slate-500">Weakest Chapter</p>
-              <p className="mt-1 truncate text-sm font-bold text-[#DC2626]">
-                {analytics.weakestChapter ? analytics.weakestChapter.chapter : '—'}
-              </p>
-              {analytics.weakestChapter && (
-                <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                  {analytics.weakestChapter.subject} · {analytics.weakestChapter.accuracy.toFixed(1)}%
-                </p>
+              {analytics.weakestChapter ? (
+                <>
+                  <p className="mt-1 truncate text-sm font-bold text-[#DC2626]">
+                    {analytics.weakestChapter.chapter}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {analytics.weakestChapter.subject} · {analytics.weakestChapter.accuracy.toFixed(1)}%
+                  </p>
+                </>
+              ) : analytics.chapterRows.some((c) => c.correct + c.wrong + c.partial > 0) ? (
+                <>
+                  <p className="mt-1 truncate text-sm font-bold text-[#16A34A]">
+                    No weak chapters
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    100% on attempted Qs
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 truncate text-sm font-bold text-slate-400">—</p>
               )}
             </div>
           </motion.div>

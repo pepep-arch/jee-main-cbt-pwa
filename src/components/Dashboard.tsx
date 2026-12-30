@@ -410,6 +410,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [confirmDelete]);
 
   useEffect(() => {
+    if (!fourthStatPickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setFourthStatPickerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const unregister = registerOverlayBackHandler('dashboard-stat-picker', () =>
+      setFourthStatPickerOpen(false)
+    );
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unregister();
+    };
+  }, [fourthStatPickerOpen]);
+
+  useEffect(() => {
     if (!testsMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (testsMenuRef.current && !testsMenuRef.current.contains(e.target as Node)) {
@@ -2693,9 +2711,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
               className="w-full max-w-sm max-h-[85dvh] overflow-y-auto rounded-3xl bg-white p-6 shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <h3 className="font-display text-lg font-bold text-[#0F172A]">
-                Customize 4th Stat Card
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                  Customize 4th Stat Card
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setFourthStatPickerOpen(false)}
+                  className="rounded-lg px-2 py-1 text-xs font-semibold text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                  aria-label="Close Customize 4th Stat Card dialog"
+                >
+                  Close
+                </button>
+              </div>
               <div className="mt-4 space-y-2">
                 {(['best_score', 'study_streak', 'focus_exits', 'target_score'] as FourthStatKind[]).map(
                   (kind) => {
