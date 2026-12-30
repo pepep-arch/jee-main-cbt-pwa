@@ -384,19 +384,31 @@ export default function App() {
     }
   }, [loading, view.name, initialDashboardTab]);
 
+  const storageModeEpochRef = useRef(0);
+
   const updatePrefs = useCallback(
     (patch: Partial<UserPreferences>, options?: { skipSync?: boolean }) => {
       const skipSync = Boolean(options?.skipSync);
-      setUserPrefs((prev) => {
-        const next: UserPreferences = {
-          ...prev,
-          ...patch,
-          ...(!skipSync ? { prefsUpdatedAt: patch.prefsUpdatedAt ?? Date.now() } : {}),
-        };
-        saveUserPreferences(next);
-        return next;
-      });
-      if (!skipSync) {
+      const switchingToLocal = patch.storageMode === 'local';
+      if (patch.storageMode !== undefined) {
+        storageModeEpochRef.current += 1;
+      }
+      if (switchingToLocal && bgSyncTimerRef.current !== null) {
+        window.clearTimeout(bgSyncTimerRef.current);
+        bgSyncTimerRef.current = null;
+        bgSyncDirtyRef.current = false;
+      }
+      const next: UserPreferences = {
+        ...userPrefsRef.current,
+        ...patch,
+        ...(!skipSync && !switchingToLocal
+          ? { prefsUpdatedAt: patch.prefsUpdatedAt ?? Date.now() }
+          : {}),
+      };
+      userPrefsRef.current = next;
+      saveUserPreferences(next);
+      setUserPrefs(next);
+      if (!skipSync && !switchingToLocal && next.storageMode === 'cloud') {
         scheduleBgSyncRef.current?.();
       }
     },
@@ -1246,6 +1258,7 @@ export default function App() {
       overrideProfile?: { displayName?: string; username?: string; storageMode?: StorageMode };
     }) => {
       const { targetUser, silent, overrideProfile } = params;
+      const storageModeEpochAtStart = storageModeEpochRef.current;
       const local = await refreshAllFromDB();
       const curPrefs = userPrefsRef.current;
       const cloudProfile = await fetchUserProfileFromCloud(targetUser.uid);
@@ -1419,7 +1432,10 @@ export default function App() {
         targetUser.displayName ??
         'Student';
       const resolvedUsername = overrideProfile?.username ?? mergedPrefs.username;
-      const resolvedStorageMode: StorageMode = overrideProfile?.storageMode ?? 'cloud';
+      const resolvedStorageMode: StorageMode =
+        storageModeEpochRef.current !== storageModeEpochAtStart
+          ? userPrefsRef.current.storageMode
+          : (overrideProfile?.storageMode ?? userPrefsRef.current.storageMode);
 
       const mergedCounts = {
         paperCount: new Set([
@@ -1495,14 +1511,19 @@ export default function App() {
 
       const merged = await mergeLocalRecords(finalPulled);
 
+      const finalStorageMode: StorageMode =
+        storageModeEpochRef.current !== storageModeEpochAtStart
+          ? userPrefsRef.current.storageMode
+          : resolvedStorageMode;
+
       updatePrefs(
         {
           ...mergedPrefs,
+          storageMode: finalStorageMode,
           ...(silent
             ? {}
             : {
                 cloudSignedIn: true,
-                storageMode: resolvedStorageMode,
                 displayName: resolvedDisplayName,
                 username: resolvedUsername,
                 email: targetUser.email ?? cloudProfile?.email ?? curPrefs.email,
@@ -1893,7 +1914,7 @@ export default function App() {
       setFeedback({ type: 'warning', text: 'Sign in on Profile to back up your data.' });
       return;
     }
-    await syncWithFirebase(authUser, { storageMode: 'cloud' });
+    await syncWithFirebase(authUser, { storageMode: userPrefsRef.current.storageMode });
   }, [authUser, syncWithFirebase]);
 
   const handleResendVerification = useCallback(async () => {

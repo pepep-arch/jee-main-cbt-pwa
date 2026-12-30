@@ -586,7 +586,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {syncingCloud ? 'Syncing...' : 'Sync Now'}
+              {syncingCloud
+                ? 'Syncing...'
+                : prefs.storageMode === 'cloud'
+                  ? 'Sync Now'
+                  : 'Sync to Cloud Once'}
             </button>
           </div>
         ) : (
