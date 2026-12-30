@@ -195,7 +195,32 @@ type AppView =
   | { name: 'review'; attemptId: string }
   | { name: 'offline_review'; offlineId: string };
 
-import { downloadJsonFile } from './utils/fileDownload';
+import {
+  DAILY_AUTO_BACKUP_FILENAME,
+  downloadJsonFile,
+  hasNativeAllFilesAccess,
+  hasNativeBackupFolderSupport,
+  saveAutoBackupJsonToDevice,
+} from './utils/fileDownload';
+import {
+  type AutoBackupMeta,
+  LAST_APK_CHECK_DAY_KEY,
+  LAST_BACKUP_NOTIF_DAY_KEY,
+  LAST_PERM_NOTIF_DAY_KEY,
+  LAST_SRS_NOTIF_DAY_KEY,
+  NOTIFIED_APK_VERSION_KEY,
+  NOTIFIED_DEV_IDS_KEY,
+  getLocalDayKey,
+  hasNativeNotificationsBridge,
+  markDailyKeyNotified,
+  readAutoBackupMeta,
+  readNotifiedIdSet,
+  sendAppNotification,
+  shouldNotifyDailyKey,
+  writeAutoBackupMeta,
+  writeNotifiedIdSet,
+} from './utils/appNotifications';
+import { fetchLatestApkRelease } from './utils/appUpdate';
 
 type DashboardTab = 'tests' | 'analysis' | 'mistakes' | 'profile';
 const VALID_DASHBOARD_TABS = new Set<DashboardTab>(['tests', 'analysis', 'mistakes', 'profile']);
@@ -955,6 +980,231 @@ export default function App() {
       active = false;
     };
   }, [isAdminSignedIn]);
+
+  const dailyBackupRunningRef = useRef(false);
+
+  const runDailyDeviceBackup = useCallback(
+    async (options?: { force?: boolean; silent?: boolean }): Promise<AutoBackupMeta | null> => {
+      if (!hasNativeBackupFolderSupport()) return null;
+      if (dailyBackupRunningRef.current) return readAutoBackupMeta();
+      const now = new Date();
+      const today = getLocalDayKey(now);
+      const existing = readAutoBackupMeta();
+
+      if (!hasNativeAllFilesAccess()) {
+        const meta: AutoBackupMeta = {
+          lastDate: existing?.lastDate ?? '',
+          lastAt: existing?.lastAt ?? 0,
+          status: 'needs_permission',
+          path: 'Internal storage/jee cbt/backup/' + DAILY_AUTO_BACKUP_FILENAME,
+          error: 'Grant All Files Access in Profile to enable daily backups.',
+        };
+        writeAutoBackupMeta(meta);
+        if (!options?.silent) {
+          setFeedback({
+            type: 'warning',
+            text: 'Grant All Files Access in Profile so daily backups save to Internal storage/jee cbt/backup.',
+          });
+        } else if (shouldNotifyDailyKey(LAST_PERM_NOTIF_DAY_KEY, now)) {
+          const sent = sendAppNotification({
+            id: 'jee-cbt-storage-perm',
+            channel: 'jee_cbt_backup',
+            title: 'Storage permission needed for backups',
+            body: 'Open Profile → All Files Access so daily backups save to Internal storage/jee cbt/backup.',
+          });
+          if (sent) markDailyKeyNotified(LAST_PERM_NOTIF_DAY_KEY, now);
+        }
+        return meta;
+      }
+
+      if (!options?.force && existing?.status === 'ok' && existing.lastDate === today) {
+        return existing;
+      }
+
+      dailyBackupRunningRef.current = true;
+      try {
+        const archive = await exportFullBackup();
+        const hasAnyData =
+          archive.papers.length > 0 ||
+          archive.attempts.length > 0 ||
+          (archive.offlineAnalyses?.length ?? 0) > 0 ||
+          archive.analyses.length > 0 ||
+          (archive.mistakeMeta?.length ?? 0) > 0 ||
+          (archive.customFolders?.length ?? 0) > 0;
+
+        if (!options?.force && !hasAnyData) {
+          return existing;
+        }
+
+        const res = await saveAutoBackupJsonToDevice(archive, DAILY_AUTO_BACKUP_FILENAME);
+        if (res.status === 'ok') {
+          const meta: AutoBackupMeta = {
+            lastDate: today,
+            lastAt: now.getTime(),
+            status: 'ok',
+            path: res.detail,
+          };
+          writeAutoBackupMeta(meta);
+          if (!options?.silent) {
+            setFeedback({
+              type: 'success',
+              text: `Daily backup updated: ${res.detail}`,
+            });
+          } else if (shouldNotifyDailyKey(LAST_BACKUP_NOTIF_DAY_KEY, now)) {
+            const sent = sendAppNotification({
+              id: 'jee-cbt-daily-backup',
+              channel: 'jee_cbt_backup',
+              title: 'Daily backup updated',
+              body: `Saved ${archive.attempts.length} attempts & ${archive.papers.length} papers to Internal storage/jee cbt/backup/${DAILY_AUTO_BACKUP_FILENAME}.`,
+            });
+            if (sent) markDailyKeyNotified(LAST_BACKUP_NOTIF_DAY_KEY, now);
+          }
+          return meta;
+        }
+        if (res.status === 'needs_permission') {
+          const meta: AutoBackupMeta = {
+            lastDate: existing?.lastDate ?? '',
+            lastAt: existing?.lastAt ?? 0,
+            status: 'needs_permission',
+            path: 'Internal storage/jee cbt/backup/' + DAILY_AUTO_BACKUP_FILENAME,
+            error: res.detail,
+          };
+          writeAutoBackupMeta(meta);
+          if (!options?.silent) {
+            setFeedback({ type: 'warning', text: res.detail });
+          }
+          return meta;
+        }
+        const meta: AutoBackupMeta = {
+          lastDate: existing?.lastDate ?? '',
+          lastAt: existing?.lastAt ?? 0,
+          status: 'error',
+          path: 'Internal storage/jee cbt/backup/' + DAILY_AUTO_BACKUP_FILENAME,
+          error: res.detail,
+        };
+        writeAutoBackupMeta(meta);
+        if (!options?.silent) {
+          setFeedback({ type: 'error', text: res.detail });
+        }
+        return meta;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Daily backup failed.';
+        const meta: AutoBackupMeta = {
+          lastDate: existing?.lastDate ?? '',
+          lastAt: existing?.lastAt ?? 0,
+          status: 'error',
+          path: 'Internal storage/jee cbt/backup/' + DAILY_AUTO_BACKUP_FILENAME,
+          error: msg,
+        };
+        writeAutoBackupMeta(meta);
+        if (!options?.silent) {
+          setFeedback({ type: 'error', text: msg });
+        }
+        return meta;
+      } finally {
+        dailyBackupRunningRef.current = false;
+      }
+    },
+    []
+  );
+
+  // Trigger daily backup to Internal storage/jee cbt/backup on app open, return to foreground, permission grant, and across midnight
+  useEffect(() => {
+    if (loading || !hasNativeBackupFolderSupport()) return;
+    const runCheck = () => {
+      void runDailyDeviceBackup({ silent: true });
+    };
+    const timer = window.setTimeout(runCheck, 1500);
+    const interval = window.setInterval(runCheck, 30 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') runCheck();
+    };
+    window.addEventListener('jee-cbt-native-permissions-changed', runCheck);
+    window.addEventListener('focus', runCheck);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      window.removeEventListener('jee-cbt-native-permissions-changed', runCheck);
+      window.removeEventListener('focus', runCheck);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loading, runDailyDeviceBackup]);
+
+  // Notify Android user once for each new unread live DeveloperNotification
+  useEffect(() => {
+    if (!hasNativeNotificationsBridge() || !notificationsAreLive || notifications.length === 0) {
+      return;
+    }
+    const existing = readNotifiedIdSet(NOTIFIED_DEV_IDS_KEY);
+    if (existing === null) {
+      // Seed defaults on first launch so pre-existing notices do not spam
+      writeNotifiedIdSet(
+        NOTIFIED_DEV_IDS_KEY,
+        [...DEFAULT_DEVELOPER_NOTIFICATIONS.map((n) => n.id), ...(userPrefs.readNotificationIds ?? [])]
+      );
+      return;
+    }
+    const readSet = new Set(userPrefs.readNotificationIds ?? []);
+    const nextIds = new Set(existing);
+    let notifiedAny = false;
+    for (const item of notifications) {
+      if (readSet.has(item.id) || existing.has(item.id)) continue;
+      const sent = sendAppNotification({
+        id: `dev-notif-${item.id}`,
+        channel: 'jee_cbt_updates',
+        title: `${item.badge}: ${item.title}`,
+        body: item.body,
+      });
+      if (sent) {
+        nextIds.add(item.id);
+        notifiedAny = true;
+      }
+    }
+    if (notifiedAny) {
+      writeNotifiedIdSet(NOTIFIED_DEV_IDS_KEY, nextIds);
+    }
+  }, [notifications, notificationsAreLive, userPrefs.readNotificationIds]);
+
+  // Daily check for new APK release & Mistake Notebook SRS due cards (Android APK only)
+  useEffect(() => {
+    if (loading || !hasNativeNotificationsBridge()) return;
+    const now = new Date();
+    if (isOnline && shouldNotifyDailyKey(LAST_APK_CHECK_DAY_KEY, now)) {
+      markDailyKeyNotified(LAST_APK_CHECK_DAY_KEY, now);
+      void fetchLatestApkRelease().then((info) => {
+        if (info.status !== 'available' || !info.latestVersion) return;
+        try {
+          const prev = localStorage.getItem(NOTIFIED_APK_VERSION_KEY);
+          if (prev === info.latestVersion) return;
+          const sent = sendAppNotification({
+            id: `apk-update-${info.latestVersion}`,
+            channel: 'jee_cbt_updates',
+            title: 'App Update Available',
+            body: `Version ${info.latestVersion} is ready to install right over your existing app without losing data. Open Profile → App Updates.`,
+          });
+          if (sent) localStorage.setItem(NOTIFIED_APK_VERSION_KEY, info.latestVersion);
+        } catch {
+          // Ignore storage errors
+        }
+      });
+    }
+
+    if (userPrefs.mistakeSrsEnabled && shouldNotifyDailyKey(LAST_SRS_NOTIF_DAY_KEY, now)) {
+      const dueCount = mistakeMeta.filter(
+        (m) => !m.mastered && !m.syllabusPending && m.srs?.enabled && m.srs.dueAt <= now.getTime()
+      ).length;
+      if (dueCount > 0) {
+        const sent = sendAppNotification({
+          id: 'jee-cbt-srs-due',
+          channel: 'jee_cbt_reminders',
+          title: 'Revision cards due today',
+          body: `You have ${dueCount} mistake notebook ${dueCount === 1 ? 'card' : 'cards'} due for review.`,
+        });
+        if (sent) markDailyKeyNotified(LAST_SRS_NOTIF_DAY_KEY, now);
+      }
+    }
+  }, [loading, isOnline, mistakeMeta, userPrefs.mistakeSrsEnabled]);
 
   // Load private QP & feature requests (all for verified admin, own for signed-in users)
   const refreshUserRequests = useCallback(async () => {
@@ -2197,10 +2447,17 @@ export default function App() {
         type: 'error',
         text: `Submission save failed: ${errMsg}`,
       });
+      sendAppNotification({
+        id: `exam-save-failed-${stampedAttempt.attemptId}`,
+        channel: 'jee_cbt_alerts',
+        title: 'Exam save failed — action needed',
+        body: 'Open JEE Main CBT to retry saving or export your attempt JSON right away.',
+      });
       throw err;
     }
     setPendingFailedAttempt(null);
     await refreshAllFromDB();
+    void runDailyDeviceBackup({ force: true, silent: true });
     syncHistory('replace', 'review', committed.attemptId);
     setView({ name: 'review', attemptId: committed.attemptId });
     const shouldSyncBeforeReload =
@@ -2777,7 +3034,7 @@ export default function App() {
           onImportAnalysisForAttempt={handleImportAnalysis}
           onDeleteAttempt={handleDeleteAttempt}
           onDownloadSampleTest={() => {
-            void downloadJsonFile('Sample Test_01.json', SAMPLE_TEST_01_RAW).catch((err) => {
+            void downloadJsonFile('Sample Test_01.json', SAMPLE_TEST_01_RAW, 'exports/others').catch((err) => {
               setFeedback({
                 type: 'error',
                 text: err instanceof Error ? err.message : 'Could not download sample test.',
@@ -2787,7 +3044,8 @@ export default function App() {
           onDownloadSampleAnalysis={() => {
             void downloadJsonFile(
               'Sample Analysis_01.json',
-              SAMPLE_OFFLINE_ANALYSIS_TEMPLATE
+              SAMPLE_OFFLINE_ANALYSIS_TEMPLATE,
+              'exports/others'
             ).catch((err) => {
               setFeedback({
                 type: 'error',
@@ -2796,6 +3054,7 @@ export default function App() {
             });
           }}
           onBackupData={handleBackupData}
+          onRunAutoBackupNow={() => runDailyDeviceBackup({ force: true, silent: false })}
           onRestoreData={handleRestoreData}
           onOpenBugReport={() => setBugReportContext({ view: 'dashboard' })}
           onDownloadBugReport={handleDownloadBugReport}

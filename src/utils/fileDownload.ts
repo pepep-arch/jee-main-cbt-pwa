@@ -1,5 +1,27 @@
+export type AndroidExportSubfolder =
+  | 'backup'
+  | 'exports/test results'
+  | 'exports/others';
+
+export const ANDROID_STORAGE_ROOT = 'Internal storage/jee cbt';
+export const ANDROID_SUBFOLDER_BACKUP: AndroidExportSubfolder = 'backup';
+export const ANDROID_SUBFOLDER_EXPORTS_TEST_RESULTS: AndroidExportSubfolder =
+  'exports/test results';
+export const ANDROID_SUBFOLDER_EXPORTS_OTHERS: AndroidExportSubfolder = 'exports/others';
+export const DAILY_AUTO_BACKUP_FILENAME = 'jee-main-cbt-backup.json';
+
 export interface AndroidFileDownloaderBridge {
   saveBase64File?: (filename: string, mimeType: string, base64Data: string) => string;
+  saveBase64FileToFolder?: (
+    filename: string,
+    mimeType: string,
+    base64Data: string,
+    subfolder: string,
+    overwrite: boolean
+  ) => string;
+  hasAllFilesAccess?: () => boolean;
+  requestAllFilesAccess?: () => void;
+  getStoragePaths?: () => string;
   openExternalUrl?: (url: string) => void;
 }
 
@@ -16,6 +38,24 @@ export function sanitizeDownloadFilename(filename: string, fallback = 'jee-cbt-f
     .replace(/^\.+/, '')
     .slice(0, 140);
   return cleaned || fallback;
+}
+
+export function inferExportSubfolder(
+  filename: string,
+  mimeType = ''
+): AndroidExportSubfolder {
+  const lowerName = filename.trim().toLowerCase();
+  const lowerMime = mimeType.trim().toLowerCase();
+  if (
+    lowerName.startsWith('result_') ||
+    lowerName.startsWith('jee_scorecard_') ||
+    lowerName.startsWith('unsavedattempt_') ||
+    lowerMime.includes('pdf') ||
+    lowerName.endsWith('.pdf')
+  ) {
+    return ANDROID_SUBFOLDER_EXPORTS_TEST_RESULTS;
+  }
+  return ANDROID_SUBFOLDER_EXPORTS_OTHERS;
 }
 
 export function parseDataUrl(
@@ -55,7 +95,32 @@ export function getAndroidDownloader(): AndroidFileDownloaderBridge | null {
 }
 
 export function hasNativeAndroidDownloader(): boolean {
-  return typeof getAndroidDownloader()?.saveBase64File === 'function';
+  const bridge = getAndroidDownloader();
+  return (
+    typeof bridge?.saveBase64FileToFolder === 'function' ||
+    typeof bridge?.saveBase64File === 'function'
+  );
+}
+
+export function hasNativeBackupFolderSupport(): boolean {
+  return typeof getAndroidDownloader()?.saveBase64FileToFolder === 'function';
+}
+
+export function hasNativeAllFilesAccess(): boolean | null {
+  const bridge = getAndroidDownloader();
+  if (typeof bridge?.hasAllFilesAccess !== 'function') return null;
+  try {
+    return Boolean(bridge.hasAllFilesAccess());
+  } catch {
+    return false;
+  }
+}
+
+export function requestNativeAllFilesAccess(): boolean {
+  const bridge = getAndroidDownloader();
+  if (typeof bridge?.requestAllFilesAccess !== 'function') return false;
+  bridge.requestAllFilesAccess();
+  return true;
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {
@@ -87,19 +152,48 @@ function triggerAnchorDownload(href: string, filename: string, revokeAfterMs?: n
   }
 }
 
+function saveViaAndroidBridge(
+  bridge: AndroidFileDownloaderBridge,
+  safeName: string,
+  mimeType: string,
+  base64Data: string,
+  subfolder: AndroidExportSubfolder,
+  overwrite: boolean
+): string {
+  if (typeof bridge.saveBase64FileToFolder === 'function') {
+    return bridge.saveBase64FileToFolder(safeName, mimeType, base64Data, subfolder, overwrite);
+  }
+  if (typeof bridge.saveBase64File === 'function') {
+    return bridge.saveBase64File(safeName, mimeType, base64Data);
+  }
+  return 'error:Native file bridge unavailable.';
+}
+
 export async function downloadBlobFile(
   filename: string,
-  blob: Blob
+  blob: Blob,
+  subfolder?: AndroidExportSubfolder
 ): Promise<'native' | 'downloaded'> {
   const safeName = sanitizeDownloadFilename(filename);
   const mimeType = blob.type || 'application/octet-stream';
+  const targetSubfolder = subfolder ?? inferExportSubfolder(safeName, mimeType);
   const bridge = getAndroidDownloader();
 
-  if (typeof bridge?.saveBase64File === 'function') {
+  if (
+    typeof bridge?.saveBase64FileToFolder === 'function' ||
+    typeof bridge?.saveBase64File === 'function'
+  ) {
     const base64Data = await blobToBase64(blob);
-    const result = bridge.saveBase64File(safeName, mimeType, base64Data);
+    const result = saveViaAndroidBridge(
+      bridge,
+      safeName,
+      mimeType,
+      base64Data,
+      targetSubfolder,
+      false
+    );
     if (typeof result === 'string' && result.startsWith('error:')) {
-      throw new Error(result.slice(6).trim() || 'Could not save file to Downloads.');
+      throw new Error(result.slice(6).trim() || 'Could not save file on device.');
     }
     return 'native';
   }
@@ -112,16 +206,28 @@ export async function downloadBlobFile(
 export async function downloadDataUrlFile(
   filename: string,
   dataUrl: string,
-  fallbackMime = 'application/octet-stream'
+  fallbackMime = 'application/octet-stream',
+  subfolder?: AndroidExportSubfolder
 ): Promise<'native' | 'downloaded'> {
   const safeName = sanitizeDownloadFilename(filename);
   const bridge = getAndroidDownloader();
 
-  if (typeof bridge?.saveBase64File === 'function') {
+  if (
+    typeof bridge?.saveBase64FileToFolder === 'function' ||
+    typeof bridge?.saveBase64File === 'function'
+  ) {
     const { mimeType, base64Data } = parseDataUrl(dataUrl, fallbackMime);
-    const result = bridge.saveBase64File(safeName, mimeType, base64Data);
+    const targetSubfolder = subfolder ?? inferExportSubfolder(safeName, mimeType);
+    const result = saveViaAndroidBridge(
+      bridge,
+      safeName,
+      mimeType,
+      base64Data,
+      targetSubfolder,
+      false
+    );
     if (typeof result === 'string' && result.startsWith('error:')) {
-      throw new Error(result.slice(6).trim() || 'Could not save file to Downloads.');
+      throw new Error(result.slice(6).trim() || 'Could not save file on device.');
     }
     return 'native';
   }
@@ -132,11 +238,55 @@ export async function downloadDataUrlFile(
 
 export async function downloadJsonFile(
   filename: string,
-  payload: unknown
+  payload: unknown,
+  subfolder?: AndroidExportSubfolder
 ): Promise<'native' | 'downloaded'> {
   const json = JSON.stringify(payload, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  return downloadBlobFile(filename, blob);
+  return downloadBlobFile(filename, blob, subfolder);
+}
+
+export async function saveAutoBackupJsonToDevice(
+  payload: unknown,
+  filename: string = DAILY_AUTO_BACKUP_FILENAME
+): Promise<{ status: 'ok' | 'needs_permission' | 'unsupported' | 'error'; detail: string }> {
+  const bridge = getAndroidDownloader();
+  if (typeof bridge?.saveBase64FileToFolder !== 'function') {
+    return {
+      status: 'unsupported',
+      detail: 'Direct device folder backup is available in the Android APK.',
+    };
+  }
+  const safeName = sanitizeDownloadFilename(filename, DAILY_AUTO_BACKUP_FILENAME);
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const base64Data = await blobToBase64(blob);
+  const result = bridge.saveBase64FileToFolder(
+    safeName,
+    'application/json',
+    base64Data,
+    ANDROID_SUBFOLDER_BACKUP,
+    true
+  );
+  if (typeof result === 'string' && result.startsWith('needs_permission:')) {
+    return {
+      status: 'needs_permission',
+      detail: result.slice('needs_permission:'.length).trim(),
+    };
+  }
+  if (typeof result === 'string' && result.startsWith('error:')) {
+    return {
+      status: 'error',
+      detail: result.slice('error:'.length).trim() || 'Could not update daily backup file.',
+    };
+  }
+  return {
+    status: 'ok',
+    detail:
+      typeof result === 'string' && result.startsWith('ok:')
+        ? result.slice(3).trim()
+        : `${ANDROID_STORAGE_ROOT}/${ANDROID_SUBFOLDER_BACKUP}/${safeName}`,
+  };
 }
 
 export function openExternalDownloadUrl(url: string): boolean {

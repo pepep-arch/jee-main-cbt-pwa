@@ -79,6 +79,7 @@ interface ProfileViewProps {
   notificationsAreLive: boolean;
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
   onBackupData: () => Promise<void>;
+  onRunAutoBackupNow?: () => Promise<AutoBackupMeta | null>;
   onTriggerRestore: () => void;
   onOpenBugReports: () => void;
   onEmailSignUp: (params: {
@@ -148,6 +149,8 @@ type ActiveSheet =
   | 'formats_sheet';
 
 import { downloadJsonFile, openExternalDownloadUrl } from '../utils/fileDownload';
+import type { AutoBackupMeta } from '../utils/appNotifications';
+import { DeviceStorageCard } from './DeviceStorageCard';
 
 const USER_REQUEST_BADGE: Record<UserRequestStatus, { label: string; className: string }> = {
   open: { label: 'Open', className: 'bg-[#FFFBEB] text-[#B45309]' },
@@ -169,6 +172,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   notificationsAreLive,
   onUpdatePrefs,
   onBackupData,
+  onRunAutoBackupNow,
   onTriggerRestore,
   onOpenBugReports,
   onEmailSignUp,
@@ -1081,6 +1085,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </section>
       )}
+
+      {/* Device Folder & Native Notifications */}
+      <DeviceStorageCard onRunAutoBackupNow={onRunAutoBackupNow} />
 
       {/* Group 3: Data & Diagnostics */}
       <section className="app-card overflow-hidden rounded-3xl">

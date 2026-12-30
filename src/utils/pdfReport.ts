@@ -1038,7 +1038,7 @@ export async function shareOrDownloadPdfDocument(
   const blob = doc.output('blob');
 
   if (hasNativeAndroidDownloader()) {
-    await downloadBlobFile(filename, blob);
+    await downloadBlobFile(filename, blob, 'exports/test results');
     return 'downloaded';
   }
 
@@ -1061,7 +1061,7 @@ export async function shareOrDownloadPdfDocument(
     }
   }
 
-  await downloadBlobFile(filename, blob);
+  await downloadBlobFile(filename, blob, 'exports/test results');
   return 'downloaded';
 }
 

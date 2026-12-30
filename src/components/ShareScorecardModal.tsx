@@ -400,11 +400,11 @@ export const ShareScorecardModal: React.FC<ShareScorecardModalProps> = ({ attemp
     if (!previewUrl && !pngBlob) return;
     try {
       const outcome = pngBlob
-        ? await downloadBlobFile(filename, pngBlob)
-        : await downloadDataUrlFile(filename, previewUrl!, 'image/png');
+        ? await downloadBlobFile(filename, pngBlob, 'exports/test results')
+        : await downloadDataUrlFile(filename, previewUrl!, 'image/png', 'exports/test results');
       setNotice(
         outcome === 'native'
-          ? `Saved ${filename} to Downloads.`
+          ? `Saved ${filename} to jee cbt/exports/test results.`
           : 'Scorecard PNG downloaded.'
       );
     } catch (err) {

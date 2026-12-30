@@ -17,6 +17,7 @@ import {
   FileDown,
   FileText,
   FileUp,
+  HardDrive,
   Layers,
   Loader2,
   NotebookPen,
@@ -92,6 +93,16 @@ import {
   filterAttemptsForSubjectAnalysis,
 } from '../utils/insights';
 import { registerOverlayBackHandler } from '../utils/historyNav';
+import {
+  hasNativeAllFilesAccess,
+  hasNativeBackupFolderSupport,
+  requestNativeAllFilesAccess,
+} from '../utils/fileDownload';
+import {
+  hasNativeNotificationPermission,
+  hasNativeNotificationsBridge,
+  requestNativeNotificationPermission,
+} from '../utils/appNotifications';
 import { JeeLogoMark, WaveBackdrop } from './AppBrand';
 import {
   buildDailyRetryQueue,
@@ -253,6 +264,7 @@ interface DashboardProps {
   onDownloadSampleTest: () => void;
   onDownloadSampleAnalysis: () => void;
   onBackupData: () => Promise<void>;
+  onRunAutoBackupNow?: () => Promise<import('../utils/appNotifications').AutoBackupMeta | null>;
   onRestoreData: (file: File) => Promise<void>;
   onOpenBugReport: () => void;
   onDownloadBugReport: (report: BugReport) => void;
@@ -338,6 +350,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDownloadSampleTest,
   onDownloadSampleAnalysis,
   onBackupData,
+  onRunAutoBackupNow,
   onRestoreData,
   onOpenBugReport,
   onDownloadBugReport,
@@ -397,10 +410,30 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [bugDrawerOpen, setBugDrawerOpen] = useState(false);
+  const [nativeSetupDismissed, setNativeSetupDismissed] = useState(false);
+  const [nativeStorageGranted, setNativeStorageGranted] = useState<boolean | null>(() =>
+    hasNativeAllFilesAccess()
+  );
+  const [nativeNotifGranted, setNativeNotifGranted] = useState<boolean | null>(() =>
+    hasNativeNotificationPermission()
+  );
 
   const analysisFileInputRef = useRef<HTMLInputElement>(null);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
   const testsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const syncNativePerms = () => {
+      setNativeStorageGranted(hasNativeAllFilesAccess());
+      setNativeNotifGranted(hasNativeNotificationPermission());
+    };
+    window.addEventListener('jee-cbt-native-permissions-changed', syncNativePerms);
+    window.addEventListener('focus', syncNativePerms);
+    return () => {
+      window.removeEventListener('jee-cbt-native-permissions-changed', syncNativePerms);
+      window.removeEventListener('focus', syncNativePerms);
+    };
+  }, []);
 
   useBodyScrollLock(fourthStatPickerOpen || Boolean(confirmDelete));
 
@@ -955,6 +988,55 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           </div>
         )}
+
+        {!nativeSetupDismissed &&
+          ((hasNativeBackupFolderSupport() && nativeStorageGranted === false) ||
+            (hasNativeNotificationsBridge() && nativeNotifGranted === false)) && (
+            <div className="mb-5 flex flex-col justify-between gap-3 rounded-3xl border border-[#BFDBFE] bg-[#EFF6FF] p-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <HardDrive className="mt-0.5 h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#1E3A8A]">
+                    Finish setting up backups &amp; alerts
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#334155]">
+                    {nativeStorageGranted === false && nativeNotifGranted === false
+                      ? 'Allow All Files Access for Internal storage/jee cbt/backup & exports, and turn on Notifications for daily updates.'
+                      : nativeStorageGranted === false
+                        ? 'Allow All Files Access so daily backups and exports save to Internal storage/jee cbt/.'
+                        : 'Turn on Notifications for daily backup confirmations, new PYQs, and revision alerts.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {hasNativeBackupFolderSupport() && nativeStorageGranted === false && (
+                  <button
+                    type="button"
+                    onClick={() => requestNativeAllFilesAccess()}
+                    className="min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3A8A]"
+                  >
+                    Grant Storage
+                  </button>
+                )}
+                {hasNativeNotificationsBridge() && nativeNotifGranted === false && (
+                  <button
+                    type="button"
+                    onClick={() => requestNativeNotificationPermission()}
+                    className="min-h-[38px] rounded-xl border border-[#93C5FD] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1E3A8A] hover:bg-[#DBEAFE]"
+                  >
+                    Allow Alerts
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setNativeSetupDismissed(true)}
+                  className="min-h-[38px] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#64748B] hover:text-[#0F172A]"
+                >
+                  Later
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* TAB: TESTS (Ref: Screen 3) */}
         {bottomTab === 'tests' && (
@@ -2561,6 +2643,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onOpenFiles={onCreateCustomFolder ? () => setProfileSubView('files') : undefined}
               onUpdatePrefs={onUpdatePrefs}
               onBackupData={onBackupData}
+              onRunAutoBackupNow={onRunAutoBackupNow}
               onTriggerRestore={() => restoreFileInputRef.current?.click()}
               onOpenBugReports={() => setBugDrawerOpen(true)}
               onEmailSignUp={onEmailSignUp}
