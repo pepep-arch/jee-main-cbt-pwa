@@ -96,6 +96,36 @@ export function normalizeFolderColor(value: unknown): FolderColorKey {
 }
 
 export const MAX_CUSTOM_FOLDER_ITEMS = 500;
+const MAX_FOLDER_ID_BYTES = 200;
+const MAX_FOLDER_NAME_BYTES = 80;
+const MAX_FOLDER_SUBJECT_BYTES = 120;
+const MAX_FOLDER_CHAPTER_BYTES = 200;
+const MAX_FOLDER_SOURCE_TITLE_BYTES = 300;
+const MAX_FOLDER_QUESTION_NUMBER = 10_000;
+const MAX_SNAPSHOT_TEXT_BYTES = 500_000;
+const MAX_SNAPSHOT_OPTIONS = 20;
+const MAX_SNAPSHOT_IMAGES = 50;
+const MAX_SNAPSHOT_ANSWER_LIST = 20;
+const MAX_SNAPSHOT_ANSWER_STR_BYTES = 500;
+const MAX_SNAPSHOT_SECTION_BYTES = 120;
+const MAX_SNAPSHOT_TOPIC_BYTES = 200;
+
+const utf8Encoder = new TextEncoder();
+
+function clampUtf8String(value: string, maxBytes: number): string {
+  // Fast path: UTF-8 encodes each UTF-16 code unit into at most 3 bytes.
+  if (value.length * 3 <= maxBytes) return value;
+  if (utf8Encoder.encode(value).length <= maxBytes) return value;
+  let bytes = 0;
+  let out = '';
+  for (const ch of value) {
+    const chBytes = utf8Encoder.encode(ch).length;
+    if (bytes + chBytes > maxBytes) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out;
+}
 
 export function normalizeSafeFolderId(rawId: string): string {
   const safe = rawId
@@ -118,7 +148,7 @@ export function createCustomFolder(params: {
   nowMs?: number;
 }): CustomFolder {
   const nowMs = params.nowMs ?? Date.now();
-  const cleanName = params.name.trim().slice(0, 80);
+  const cleanName = clampUtf8String(params.name.trim(), MAX_FOLDER_NAME_BYTES).trim();
   if (!cleanName) {
     throw new Error('Folder name cannot be empty.');
   }
@@ -129,23 +159,33 @@ export function createCustomFolder(params: {
     name: cleanName,
     color: normalizeFolderColor(params.color),
     items: [],
-    createdAt: nowMs,
-    updatedAt: nowMs,
+    createdAt: Math.max(0, nowMs),
+    updatedAt: Math.max(0, nowMs),
   };
 }
 
 export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const metaId = typeof obj.metaId === 'string' ? obj.metaId.trim() : '';
-  const testId = typeof obj.testId === 'string' ? obj.testId.trim() : '';
-  const questionId = typeof obj.questionId === 'string' ? obj.questionId.trim() : '';
+  const metaId =
+    typeof obj.metaId === 'string'
+      ? clampUtf8String(obj.metaId.trim(), MAX_FOLDER_ID_BYTES).trim()
+      : '';
+  const testId =
+    typeof obj.testId === 'string'
+      ? clampUtf8String(obj.testId.trim(), MAX_FOLDER_ID_BYTES).trim()
+      : '';
+  const questionId =
+    typeof obj.questionId === 'string'
+      ? clampUtf8String(obj.questionId.trim(), MAX_FOLDER_ID_BYTES).trim()
+      : '';
   if (!metaId || !testId || !questionId) return null;
 
   let questionSnapshot: CustomFolderQuestionSnapshot | undefined;
   if (obj.questionSnapshot && typeof obj.questionSnapshot === 'object') {
     const snap = obj.questionSnapshot as Record<string, unknown>;
-    const text = typeof snap.text === 'string' ? snap.text : '';
+    const text =
+      typeof snap.text === 'string' ? clampUtf8String(snap.text, MAX_SNAPSHOT_TEXT_BYTES) : '';
     const options = Array.isArray(snap.options)
       ? snap.options
           .map((opt) => {
@@ -159,16 +199,24 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
             };
           })
           .filter((o): o is { id?: string; label?: string; text: string } => o !== null)
+          .slice(0, MAX_SNAPSHOT_OPTIONS)
       : undefined;
     const correctAnswer =
-      typeof snap.correctAnswer === 'string' || typeof snap.correctAnswer === 'number'
-        ? snap.correctAnswer
-        : undefined;
+      typeof snap.correctAnswer === 'string'
+        ? clampUtf8String(snap.correctAnswer, MAX_SNAPSHOT_ANSWER_STR_BYTES)
+        : typeof snap.correctAnswer === 'number' && Number.isFinite(snap.correctAnswer)
+          ? snap.correctAnswer
+          : undefined;
     const correctAnswers = Array.isArray(snap.correctAnswers)
-      ? snap.correctAnswers.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+      ? snap.correctAnswers
+          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          .slice(0, MAX_SNAPSHOT_ANSWER_LIST)
+          .map((a) => clampUtf8String(a, MAX_SNAPSHOT_ANSWER_STR_BYTES))
       : undefined;
     const acceptedNumericalValues = Array.isArray(snap.acceptedNumericalValues)
-      ? snap.acceptedNumericalValues.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      ? snap.acceptedNumericalValues
+          .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+          .slice(0, MAX_SNAPSHOT_ANSWER_LIST)
       : undefined;
     const nr = snap.numericalRange;
     const numericalRange =
@@ -184,15 +232,31 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
           }
         : undefined;
     const acceptedTextAnswers = Array.isArray(snap.acceptedTextAnswers)
-      ? snap.acceptedTextAnswers.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      ? snap.acceptedTextAnswers
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .slice(0, MAX_SNAPSHOT_ANSWER_LIST)
+          .map((t) => clampUtf8String(t, MAX_SNAPSHOT_ANSWER_STR_BYTES))
       : undefined;
-    const solution = typeof snap.solution === 'string' ? snap.solution : undefined;
+    const solution =
+      typeof snap.solution === 'string'
+        ? clampUtf8String(snap.solution, MAX_SNAPSHOT_TEXT_BYTES)
+        : undefined;
     const images = Array.isArray(snap.images)
-      ? snap.images.filter((img): img is string => typeof img === 'string')
+      ? snap.images
+          .filter((img): img is string => typeof img === 'string')
+          .slice(0, MAX_SNAPSHOT_IMAGES)
       : undefined;
     const type =
       snap.type === 'MCQ' || snap.type === 'MSQ' || snap.type === 'NUMERICAL' || snap.type === 'TEXT'
         ? snap.type
+        : undefined;
+    const section =
+      typeof snap.section === 'string'
+        ? clampUtf8String(snap.section, MAX_SNAPSHOT_SECTION_BYTES)
+        : undefined;
+    const topic =
+      typeof snap.topic === 'string'
+        ? clampUtf8String(snap.topic, MAX_SNAPSHOT_TOPIC_BYTES)
         : undefined;
     questionSnapshot = {
       text,
@@ -207,10 +271,23 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
       ...(solution !== undefined ? { solution } : {}),
       ...(images && images.length > 0 ? { images } : {}),
       ...(type ? { type } : {}),
-      ...(typeof snap.section === 'string' ? { section: snap.section } : {}),
-      ...(typeof snap.topic === 'string' ? { topic: snap.topic } : {}),
+      ...(section !== undefined ? { section } : {}),
+      ...(topic !== undefined ? { topic } : {}),
     };
   }
+
+  const subjectRaw =
+    typeof obj.subject === 'string' && obj.subject.trim()
+      ? clampUtf8String(obj.subject.trim(), MAX_FOLDER_SUBJECT_BYTES).trim()
+      : 'General';
+  const chapterRaw =
+    typeof obj.chapter === 'string' && obj.chapter.trim()
+      ? clampUtf8String(obj.chapter.trim(), MAX_FOLDER_CHAPTER_BYTES).trim()
+      : '';
+  const sourceTitleRaw =
+    typeof obj.sourceTitle === 'string' && obj.sourceTitle.trim()
+      ? clampUtf8String(obj.sourceTitle.trim(), MAX_FOLDER_SOURCE_TITLE_BYTES).trim()
+      : 'Saved Question';
 
   return {
     metaId,
@@ -218,19 +295,16 @@ export function sanitizeCustomFolderItem(raw: unknown): CustomFolderItem | null 
     questionId,
     questionNumber:
       typeof obj.questionNumber === 'number' && Number.isFinite(obj.questionNumber)
-        ? Math.max(1, Math.round(obj.questionNumber))
+        ? Math.min(MAX_FOLDER_QUESTION_NUMBER, Math.max(1, Math.round(obj.questionNumber)))
         : 1,
-    subject: typeof obj.subject === 'string' && obj.subject.trim() ? obj.subject.trim() : 'General',
-    ...(typeof obj.chapter === 'string' && obj.chapter.trim()
-      ? { chapter: obj.chapter.trim() }
-      : {}),
-    sourceTitle:
-      typeof obj.sourceTitle === 'string' && obj.sourceTitle.trim()
-        ? obj.sourceTitle.trim()
-        : 'Saved Question',
+    subject: subjectRaw || 'General',
+    ...(chapterRaw ? { chapter: chapterRaw } : {}),
+    sourceTitle: sourceTitleRaw || 'Saved Question',
     sourceKind: obj.sourceKind === 'offline' ? 'offline' : 'cbt',
     addedAt:
-      typeof obj.addedAt === 'number' && Number.isFinite(obj.addedAt) ? obj.addedAt : Date.now(),
+      typeof obj.addedAt === 'number' && Number.isFinite(obj.addedAt)
+        ? Math.max(0, obj.addedAt)
+        : Date.now(),
     ...(questionSnapshot ? { questionSnapshot } : {}),
   };
 }
@@ -239,7 +313,10 @@ export function sanitizeCustomFolder(raw: unknown): CustomFolder | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const rawFolderId = typeof obj.folderId === 'string' ? obj.folderId.trim() : '';
-  const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
+  const name =
+    typeof obj.name === 'string'
+      ? clampUtf8String(obj.name.trim(), MAX_FOLDER_NAME_BYTES).trim()
+      : '';
   if (!rawFolderId || !name) return null;
   const folderId = normalizeSafeFolderId(rawFolderId);
 
@@ -255,9 +332,13 @@ export function sanitizeCustomFolder(raw: unknown): CustomFolder | null {
   }
   const nowMs = Date.now();
   const createdAt =
-    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : nowMs;
+    typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
+      ? Math.max(0, obj.createdAt)
+      : nowMs;
   const updatedAt =
-    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : createdAt;
+    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
+      ? Math.max(0, obj.updatedAt)
+      : createdAt;
 
   return {
     folderId,
@@ -347,7 +428,7 @@ export function buildFolderItemFromQuestion(params: {
   nowMs?: number;
 }): CustomFolderItem {
   const { metaId, testId, question, sourceTitle, sourceKind, nowMs = Date.now() } = params;
-  return {
+  const item: CustomFolderItem = {
     metaId,
     testId,
     questionId: question.id,
@@ -381,6 +462,7 @@ export function buildFolderItemFromQuestion(params: {
       ...(question.topic ? { topic: question.topic } : {}),
     },
   };
+  return sanitizeCustomFolderItem(item) ?? item;
 }
 
 export function buildFolderItemFromOfflineQuestion(params: {
@@ -392,7 +474,7 @@ export function buildFolderItemFromOfflineQuestion(params: {
   nowMs?: number;
 }): CustomFolderItem {
   const { metaId, testId, question, questionNumber, sourceTitle, nowMs = Date.now() } = params;
-  return {
+  const item: CustomFolderItem = {
     metaId,
     testId,
     questionId: question.questionId,
@@ -420,6 +502,7 @@ export function buildFolderItemFromOfflineQuestion(params: {
       ...(question.topic ? { topic: question.topic } : {}),
     },
   };
+  return sanitizeCustomFolderItem(item) ?? item;
 }
 
 /**

@@ -65,18 +65,17 @@ export const MaintenanceScreen: React.FC<MaintenanceScreenProps> = ({
     setCheckingUpdate(true);
     if (!auto) setUpdateNotice(null);
     try {
-      if (isAndroidApk || isUpdateRequired) {
+      if (isAndroidApk) {
         const { fetchLatestApkRelease } = await import('../utils/appUpdate');
         const info = await fetchLatestApkRelease();
         setApkInfo(info);
-        if (!isAndroidApk && !auto) {
-          const swResult = await pwaUpdateController.checkAndApplyUpdate();
-          if (swResult === 'updated') {
-            setUpdateNotice('Update found — reloading app…');
-          } else if (swResult === 'offline') {
-            setUpdateNotice('No internet connection. Reconnect and try again.');
-          } else if (swResult === 'up_to_date' && info.status !== 'available') {
-            setUpdateNotice('You are on the latest web version.');
+        if (!auto) {
+          if (info.status === 'available') {
+            setUpdateNotice(`New Android APK available (v${info.latestVersion}).`);
+          } else if (info.status === 'error') {
+            setUpdateNotice('Could not check for APK updates right now. Try again shortly.');
+          } else {
+            setUpdateNotice(`You are on the latest Android version (v${appVersion}).`);
           }
         }
         return;
@@ -203,7 +202,7 @@ export const MaintenanceScreen: React.FC<MaintenanceScreenProps> = ({
           )}
 
           <div className="space-y-2.5">
-            {apkInfo?.status === 'available' && apkInfo.downloadUrl && (isAndroidApk || isUpdateRequired) && (
+            {apkInfo?.status === 'available' && apkInfo.downloadUrl && isAndroidApk && (
               <a
                 href={apkInfo.downloadUrl}
                 target="_blank"

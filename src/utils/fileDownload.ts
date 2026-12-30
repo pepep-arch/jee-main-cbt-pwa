@@ -34,7 +34,12 @@ export function parseDataUrl(
     return { mimeType, base64Data: body };
   }
   // Non-base64 data URL fallback
-  const decoded = decodeURIComponent(body);
+  let decoded = body;
+  try {
+    decoded = decodeURIComponent(body);
+  } catch {
+    decoded = body;
+  }
   const bytes = new TextEncoder().encode(decoded);
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {

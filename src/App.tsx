@@ -289,10 +289,12 @@ export default function App() {
     pendingProfile?: { displayName?: string; username?: string; storageMode?: StorageMode };
   } | null>(null);
   const [accountConflictBusy, setAccountConflictBusy] = useState(false);
+  const [accountConflictError, setAccountConflictError] = useState<string | null>(null);
   const [pendingFailedAttempt, setPendingFailedAttempt] = useState<{
     attempt: ExamAttempt;
     error: string;
   } | null>(null);
+  const [failedAttemptDownloadError, setFailedAttemptDownloadError] = useState<string | null>(null);
   const [retryingSaveAttempt, setRetryingSaveAttempt] = useState(false);
 
   const viewRef = useRef<AppView>(view);
@@ -913,7 +915,11 @@ export default function App() {
     } finally {
       setTurningOffMaintenance(false);
     }
-  }, [effectiveMaintenanceStatus.message, handleSaveMaintenanceStatus]);
+  }, [
+    effectiveMaintenanceStatus.message,
+    effectiveMaintenanceStatus.minSupportedVersion,
+    handleSaveMaintenanceStatus,
+  ]);
   useEffect(() => {
     let active = true;
     async function loadLiveCatalog() {
@@ -959,9 +965,13 @@ export default function App() {
     }
     setUserRequestsLoading(true);
     try {
+      const isAdmin = Boolean(
+        activeUser.emailVerified &&
+          (isAdminEmail(activeUser.email) || adminDocUid === activeUser.uid)
+      );
       const items = await fetchUserRequests({
         user: activeUser,
-        isAdmin: isAdminEmail(activeUser.email) && Boolean(activeUser.emailVerified),
+        isAdmin,
       });
       setUserRequests(items);
     } catch {
@@ -969,7 +979,7 @@ export default function App() {
     } finally {
       setUserRequestsLoading(false);
     }
-  }, []);
+  }, [adminDocUid]);
 
   useEffect(() => {
     if (!authUser) {
@@ -1263,6 +1273,7 @@ export default function App() {
         await refreshAllFromDB();
       }
 
+      const chunksUnavailable = Boolean(pushRes.chunksUnavailable || pulled.chunksUnavailable);
       if (silent) {
         const newlyWarned = pushRes.skippedOversized.filter(
           (label) => !oversizedWarnedKeysRef.current.has(label)
@@ -1271,7 +1282,18 @@ export default function App() {
           for (const label of newlyWarned) oversizedWarnedKeysRef.current.add(label);
           setFeedback({
             type: 'warning',
-            text: `${newlyWarned.length} oversized item${newlyWarned.length === 1 ? '' : 's'} (>900 KB) skipped during cloud backup. Export a local JSON backup to keep everything safe.`,
+            text: chunksUnavailable
+              ? `${newlyWarned.length} large item${newlyWarned.length === 1 ? '' : 's'} could not sync until updated Firestore rules are deployed. Export a local JSON backup to keep everything safe.`
+              : `${newlyWarned.length} oversized item${newlyWarned.length === 1 ? '' : 's'} (over the ~27.5 MB chunk limit) skipped during cloud backup. Export a local JSON backup to keep everything safe.`,
+          });
+        } else if (
+          chunksUnavailable &&
+          !oversizedWarnedKeysRef.current.has('__chunks_unavailable__')
+        ) {
+          oversizedWarnedKeysRef.current.add('__chunks_unavailable__');
+          setFeedback({
+            type: 'warning',
+            text: 'Large records (>700 KB) need updated Firestore rules deployed before chunked cloud sync can run.',
           });
         }
       } else {
@@ -1284,7 +1306,9 @@ export default function App() {
           pushRes.customFoldersSynced;
         const skippedNote =
           pushRes.skippedOversized.length > 0
-            ? ` (${pushRes.skippedOversized.length} oversized >900 KB skipped)`
+            ? chunksUnavailable
+              ? ` (${pushRes.skippedOversized.length} large item${pushRes.skippedOversized.length === 1 ? '' : 's'} skipped — rules update needed)`
+              : ` (${pushRes.skippedOversized.length} oversized >27.5 MB skipped)`
             : '';
         const invalidNote =
           pushRes.skippedInvalid.length > 0
@@ -1293,16 +1317,20 @@ export default function App() {
         const foldersNote = pulled.foldersUnavailable
           ? ' Custom folders kept local until latest Firestore rules are deployed.'
           : '';
+        const chunksNote = chunksUnavailable
+          ? ' Large records (>700 KB) require deploying updated Firestore rules to sync.'
+          : '';
         const hasWarn =
           pushRes.skippedOversized.length > 0 ||
           pushRes.skippedInvalid.length > 0 ||
-          Boolean(pulled.foldersUnavailable);
+          Boolean(pulled.foldersUnavailable) ||
+          chunksUnavailable;
         setFeedback({
           type: hasWarn ? 'warning' : 'success',
           text:
             pushedTotal === 0 && pulledTotal === 0 && localTombstoneDeletes === 0
-              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}${invalidNote}.${foldersNote}`
-              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}${invalidNote}.${foldersNote}`,
+              ? `Cloud backup is up to date (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts, ${mergedCounts.offlineAnalysisCount} offline tests)${skippedNote}${invalidNote}.${foldersNote}${chunksNote}`
+              : `Cloud backup synced: ${pushedTotal} updated, ${pulledTotal} pulled (${mergedCounts.paperCount} papers, ${mergedCounts.attemptCount} attempts total)${skippedNote}${invalidNote}.${foldersNote}${chunksNote}`,
         });
       }
     },
@@ -1573,12 +1601,22 @@ export default function App() {
     async (action: 'export_and_clear' | 'merge') => {
       if (!accountConflict) return;
       const { user, previousOwnerUid, pendingProfile } = accountConflict;
+      setAccountConflictError(null);
       setAccountConflictBusy(true);
       try {
         if (action === 'export_and_clear') {
           const archive = await exportFullBackup();
           const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-          downloadJsonFile(`JEE_Main_CBT_AccountBackup_${ts}.json`, archive);
+          try {
+            await downloadJsonFile(`JEE_Main_CBT_AccountBackup_${ts}.json`, archive);
+          } catch (dlErr) {
+            const msg = `Backup export failed, so your local data was not cleared: ${
+              dlErr instanceof Error ? dlErr.message : 'Could not save backup file.'
+            }`;
+            setAccountConflictError(msg);
+            setFeedback({ type: 'error', text: msg });
+            return;
+          }
           await clearAllUserData();
           clearDeletedTombstones(previousOwnerUid);
           deletedTombstonesRef.current = loadDeletedTombstones(user.uid);
@@ -1587,12 +1625,12 @@ export default function App() {
         setLocalDataOwner(user.uid);
         syncPausedForConflictRef.current = false;
         setAccountConflict(null);
+        setAccountConflictError(null);
         await syncWithFirebase(user, { storageMode: 'cloud', ...pendingProfile });
       } catch (err) {
-        setFeedback({
-          type: 'error',
-          text: `Could not complete account switch: ${friendlyAuthError(err)}`,
-        });
+        const msg = `Could not complete account switch: ${friendlyAuthError(err)}`;
+        setAccountConflictError(msg);
+        setFeedback({ type: 'error', text: msg });
       } finally {
         setAccountConflictBusy(false);
       }
@@ -2296,13 +2334,22 @@ export default function App() {
     const ts = new Date(attempt.submittedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const suffix = options?.includeQuestionsAndSolutions ? '_AIReview' : '';
     const filename = `Result_${attempt.testId}_${ts}${suffix}.json`;
-    downloadJsonFile(filename, buildResultExportPayload(attempt, options));
-    setFeedback({
-      type: 'success',
-      text: options?.includeQuestionsAndSolutions
-        ? `Exported ${filename} (with full question text & solutions).`
-        : `Exported ${filename}.`,
-    });
+    void (async () => {
+      try {
+        await downloadJsonFile(filename, buildResultExportPayload(attempt, options));
+        setFeedback({
+          type: 'success',
+          text: options?.includeQuestionsAndSolutions
+            ? `Exported ${filename} (with full question text & solutions).`
+            : `Exported ${filename}.`,
+        });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : `Could not export ${filename}.`,
+        });
+      }
+    })();
   };
 
   const handleImportAnalysis = async (attemptId: string, file: File): Promise<boolean> => {
@@ -2354,7 +2401,7 @@ export default function App() {
     try {
       const archive = await exportFullBackup();
       const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      downloadJsonFile(`JEE_Main_CBT_Backup_${ts}.json`, archive);
+      await downloadJsonFile(`JEE_Main_CBT_Backup_${ts}.json`, archive);
       setFeedback({
         type: 'success',
         text: `Exported full backup (${archive.papers.length} papers, ${archive.attempts.length} attempts, ${archive.offlineAnalyses?.length ?? 0} offline tests).`,
@@ -2378,6 +2425,7 @@ export default function App() {
       for (const an of refreshed.analyses) clearTombstone('analyses', an.analysisId);
       for (const off of refreshed.offlineAnalyses) clearTombstone('offlineAnalyses', off.id);
       for (const cf of refreshed.customFolders) clearTombstone('customFolders', cf.folderId);
+      scheduleBackgroundSync();
       setFeedback({
         type: summary.skippedPapers.length > 0 ? 'warning' : 'success',
         text: `Restored backup: ${summary.paperCount} papers, ${summary.attemptCount} attempts, ${summary.offlineAnalysisCount ?? 0} offline tests.`,
@@ -2396,18 +2444,32 @@ export default function App() {
   };
 
   const handleDownloadBugReport = (report: BugReport) => {
-    downloadJsonFile(`BugReport_${report.reportId}.json`, report);
+    void downloadJsonFile(`BugReport_${report.reportId}.json`, report).catch((err) => {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not download bug report.',
+      });
+    });
   };
 
   const handleDownloadAllBugReports = () => {
     const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const filename = `JEE_Main_CBT_BugReports_${ts}.json`;
-    downloadJsonFile(filename, {
-      exportedAt: new Date().toISOString(),
-      count: bugReports.length,
-      bugReports,
-    });
-    setFeedback({ type: 'success', text: `Exported ${bugReports.length} bug reports.` });
+    void (async () => {
+      try {
+        await downloadJsonFile(filename, {
+          exportedAt: new Date().toISOString(),
+          count: bugReports.length,
+          bugReports,
+        });
+        setFeedback({ type: 'success', text: `Exported ${bugReports.length} bug reports.` });
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Could not export bug reports.',
+        });
+      }
+    })();
   };
 
   const handleDeleteBugReport = async (reportId: string) => {
@@ -2714,12 +2776,25 @@ export default function App() {
           onExportAttemptResult={handleExportAttemptResult}
           onImportAnalysisForAttempt={handleImportAnalysis}
           onDeleteAttempt={handleDeleteAttempt}
-          onDownloadSampleTest={() =>
-            downloadJsonFile('Sample Test_01.json', SAMPLE_TEST_01_RAW)
-          }
-          onDownloadSampleAnalysis={() =>
-            downloadJsonFile('Sample Analysis_01.json', SAMPLE_OFFLINE_ANALYSIS_TEMPLATE)
-          }
+          onDownloadSampleTest={() => {
+            void downloadJsonFile('Sample Test_01.json', SAMPLE_TEST_01_RAW).catch((err) => {
+              setFeedback({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Could not download sample test.',
+              });
+            });
+          }}
+          onDownloadSampleAnalysis={() => {
+            void downloadJsonFile(
+              'Sample Analysis_01.json',
+              SAMPLE_OFFLINE_ANALYSIS_TEMPLATE
+            ).catch((err) => {
+              setFeedback({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Could not download sample analysis.',
+              });
+            });
+          }}
           onBackupData={handleBackupData}
           onRestoreData={handleRestoreData}
           onOpenBugReport={() => setBugReportContext({ view: 'dashboard' })}
@@ -2865,24 +2940,40 @@ export default function App() {
             <button
               type="button"
               disabled={retryingSaveAttempt}
-              onClick={() => void handleRetrySavePendingAttempt()}
+              onClick={() => {
+                setFailedAttemptDownloadError(null);
+                void handleRetrySavePendingAttempt();
+              }}
               className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60"
             >
               {retryingSaveAttempt ? 'Retrying…' : 'Retry Save'}
             </button>
             <button
               type="button"
-              onClick={() =>
-                downloadJsonFile(
+              onClick={() => {
+                setFailedAttemptDownloadError(null);
+                void downloadJsonFile(
                   `UnsavedAttempt_${pendingFailedAttempt.attempt.attemptId}.json`,
                   pendingFailedAttempt.attempt
-                )
-              }
+                ).catch((err) => {
+                  const msg =
+                    err instanceof Error
+                      ? err.message
+                      : 'Could not download unsaved attempt backup.';
+                  setFailedAttemptDownloadError(msg);
+                  setFeedback({ type: 'error', text: msg });
+                });
+              }}
               className="rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-semibold text-red-900 hover:bg-red-100"
             >
               Download Attempt JSON
             </button>
           </div>
+          {failedAttemptDownloadError && (
+            <p className="mt-2 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs text-red-800">
+              Backup download failed: {failedAttemptDownloadError}
+            </p>
+          )}
         </div>
       )}
 
@@ -2905,6 +2996,11 @@ export default function App() {
             <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               Cloud sync is paused until you choose so no records are mixed across accounts.
             </p>
+            {accountConflictError && (
+              <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {accountConflictError}
+              </p>
+            )}
             <div className="mt-4 flex flex-col gap-2">
               <button
                 type="button"

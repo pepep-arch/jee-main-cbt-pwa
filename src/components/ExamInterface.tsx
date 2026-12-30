@@ -804,7 +804,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         document.visibilityState === 'visible'
       ) {
         const prevActive = activeTimeMapRef.current[q.id] ?? 0;
-        const nextActive = prevActive + Math.min(deltaSec, 2);
+        const nextActive = prevActive + deltaSec;
         activeTimeMapRef.current[q.id] = nextActive;
 
         if (snap.softPacingAlert && !snap.strictMode) {
@@ -842,6 +842,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         );
         if (remainingNow <= 0) {
           return;
+        }
+      }
+
+      const activeQ = paper.questions[snapBefore.currentQuestionIndex];
+      if (
+        activeQ &&
+        isAppFocusedRef.current === true &&
+        exitActiveSinceRef.current === null &&
+        document.visibilityState === 'visible'
+      ) {
+        const pendingSec = Math.max(0, (now - lastTickMsRef.current) / 1000);
+        if (pendingSec > 0) {
+          activeTimeMapRef.current[activeQ.id] =
+            (activeTimeMapRef.current[activeQ.id] ?? 0) + pendingSec;
         }
       }
     }

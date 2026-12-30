@@ -65,29 +65,65 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserBackupChunk(data, userId, chunkId) {
+      return chunkId.matches('^[0-9]{1,2}$')
+        && data.keys().hasAll(['ownerId', 'index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'index', 'data', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.index is int && data.index >= 0 && data.index <= 99 && string(data.index) == chunkId
+        && data.data is string && data.data.size() <= 750000
+        && data.createdAt == request.time;
+    }
+
+    function isValidUserBackupChunkMeta(data) {
+      return (!('isChunked' in data) || data.isChunked is bool)
+        && (
+          (
+            'isChunked' in data
+            && data.isChunked == true
+            && 'chunkCount' in data
+            && data.chunkCount is int
+            && data.chunkCount >= 1
+            && data.chunkCount <= 99
+          )
+          || (
+            (!('isChunked' in data) || data.isChunked == false)
+            && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount == 0))
+          )
+        );
+    }
+
+    function isValidUserBackupPayload(data) {
+      return isValidUserBackupChunkMeta(data)
+        && (
+          ('isChunked' in data && data.isChunked == true && (!('payload' in data) || data.payload is map))
+          || ((!('isChunked' in data) || data.isChunked == false) && 'payload' in data && data.payload is map)
+        );
+    }
+
     function isValidBackupPaper(data, userId, docId) {
       return data.keys().hasAll([
-          'ownerId', 'recordId', 'title', 'questionCount', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'title', 'questionCount', 'importedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'recordId', 'title', 'questionCount', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'title', 'questionCount', 'importedAt', 'payload', 'isChunked', 'chunkCount', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
         && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 2000
         && data.importedAt is number && data.importedAt >= 0
-        && data.payload is map
+        && isValidUserBackupPayload(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidBackupAttempt(data, userId, docId) {
       return data.keys().hasAll([
-          'ownerId', 'recordId', 'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'recordId', 'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'isChunked', 'chunkCount', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
@@ -95,7 +131,7 @@ service cloud.firestore {
         && data.submittedAt is number && data.submittedAt >= 0
         && data.totalScore is number
         && data.maxMarks is number && data.maxMarks >= 0
-        && data.payload is map
+        && isValidUserBackupPayload(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -153,27 +189,27 @@ service cloud.firestore {
 
     function isValidBackupAnalysis(data, userId, docId) {
       return data.keys().hasAll([
-          'ownerId', 'recordId', 'attemptId', 'title', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'attemptId', 'title', 'importedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'recordId', 'attemptId', 'title', 'importedAt', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'attemptId', 'title', 'importedAt', 'payload', 'isChunked', 'chunkCount', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
         && data.attemptId is string && data.attemptId.size() >= 1 && data.attemptId.size() <= 160
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
         && data.importedAt is number && data.importedAt >= 0
-        && data.payload is map
+        && isValidUserBackupPayload(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidOfflineAnalysis(data, userId, docId) {
       return data.keys().hasAll([
-          'ownerId', 'recordId', 'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'title', 'testDate', 'totalScore', 'maxMarks', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'recordId', 'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'createdAt', 'updatedAt'
+          'ownerId', 'recordId', 'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'isChunked', 'chunkCount', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.recordId is string && isValidId(data.recordId) && data.recordId == docId
@@ -181,7 +217,7 @@ service cloud.firestore {
         && data.testDate is number && data.testDate >= 0
         && data.totalScore is number
         && data.maxMarks is number && data.maxMarks >= 0
-        && data.payload is map
+        && isValidUserBackupPayload(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -256,7 +292,7 @@ service cloud.firestore {
           'ownerId', 'folderId', 'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'folderId', 'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+          'ownerId', 'folderId', 'name', 'color', 'items', 'isChunked', 'chunkCount', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.folderId is string && isValidId(data.folderId) && data.folderId == docId
@@ -267,6 +303,7 @@ service cloud.firestore {
           isValidCustomFolderItem(data.items[0])
           && (data.items.size() == 1 || isValidCustomFolderItem(data.items[data.items.size() - 1]))
         ))
+        && isValidUserBackupChunkMeta(data)
         && data.createdAtMs is number && data.createdAtMs >= 0
         && data.updatedAtMs is number && data.updatedAtMs >= 0
         && data.createdAt is timestamp
@@ -499,9 +536,19 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'questionCount', 'importedAt', 'payload', 'updatedAt'
+            'title', 'questionCount', 'importedAt', 'payload', 'isChunked', 'chunkCount', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(paperDocId) && isOwner(userId);
+
+        match /chunks/{chunkId} {
+          allow get, list: if isValidId(userId) && isValidId(paperDocId) && isOwner(userId);
+          allow create: if isValidId(userId)
+            && isValidId(paperDocId)
+            && isOwner(userId)
+            && isValidUserBackupChunk(incoming(), userId, chunkId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(paperDocId) && isOwner(userId);
+        }
       }
 
       match /attempts/{attemptDocId} {
@@ -522,9 +569,19 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'updatedAt'
+            'paperTitle', 'submittedAt', 'totalScore', 'maxMarks', 'payload', 'isChunked', 'chunkCount', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(attemptDocId) && isOwner(userId);
+
+        match /chunks/{chunkId} {
+          allow get, list: if isValidId(userId) && isValidId(attemptDocId) && isOwner(userId);
+          allow create: if isValidId(userId)
+            && isValidId(attemptDocId)
+            && isOwner(userId)
+            && isValidUserBackupChunk(incoming(), userId, chunkId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(attemptDocId) && isOwner(userId);
+        }
       }
 
       match /mistakeMeta/{metaId} {
@@ -568,9 +625,19 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'attemptId', 'title', 'importedAt', 'payload', 'updatedAt'
+            'attemptId', 'title', 'importedAt', 'payload', 'isChunked', 'chunkCount', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(analysisDocId) && isOwner(userId);
+
+        match /chunks/{chunkId} {
+          allow get, list: if isValidId(userId) && isValidId(analysisDocId) && isOwner(userId);
+          allow create: if isValidId(userId)
+            && isValidId(analysisDocId)
+            && isOwner(userId)
+            && isValidUserBackupChunk(incoming(), userId, chunkId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(analysisDocId) && isOwner(userId);
+        }
       }
 
       match /offlineAnalyses/{offlineDocId} {
@@ -591,9 +658,19 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'updatedAt'
+            'title', 'testDate', 'totalScore', 'maxMarks', 'payload', 'isChunked', 'chunkCount', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(offlineDocId) && isOwner(userId);
+
+        match /chunks/{chunkId} {
+          allow get, list: if isValidId(userId) && isValidId(offlineDocId) && isOwner(userId);
+          allow create: if isValidId(userId)
+            && isValidId(offlineDocId)
+            && isOwner(userId)
+            && isValidUserBackupChunk(incoming(), userId, chunkId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(offlineDocId) && isOwner(userId);
+        }
       }
 
       match /customFolders/{folderId} {
@@ -614,9 +691,19 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'color', 'items', 'createdAtMs', 'updatedAtMs', 'updatedAt'
+            'name', 'color', 'items', 'isChunked', 'chunkCount', 'createdAtMs', 'updatedAtMs', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
+
+        match /chunks/{chunkId} {
+          allow get, list: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
+          allow create: if isValidId(userId)
+            && isValidId(folderId)
+            && isOwner(userId)
+            && isValidUserBackupChunk(incoming(), userId, chunkId);
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
+        }
       }
     }
   }

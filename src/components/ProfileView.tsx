@@ -225,6 +225,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [reqDetails, setReqDetails] = useState('');
   const [reqBusy, setReqBusy] = useState(false);
   const [reqFeedback, setReqFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [formatDownloadError, setFormatDownloadError] = useState<string | null>(null);
 
   const isSignedIn = Boolean(authUser);
   const isAdmin = Boolean(authUser && isAdminEmail(authUser.email));
@@ -246,6 +247,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [verifyCooldown]);
 
   useEffect(() => {
+    setFormatDownloadError(null);
     if (!sheet) return;
     const unregister = registerOverlayBackHandler('profile-sheet', () => {
       if (!authBusy && !reqBusy) setSheet(null);
@@ -1719,7 +1721,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <button
                           key={item.filename}
                           type="button"
-                          onClick={() => downloadJsonFile(item.filename, item.payload)}
+                          onClick={() => {
+                            setFormatDownloadError(null);
+                            void downloadJsonFile(item.filename, item.payload).catch((err) => {
+                              setFormatDownloadError(
+                                err instanceof Error
+                                  ? err.message
+                                  : `Could not download ${item.filename}.`
+                              );
+                            });
+                          }}
                           className="flex min-h-[62px] w-full items-center gap-3 rounded-2xl border border-[#DCE5F2] bg-[#F8FBFF] px-3.5 py-3 text-left transition-colors hover:border-[#93C5FD] hover:bg-[#EFF6FF]"
                         >
                           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#2563EB] shadow-2xs">
@@ -1735,6 +1746,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         </button>
                       ))}
                     </div>
+                    {formatDownloadError && (
+                      <p className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                        {formatDownloadError}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

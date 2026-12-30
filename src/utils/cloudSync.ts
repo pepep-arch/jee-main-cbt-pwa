@@ -62,10 +62,83 @@ import {
 } from './customFolders';
 import { normalizeMistakeReasonTag, resolveStarRating } from './mistakeNotebook';
 import { computePaperMaxMarks, validateAndNormalizePaper } from './scoring';
+import {
+  MAX_DOC_BYTES,
+  MAX_USER_CHUNK_COUNT,
+  PUBLIC_PAPER_CHUNK_CHARS,
+  PUBLIC_PAPER_CHUNK_MAX_BYTES,
+  PUBLIC_PAPER_INLINE_LIMIT_BYTES,
+  USER_CHUNK_MAX_BYTES,
+  USER_INLINE_LIMIT_BYTES,
+  type ChunkRecord,
+  type UserChunkableCollection,
+  estimateUtf8Bytes,
+  extractValidChunkCount,
+  getRollbackChunkIndices,
+  getStaleChunkIndices,
+  isValidUserChunkDoc,
+  parseChunkedRecord,
+  prepareUserRecordChunks,
+  splitJsonIntoChunks,
+  splitJsonIntoUtf8Chunks,
+  stripUndefinedDeep,
+  toChunkDocId,
+  utf8ByteLength,
+} from './cloudSyncChunks';
 
-const MAX_DOC_BYTES = 900_000; // Leave headroom beneath Firestore's 1 MiB document cap
+export {
+  MAX_USER_CHUNK_COUNT,
+  PUBLIC_PAPER_CHUNK_CHARS,
+  PUBLIC_PAPER_CHUNK_MAX_BYTES,
+  PUBLIC_PAPER_INLINE_LIMIT_BYTES,
+  USER_CHUNK_MAX_BYTES,
+  USER_INLINE_LIMIT_BYTES,
+  splitJsonIntoChunks,
+  splitJsonIntoUtf8Chunks,
+};
+
 const SYNC_PAGE_SIZE = 200;
 const MISTAKE_META_PAGE_SIZE = 500;
+const MAX_SINGLE_RECORD_MB = Math.round((USER_CHUNK_MAX_BYTES * MAX_USER_CHUNK_COUNT) / 1_000_000);
+
+interface DocChunkState {
+  isChunked: boolean;
+  chunkCount: number;
+  hasPayload: boolean;
+}
+
+const chunkStateCache = new WeakMap<
+  CloudCollectionDocIds,
+  Partial<Record<UserChunkableCollection, Map<string, DocChunkState>>>
+>();
+
+function sanitizeFiniteNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function sanitizeNonNegativeNumber(value: unknown): number {
+  return Math.max(0, sanitizeFiniteNumber(value, 0));
+}
+
+function extractDocChunkState(data: DocumentData): DocChunkState {
+  const chunkCount = extractValidChunkCount({
+    isChunked: data.isChunked,
+    chunkCount: data.chunkCount,
+  });
+  return {
+    isChunked: data.isChunked === true,
+    chunkCount,
+    hasPayload: 'payload' in data && data.payload !== undefined,
+  };
+}
+
+function buildChunkStateMap(docs: QueryDocumentSnapshot<DocumentData>[]): Map<string, DocChunkState> {
+  const map = new Map<string, DocChunkState>();
+  for (const d of docs) {
+    map.set(d.id, extractDocChunkState(d.data()));
+  }
+  return map;
+}
 
 export interface CloudBackupSummary {
   paperCount: number;
@@ -103,6 +176,7 @@ export interface CloudPushResult {
   customFoldersSynced: number;
   skippedOversized: string[];
   skippedInvalid: string[];
+  chunksUnavailable?: boolean;
 }
 
 export interface CloudCollectionDocIds {
@@ -122,6 +196,7 @@ export interface CloudPullResult {
   offlineAnalyses: OfflineTestAnalysis[];
   customFolders: CustomFolder[];
   foldersUnavailable?: boolean;
+  chunksUnavailable?: boolean;
   existingDocIds?: CloudCollectionDocIds;
 }
 
@@ -172,48 +247,8 @@ function toSafeUsername(raw: string): string {
   return sanitized || 'jee_aspirant';
 }
 
-/**
- * Recursively sanitizes values for Firestore:
- * - Drops `undefined` object keys, empty keys, and reserved `__*__` keys
- * - Converts `undefined` array entries to `null`
- * - Converts nested arrays (unsupported by Firestore) to JSON strings
- * - Replaces non-finite numbers (`NaN`, `Infinity`) with `0`
- */
-function stripUndefinedDeep<T>(value: T): T {
-  if (typeof value === 'number') {
-    return (Number.isFinite(value) ? value : 0) as unknown as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => {
-      if (item === undefined) return null;
-      if (Array.isArray(item)) {
-        try {
-          return JSON.stringify(stripUndefinedDeep(item));
-        } catch {
-          return '[]';
-        }
-      }
-      return stripUndefinedDeep(item);
-    }) as unknown as T;
-  }
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (v === undefined) continue;
-      if (!k || (k.startsWith('__') && k.endsWith('__'))) continue;
-      out[k] = stripUndefinedDeep(v);
-    }
-    return out as T;
-  }
-  return value;
-}
-
 export function estimateByteSize(obj: unknown): number {
-  try {
-    return new Blob([JSON.stringify(obj)]).size;
-  } catch {
-    return JSON.stringify(obj).length;
-  }
+  return estimateUtf8Bytes(obj);
 }
 
 function compactPreferencesForCloud(
@@ -573,6 +608,142 @@ export async function saveUserProfileToCloud(params: {
 
 // ─── Full Bidirectional User Backup Sync ─────────────────────────────────────
 
+async function resolveExistingChunkState(
+  userId: string,
+  col: UserChunkableCollection,
+  docId: string,
+  cachedMap?: Map<string, DocChunkState>
+): Promise<DocChunkState> {
+  const cached = cachedMap?.get(docId);
+  if (cached) return cached;
+  try {
+    const snap = await getDoc(doc(db, 'users', userId, col, docId));
+    if (!snap.exists()) {
+      return { isChunked: false, chunkCount: 0, hasPayload: false };
+    }
+    return extractDocChunkState(snap.data());
+  } catch (err) {
+    if (isPermissionDeniedOrNotFound(err)) {
+      return { isChunked: false, chunkCount: 0, hasPayload: false };
+    }
+    throw err;
+  }
+}
+
+async function deleteChunkIndices(
+  userId: string,
+  col: UserChunkableCollection,
+  docId: string,
+  indices: number[]
+): Promise<void> {
+  if (indices.length === 0) return;
+  await Promise.all(
+    indices.map((idx) =>
+      deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', toChunkDocId(idx))).catch(() => {
+        // Best-effort cleanup; ignore missing chunks or unavailable rules
+      })
+    )
+  );
+}
+
+async function deleteSubcollectionChunks(
+  userId: string,
+  col: UserChunkableCollection,
+  docId: string
+): Promise<void> {
+  try {
+    const chunkCol = collection(db, 'users', userId, col, docId, 'chunks');
+    const snap = await getDocs(query(chunkCol, where('ownerId', '==', userId)));
+    if (snap.empty) return;
+    await Promise.all(
+      snap.docs.map((chunkDoc) =>
+        deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', chunkDoc.id)).catch(() => {
+          // Best-effort cleanup; never block parent deletion
+        })
+      )
+    );
+  } catch (err) {
+    if (isPermissionDeniedOrNotFound(err)) {
+      return;
+    }
+    console.warn(`Could not clean up chunks for users/${userId}/${col}/${docId}:`, err);
+  }
+}
+
+async function clearChunksBeforeCreate(
+  userId: string,
+  col: UserChunkableCollection,
+  docId: string
+): Promise<{ ok: true } | { ok: false; reason: 'rules-unavailable'; error: unknown }> {
+  try {
+    const chunkCol = collection(db, 'users', userId, col, docId, 'chunks');
+    const snap = await getDocs(query(chunkCol, where('ownerId', '==', userId)));
+    if (snap.empty) return { ok: true };
+    await Promise.all(
+      snap.docs.map(async (chunkDoc) => {
+        try {
+          await deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', chunkDoc.id));
+        } catch (err) {
+          if (getFirestoreErrorCode(err) === 'not-found') return;
+          throw err;
+        }
+      })
+    );
+    return { ok: true };
+  } catch (error) {
+    if (isPermissionDeniedOrNotFound(error)) {
+      return { ok: false, reason: 'rules-unavailable', error };
+    }
+    throw error;
+  }
+}
+
+async function uploadRecordChunks(params: {
+  userId: string;
+  col: UserChunkableCollection;
+  docId: string;
+  chunks: string[];
+  label: string;
+  onProgress?: (label: string) => void;
+}): Promise<{ ok: true } | { ok: false; reason: 'rules-unavailable'; error: unknown }> {
+  const { userId, col, docId, chunks, label, onProgress } = params;
+  // Security rules forbid chunk updates (`allow update: if false`), so always delete any
+  // previously stored or orphaned chunks before recreating (including after crashed new uploads).
+  // If chunk rules are not deployed yet, `list` throws permission-denied immediately here.
+  const clearRes = await clearChunksBeforeCreate(userId, col, docId);
+  if (!clearRes.ok) {
+    return clearRes;
+  }
+  const uploadedIndices: number[] = [];
+  for (let i = 0; i < chunks.length; i += 1) {
+    onProgress?.(`Uploading ${label} (${i + 1}/${chunks.length})...`);
+    try {
+      await withWriteTimeout(
+        setDoc(doc(db, 'users', userId, col, docId, 'chunks', toChunkDocId(i)), {
+          ownerId: userId,
+          index: i,
+          data: chunks[i],
+          createdAt: serverTimestamp(),
+        }),
+        `${label} part ${i + 1}/${chunks.length}`
+      );
+      uploadedIndices.push(i);
+    } catch (error) {
+      await deleteChunkIndices(
+        userId,
+        col,
+        docId,
+        getRollbackChunkIndices(uploadedIndices, 0)
+      );
+      if (isPermissionDeniedOrNotFound(error)) {
+        return { ok: false, reason: 'rules-unavailable', error };
+      }
+      throw error;
+    }
+  }
+  return { ok: true };
+}
+
 export async function pushLocalBackupToCloud(params: {
   user: User;
   papers: TestPaper[];
@@ -617,6 +788,8 @@ export async function pushLocalBackupToCloud(params: {
   const uid = user.uid;
   const skippedOversized: string[] = [];
   const skippedInvalid: string[] = [];
+  let chunksUnavailable = false;
+  let chunksPermissionDenied = false;
   const skippedNewCounts = {
     papers: 0,
     attempts: 0,
@@ -649,73 +822,214 @@ export async function pushLocalBackupToCloud(params: {
   let offlineAnalysesSynced = 0;
   let customFoldersSynced = 0;
 
-  const fetchIdsPaginated = async (sub: string, pageSize: number): Promise<Set<string>> => {
+  const cachedChunkStatesFromPull = knownExistingIds
+    ? chunkStateCache.get(knownExistingIds as CloudCollectionDocIds)
+    : undefined;
+
+  const fetchIdsAndStates = async (
+    sub: string,
+    pageSize: number,
+    trackChunkState: boolean
+  ): Promise<{ ids: Set<string>; states?: Map<string, DocChunkState> }> => {
     const docs = await fetchAllOwnedDocs(`users/${uid}/${sub}`, uid, pageSize);
-    return new Set(docs.map((d) => d.id));
+    return {
+      ids: new Set(docs.map((d) => d.id)),
+      ...(trackChunkState ? { states: buildChunkStateMap(docs) } : {}),
+    };
   };
 
-  const [
-    existingPaperIds,
-    existingAttemptIds,
-    existingMetaIds,
-    existingAnalysisIds,
-    existingOfflineIds,
-    existingFolderIds,
-  ] = await Promise.all([
-    knownExistingIds?.papers
-      ? Promise.resolve(knownExistingIds.papers)
-      : papers.length > 0
-        ? fetchIdsPaginated('papers', SYNC_PAGE_SIZE)
-        : Promise.resolve(new Set<string>()),
-    knownExistingIds?.attempts
-      ? Promise.resolve(knownExistingIds.attempts)
-      : attempts.length > 0
-        ? fetchIdsPaginated('attempts', SYNC_PAGE_SIZE)
-        : Promise.resolve(new Set<string>()),
-    knownExistingIds?.mistakeMeta
-      ? Promise.resolve(knownExistingIds.mistakeMeta)
-      : mistakeMeta.length > 0
-        ? fetchIdsPaginated('mistakeMeta', MISTAKE_META_PAGE_SIZE)
-        : Promise.resolve(new Set<string>()),
-    knownExistingIds?.analyses
-      ? Promise.resolve(knownExistingIds.analyses)
-      : analyses.length > 0
-        ? fetchIdsPaginated('analyses', SYNC_PAGE_SIZE)
-        : Promise.resolve(new Set<string>()),
-    knownExistingIds?.offlineAnalyses
-      ? Promise.resolve(knownExistingIds.offlineAnalyses)
-      : offlineAnalyses.length > 0
-        ? fetchIdsPaginated('offlineAnalyses', SYNC_PAGE_SIZE)
-        : Promise.resolve(new Set<string>()),
-    skipCustomFolders
-      ? Promise.resolve(new Set<string>())
-      : knownExistingIds?.customFolders
-        ? Promise.resolve(knownExistingIds.customFolders)
-        : customFolders.length > 0
-          ? fetchIdsPaginated('customFolders', SYNC_PAGE_SIZE)
-          : Promise.resolve(new Set<string>()),
-  ]);
+  const [paperInfo, attemptInfo, metaInfo, analysisInfo, offlineInfo, folderInfo] =
+    await Promise.all([
+      knownExistingIds?.papers
+        ? Promise.resolve({
+            ids: knownExistingIds.papers,
+            states: cachedChunkStatesFromPull?.papers,
+          })
+        : papers.length > 0
+          ? fetchIdsAndStates('papers', SYNC_PAGE_SIZE, true)
+          : Promise.resolve({ ids: new Set<string>(), states: new Map<string, DocChunkState>() }),
+      knownExistingIds?.attempts
+        ? Promise.resolve({
+            ids: knownExistingIds.attempts,
+            states: cachedChunkStatesFromPull?.attempts,
+          })
+        : attempts.length > 0
+          ? fetchIdsAndStates('attempts', SYNC_PAGE_SIZE, true)
+          : Promise.resolve({ ids: new Set<string>(), states: new Map<string, DocChunkState>() }),
+      knownExistingIds?.mistakeMeta
+        ? Promise.resolve({ ids: knownExistingIds.mistakeMeta })
+        : mistakeMeta.length > 0
+          ? fetchIdsAndStates('mistakeMeta', MISTAKE_META_PAGE_SIZE, false)
+          : Promise.resolve({ ids: new Set<string>() }),
+      knownExistingIds?.analyses
+        ? Promise.resolve({
+            ids: knownExistingIds.analyses,
+            states: cachedChunkStatesFromPull?.analyses,
+          })
+        : analyses.length > 0
+          ? fetchIdsAndStates('analyses', SYNC_PAGE_SIZE, true)
+          : Promise.resolve({ ids: new Set<string>(), states: new Map<string, DocChunkState>() }),
+      knownExistingIds?.offlineAnalyses
+        ? Promise.resolve({
+            ids: knownExistingIds.offlineAnalyses,
+            states: cachedChunkStatesFromPull?.offlineAnalyses,
+          })
+        : offlineAnalyses.length > 0
+          ? fetchIdsAndStates('offlineAnalyses', SYNC_PAGE_SIZE, true)
+          : Promise.resolve({ ids: new Set<string>(), states: new Map<string, DocChunkState>() }),
+      skipCustomFolders
+        ? Promise.resolve({ ids: new Set<string>(), states: new Map<string, DocChunkState>() })
+        : knownExistingIds?.customFolders
+          ? Promise.resolve({
+              ids: knownExistingIds.customFolders,
+              states: cachedChunkStatesFromPull?.customFolders,
+            })
+          : customFolders.length > 0
+            ? fetchIdsAndStates('customFolders', SYNC_PAGE_SIZE, true)
+            : Promise.resolve({ ids: new Set<string>(), states: new Map<string, DocChunkState>() }),
+    ]);
 
-  onProgress?.('Syncing papers...');
-  for (const paper of papers) {
-    const docId = toSafeDocId(paper.testId);
-    const cleanPayload = stripUndefinedDeep(paper);
-    if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
-      skippedOversized.push(`Paper: ${paper.title}`);
-      if (!existingPaperIds.has(docId)) skippedNewCounts.papers += 1;
-      continue;
+  const existingPaperIds = paperInfo.ids;
+  const existingAttemptIds = attemptInfo.ids;
+  const existingMetaIds = metaInfo.ids;
+  const existingAnalysisIds = analysisInfo.ids;
+  const existingOfflineIds = offlineInfo.ids;
+  const existingFolderIds = folderInfo.ids;
+
+  const markChunkRuleError = (
+    error: unknown,
+    displayLabel: string,
+    isNew: boolean,
+    bucket: keyof typeof skippedNewCounts
+  ): void => {
+    chunksUnavailable = true;
+    if (getFirestoreErrorCode(error) === 'permission-denied') {
+      chunksPermissionDenied = true;
     }
-    const path = `users/${uid}/papers/${docId}`;
+    console.warn(
+      `Chunked cloud sync skipped for ${displayLabel} (latest Firestore rules may not be deployed yet):`,
+      error
+    );
+    skippedOversized.push(`${displayLabel} (rules update needed)`);
+    if (isNew) skippedNewCounts[bucket] += 1;
+  };
+
+  const writeChunkableUserRecord = async (spec: {
+    col: UserChunkableCollection;
+    bucket: keyof typeof skippedNewCounts;
+    docId: string;
+    idField: 'recordId' | 'folderId';
+    label: string;
+    exists: boolean;
+    cachedStates?: Map<string, DocChunkState>;
+    metadata: Record<string, unknown>;
+    inlineField: Record<string, unknown>;
+    chunkedParentOverride: Record<string, unknown>;
+    serializedChunkBody: string;
+  }): Promise<boolean> => {
+    const {
+      col,
+      bucket,
+      docId,
+      idField,
+      label,
+      exists,
+      cachedStates,
+      metadata,
+      inlineField,
+      chunkedParentOverride,
+      serializedChunkBody,
+    } = spec;
+    const isNew = !exists;
+    const path = `users/${uid}/${col}/${docId}`;
+    const ref = doc(db, 'users', uid, col, docId);
+    const prepared = prepareUserRecordChunks(serializedChunkBody);
+
+    if (prepared.mode === 'oversized') {
+      skippedOversized.push(`${label} (>${MAX_SINGLE_RECORD_MB} MB limit)`);
+      if (isNew) skippedNewCounts[bucket] += 1;
+      return false;
+    }
+
+    if (prepared.mode === 'inline') {
+      try {
+        const prevState = exists
+          ? await resolveExistingChunkState(uid, col, docId, cachedStates)
+          : { isChunked: false, chunkCount: 0, hasPayload: false };
+        if (exists) {
+          await setDoc(
+            ref,
+            {
+              ...metadata,
+              ...inlineField,
+              ...(prevState.isChunked ? { isChunked: false, chunkCount: 0 } : {}),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          if (prevState.chunkCount > 0) {
+            await deleteChunkIndices(uid, col, docId, getStaleChunkIndices(prevState.chunkCount, 0));
+          }
+        } else {
+          await setDoc(ref, {
+            ownerId: uid,
+            [idField]: docId,
+            ...metadata,
+            ...inlineField,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return true;
+      } catch (error) {
+        handleDocWriteError(error, path, label, isNew, bucket);
+        return false;
+      }
+    }
+
+    // Chunked write path (> USER_INLINE_LIMIT_BYTES, <= MAX_USER_CHUNK_COUNT chunks)
+    if (chunksPermissionDenied) {
+      chunksUnavailable = true;
+      skippedOversized.push(`${label} (rules update needed)`);
+      if (isNew) skippedNewCounts[bucket] += 1;
+      return false;
+    }
+
+    const prevState = exists
+      ? await resolveExistingChunkState(uid, col, docId, cachedStates)
+      : { isChunked: false, chunkCount: 0, hasPayload: false };
+
+    let uploadRes: { ok: true } | { ok: false; reason: 'rules-unavailable'; error: unknown };
     try {
-      const ref = doc(db, 'users', uid, 'papers', docId);
-      if (existingPaperIds.has(docId)) {
+      uploadRes = await uploadRecordChunks({
+        userId: uid,
+        col,
+        docId,
+        chunks: prepared.chunks,
+        label,
+        onProgress,
+      });
+    } catch (error) {
+      handleDocWriteError(error, path, label, isNew, bucket);
+      return false;
+    }
+
+    if (!uploadRes.ok) {
+      markChunkRuleError(uploadRes.error, label, isNew, bucket);
+      return false;
+    }
+
+    const allUploadedIndices = prepared.chunks.map((_, idx) => idx);
+    try {
+      if (exists) {
         await setDoc(
           ref,
           {
-            title: paper.title.slice(0, 240),
-            questionCount: Math.max(1, paper.questions.length),
-            importedAt: paper.importedAt,
-            payload: cleanPayload,
+            ...metadata,
+            ...chunkedParentOverride,
+            ...(col !== 'customFolders' && prevState.hasPayload ? { payload: deleteField() } : {}),
+            isChunked: true,
+            chunkCount: prepared.chunks.length,
             updatedAt: serverTimestamp(),
           },
           { merge: true }
@@ -723,63 +1037,82 @@ export async function pushLocalBackupToCloud(params: {
       } else {
         await setDoc(ref, {
           ownerId: uid,
-          recordId: docId,
-          title: paper.title.slice(0, 240),
-          questionCount: Math.max(1, paper.questions.length),
-          importedAt: paper.importedAt,
-          payload: cleanPayload,
+          [idField]: docId,
+          ...metadata,
+          ...chunkedParentOverride,
+          isChunked: true,
+          chunkCount: prepared.chunks.length,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
-      papersSynced += 1;
     } catch (error) {
-      handleDocWriteError(error, path, `Paper "${paper.title}"`, !existingPaperIds.has(docId), 'papers');
+      await deleteChunkIndices(
+        uid,
+        col,
+        docId,
+        getRollbackChunkIndices(allUploadedIndices, 0)
+      );
+      if (isPermissionDeniedOrNotFound(error)) {
+        markChunkRuleError(error, label, isNew, bucket);
+        return false;
+      }
+      handleDocWriteError(error, path, label, isNew, bucket);
+      return false;
     }
+
+    return true;
+  };
+
+  onProgress?.('Syncing papers...');
+  for (const paper of papers) {
+    const docId = toSafeDocId(paper.testId);
+    const cleanPayload = stripUndefinedDeep(paper);
+    const safeTitle = (paper.title || 'Untitled Paper').slice(0, 240);
+    const ok = await writeChunkableUserRecord({
+      col: 'papers',
+      bucket: 'papers',
+      docId,
+      idField: 'recordId',
+      label: `Paper: ${safeTitle}`,
+      exists: existingPaperIds.has(docId),
+      cachedStates: paperInfo.states,
+      metadata: {
+        title: safeTitle,
+        questionCount: Math.max(1, paper.questions.length),
+        importedAt: sanitizeNonNegativeNumber(paper.importedAt),
+      },
+      inlineField: { payload: cleanPayload },
+      chunkedParentOverride: {},
+      serializedChunkBody: JSON.stringify(cleanPayload),
+    });
+    if (ok) papersSynced += 1;
   }
 
   onProgress?.('Syncing exam attempts...');
   for (const attempt of attempts) {
     const docId = toSafeDocId(attempt.attemptId);
     const cleanPayload = stripUndefinedDeep(attempt);
-    if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
-      skippedOversized.push(`Attempt: ${attempt.paperTitle}`);
-      if (!existingAttemptIds.has(docId)) skippedNewCounts.attempts += 1;
-      continue;
-    }
-    const path = `users/${uid}/attempts/${docId}`;
-    try {
-      const ref = doc(db, 'users', uid, 'attempts', docId);
-      if (existingAttemptIds.has(docId)) {
-        await setDoc(
-          ref,
-          {
-            paperTitle: attempt.paperTitle.slice(0, 240),
-            submittedAt: attempt.submittedAt,
-            totalScore: attempt.totalScore,
-            maxMarks: Math.max(0, attempt.maxMarks),
-            payload: cleanPayload,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } else {
-        await setDoc(ref, {
-          ownerId: uid,
-          recordId: docId,
-          paperTitle: attempt.paperTitle.slice(0, 240),
-          submittedAt: attempt.submittedAt,
-          totalScore: attempt.totalScore,
-          maxMarks: Math.max(0, attempt.maxMarks),
-          payload: cleanPayload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      attemptsSynced += 1;
-    } catch (error) {
-      handleDocWriteError(error, path, `Attempt "${attempt.paperTitle}"`, !existingAttemptIds.has(docId), 'attempts');
-    }
+    const safeTitle = (attempt.paperTitle || 'Untitled Attempt').slice(0, 240);
+    const ok = await writeChunkableUserRecord({
+      col: 'attempts',
+      bucket: 'attempts',
+      docId,
+      idField: 'recordId',
+      label: `Attempt: ${safeTitle}`,
+      exists: existingAttemptIds.has(docId),
+      cachedStates: attemptInfo.states,
+      metadata: {
+        paperTitle: safeTitle,
+        submittedAt: sanitizeNonNegativeNumber(attempt.submittedAt),
+        totalScore: sanitizeFiniteNumber(attempt.totalScore),
+        maxMarks: sanitizeNonNegativeNumber(attempt.maxMarks),
+      },
+      inlineField: { payload: cleanPayload },
+      chunkedParentOverride: {},
+      serializedChunkBody: JSON.stringify(cleanPayload),
+    });
+    if (ok) attemptsSynced += 1;
   }
 
   onProgress?.('Syncing mistake notebook notes...');
@@ -806,9 +1139,9 @@ export async function pushLocalBackupToCloud(params: {
     ) {
       optionalFields.srs = {
         enabled: meta.srs.enabled,
-        intervalDays: Math.max(0, meta.srs.intervalDays),
+        intervalDays: Math.max(0, Math.min(3650, meta.srs.intervalDays)),
         easeFactor: Math.max(1.3, Math.min(4, meta.srs.easeFactor)),
-        reps: Math.max(0, Math.round(meta.srs.reps)),
+        reps: Math.max(0, Math.min(1000, Math.round(meta.srs.reps))),
         dueAt: Math.max(0, meta.srs.dueAt),
         lastReviewedAt: Math.max(0, meta.srs.lastReviewedAt),
       };
@@ -835,7 +1168,7 @@ export async function pushLocalBackupToCloud(params: {
             ...(!('reasonTag' in optionalFields) ? { reasonTag: deleteField() } : {}),
             ...(!('remark' in optionalFields) ? { remark: deleteField() } : {}),
             ...(!('srs' in optionalFields) ? { srs: deleteField() } : {}),
-            updatedAtMs: meta.updatedAt,
+            updatedAtMs: sanitizeNonNegativeNumber(meta.updatedAt),
             updatedAt: serverTimestamp(),
           },
           { merge: true }
@@ -851,7 +1184,7 @@ export async function pushLocalBackupToCloud(params: {
           mastered: Boolean(meta.mastered),
           note: (meta.note ?? '').slice(0, 4000),
           ...optionalFields,
-          updatedAtMs: meta.updatedAt,
+          updatedAtMs: sanitizeNonNegativeNumber(meta.updatedAt),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -866,86 +1199,51 @@ export async function pushLocalBackupToCloud(params: {
   for (const analysis of analyses) {
     const docId = toSafeDocId(analysis.analysisId);
     const cleanPayload = stripUndefinedDeep(analysis);
-    if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
-      skippedOversized.push(`Analysis: ${analysis.title}`);
-      if (!existingAnalysisIds.has(docId)) skippedNewCounts.analyses += 1;
-      continue;
-    }
-    const path = `users/${uid}/analyses/${docId}`;
-    try {
-      const ref = doc(db, 'users', uid, 'analyses', docId);
-      if (existingAnalysisIds.has(docId)) {
-        await setDoc(
-          ref,
-          {
-            attemptId: analysis.attemptId.slice(0, 160),
-            title: analysis.title.slice(0, 240),
-            importedAt: analysis.importedAt,
-            payload: cleanPayload,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } else {
-        await setDoc(ref, {
-          ownerId: uid,
-          recordId: docId,
-          attemptId: analysis.attemptId.slice(0, 160),
-          title: analysis.title.slice(0, 240),
-          importedAt: analysis.importedAt,
-          payload: cleanPayload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      analysesSynced += 1;
-    } catch (error) {
-      handleDocWriteError(error, path, `Analysis "${analysis.title}"`, !existingAnalysisIds.has(docId), 'analyses');
-    }
+    const safeTitle = (analysis.title || 'Untitled Analysis').slice(0, 240);
+    const ok = await writeChunkableUserRecord({
+      col: 'analyses',
+      bucket: 'analyses',
+      docId,
+      idField: 'recordId',
+      label: `Analysis: ${safeTitle}`,
+      exists: existingAnalysisIds.has(docId),
+      cachedStates: analysisInfo.states,
+      metadata: {
+        attemptId: (analysis.attemptId || 'unknown').slice(0, 160),
+        title: safeTitle,
+        importedAt: sanitizeNonNegativeNumber(analysis.importedAt),
+      },
+      inlineField: { payload: cleanPayload },
+      chunkedParentOverride: {},
+      serializedChunkBody: JSON.stringify(cleanPayload),
+    });
+    if (ok) analysesSynced += 1;
   }
 
   onProgress?.('Syncing offline coaching analyses...');
   for (const off of offlineAnalyses) {
     const docId = toSafeDocId(off.id);
     const cleanPayload = stripUndefinedDeep(off);
-    if (estimateByteSize(cleanPayload) > MAX_DOC_BYTES) {
-      skippedOversized.push(`Offline test: ${off.title}`);
-      if (!existingOfflineIds.has(docId)) skippedNewCounts.offlineAnalyses += 1;
-      continue;
-    }
-    const path = `users/${uid}/offlineAnalyses/${docId}`;
-    try {
-      const ref = doc(db, 'users', uid, 'offlineAnalyses', docId);
-      if (existingOfflineIds.has(docId)) {
-        await setDoc(
-          ref,
-          {
-            title: off.title.slice(0, 240),
-            testDate: Math.max(0, off.testDate),
-            totalScore: off.totalScore,
-            maxMarks: Math.max(0, off.maxMarks),
-            payload: cleanPayload,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } else {
-        await setDoc(ref, {
-          ownerId: uid,
-          recordId: docId,
-          title: off.title.slice(0, 240),
-          testDate: Math.max(0, off.testDate),
-          totalScore: off.totalScore,
-          maxMarks: Math.max(0, off.maxMarks),
-          payload: cleanPayload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      offlineAnalysesSynced += 1;
-    } catch (error) {
-      handleDocWriteError(error, path, `Offline test "${off.title}"`, !existingOfflineIds.has(docId), 'offlineAnalyses');
-    }
+    const safeTitle = (off.title || 'Untitled Offline Test').slice(0, 240);
+    const ok = await writeChunkableUserRecord({
+      col: 'offlineAnalyses',
+      bucket: 'offlineAnalyses',
+      docId,
+      idField: 'recordId',
+      label: `Offline test: ${safeTitle}`,
+      exists: existingOfflineIds.has(docId),
+      cachedStates: offlineInfo.states,
+      metadata: {
+        title: safeTitle,
+        testDate: sanitizeNonNegativeNumber(off.testDate),
+        totalScore: sanitizeFiniteNumber(off.totalScore),
+        maxMarks: sanitizeNonNegativeNumber(off.maxMarks),
+      },
+      inlineField: { payload: cleanPayload },
+      chunkedParentOverride: {},
+      serializedChunkBody: JSON.stringify(cleanPayload),
+    });
+    if (ok) offlineAnalysesSynced += 1;
   }
 
   if (!skipCustomFolders) {
@@ -958,43 +1256,25 @@ export async function pushLocalBackupToCloud(params: {
         continue;
       }
       const cleanItems = stripUndefinedDeep(folder.items.slice(0, MAX_CUSTOM_FOLDER_ITEMS));
-      const payloadToCheck = {
-        name: cleanName,
-        color: normalizeFolderColor(folder.color),
-        items: cleanItems,
-        createdAtMs: Math.max(0, folder.createdAt),
-        updatedAtMs: Math.max(0, folder.updatedAt),
-      };
-      if (estimateByteSize(payloadToCheck) > MAX_DOC_BYTES) {
-        skippedOversized.push(`Folder: ${cleanName}`);
-        if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
-        continue;
-      }
-      const path = `users/${uid}/customFolders/${docId}`;
-      try {
-        const ref = doc(db, 'users', uid, 'customFolders', docId);
-        if (existingFolderIds.has(docId)) {
-          await setDoc(
-            ref,
-            {
-              ...payloadToCheck,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          );
-        } else {
-          await setDoc(ref, {
-            ownerId: uid,
-            folderId: docId,
-            ...payloadToCheck,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        customFoldersSynced += 1;
-      } catch (error) {
-        handleDocWriteError(error, path, `Folder "${cleanName}"`, !existingFolderIds.has(docId), 'customFolders');
-      }
+      const ok = await writeChunkableUserRecord({
+        col: 'customFolders',
+        bucket: 'customFolders',
+        docId,
+        idField: 'folderId',
+        label: `Folder: ${cleanName}`,
+        exists: existingFolderIds.has(docId),
+        cachedStates: folderInfo.states,
+        metadata: {
+          name: cleanName,
+          color: normalizeFolderColor(folder.color),
+          createdAtMs: sanitizeNonNegativeNumber(folder.createdAt),
+          updatedAtMs: sanitizeNonNegativeNumber(folder.updatedAt),
+        },
+        inlineField: { items: cleanItems },
+        chunkedParentOverride: { items: [] },
+        serializedChunkBody: JSON.stringify(cleanItems),
+      });
+      if (ok) customFoldersSynced += 1;
     }
   }
 
@@ -1066,6 +1346,7 @@ export async function pushLocalBackupToCloud(params: {
     customFoldersSynced,
     skippedOversized,
     skippedInvalid,
+    ...(chunksUnavailable ? { chunksUnavailable: true } : {}),
   };
 }
 
@@ -1108,13 +1389,93 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       ...(foldersUnavailable ? {} : { customFolders: new Set(folderDocs.map((d) => d.id)) }),
     };
 
-    const papers = papersDocs
-      .map((d) => d.data().payload as TestPaper | undefined)
-      .filter((p): p is TestPaper => Boolean(p && typeof p.testId === 'string'));
+    chunkStateCache.set(existingDocIds, {
+      papers: buildChunkStateMap(papersDocs),
+      attempts: buildChunkStateMap(attemptsDocs),
+      analyses: buildChunkStateMap(analysesDocs),
+      offlineAnalyses: buildChunkStateMap(offlineDocs),
+      ...(foldersUnavailable ? {} : { customFolders: buildChunkStateMap(folderDocs) }),
+    });
 
-    const attempts = attemptsDocs
-      .map((d) => d.data().payload as ExamAttempt | undefined)
-      .filter((a): a is ExamAttempt => Boolean(a && typeof a.attemptId === 'string'));
+    let chunksUnavailable = false;
+    let chunksPermissionDenied = false;
+
+    const fetchChunkedPayload = async <T>(
+      col: UserChunkableCollection,
+      docId: string,
+      expectedCount: number
+    ): Promise<T | null> => {
+      if (chunksPermissionDenied) {
+        chunksUnavailable = true;
+        return null;
+      }
+      if (expectedCount <= 0) {
+        console.warn(`Skipping chunked record users/${userId}/${col}/${docId} with invalid chunkCount.`);
+        return null;
+      }
+      try {
+        const chunkCol = collection(db, 'users', userId, col, docId, 'chunks');
+        // Filter by ownerId without orderBy to avoid requiring a composite index; sort client-side.
+        const snap = await getDocs(query(chunkCol, where('ownerId', '==', userId)));
+        const records: ChunkRecord[] = [];
+        for (const chunkDoc of snap.docs) {
+          const chunkData = chunkDoc.data();
+          if (isValidUserChunkDoc(chunkData, chunkDoc.id)) {
+            records.push({ index: chunkData.index, data: chunkData.data });
+          }
+        }
+        return parseChunkedRecord<T>(records, expectedCount);
+      } catch (err) {
+        if (isPermissionDeniedOrNotFound(err)) {
+          console.warn(
+            `Chunked record users/${userId}/${col}/${docId} skipped (latest Firestore rules may not be deployed yet):`,
+            err
+          );
+          chunksUnavailable = true;
+          if (getFirestoreErrorCode(err) === 'permission-denied') {
+            chunksPermissionDenied = true;
+          }
+          return null;
+        }
+        console.warn(`Could not reconstruct chunked record users/${userId}/${col}/${docId}:`, err);
+        return null;
+      }
+    };
+
+    const resolveDocsPayload = async <T>(
+      col: UserChunkableCollection,
+      docs: QueryDocumentSnapshot<DocumentData>[],
+      validator: (val: unknown) => val is T
+    ): Promise<T[]> => {
+      const results: T[] = [];
+      for (const d of docs) {
+        const data = d.data();
+        if (data.isChunked === true) {
+          const expectedCount = extractValidChunkCount(data);
+          const reconstructed = await fetchChunkedPayload<unknown>(col, d.id, expectedCount);
+          if (reconstructed !== null && validator(reconstructed)) {
+            results.push(reconstructed);
+          }
+        } else if (validator(data.payload)) {
+          results.push(data.payload);
+        }
+      }
+      return results;
+    };
+
+    const papers = await resolveDocsPayload<TestPaper>(
+      'papers',
+      papersDocs,
+      (p): p is TestPaper =>
+        Boolean(p && typeof p === 'object' && typeof (p as TestPaper).testId === 'string')
+    );
+
+    const attempts = await resolveDocsPayload<ExamAttempt>(
+      'attempts',
+      attemptsDocs,
+      (a): a is ExamAttempt =>
+        Boolean(a && typeof a === 'object' && typeof (a as ExamAttempt).attemptId === 'string')
+    );
 
     const mistakeMeta: MistakeMeta[] = metaDocs.map((d) => {
       const data = d.data();
@@ -1166,27 +1527,48 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       };
     });
 
-    const analyses = analysesDocs
-      .map((d) => d.data().payload as ImportedAnalysis | undefined)
-      .filter((an): an is ImportedAnalysis => Boolean(an && typeof an.analysisId === 'string'));
+    const analyses = await resolveDocsPayload<ImportedAnalysis>(
+      'analyses',
+      analysesDocs,
+      (an): an is ImportedAnalysis =>
+        Boolean(
+          an && typeof an === 'object' && typeof (an as ImportedAnalysis).analysisId === 'string'
+        )
+    );
 
-    const offlineAnalyses = offlineDocs
-      .map((d) => d.data().payload as OfflineTestAnalysis | undefined)
-      .filter((o): o is OfflineTestAnalysis => Boolean(o && typeof o.id === 'string'));
+    const offlineAnalyses = await resolveDocsPayload<OfflineTestAnalysis>(
+      'offlineAnalyses',
+      offlineDocs,
+      (o): o is OfflineTestAnalysis =>
+        Boolean(o && typeof o === 'object' && typeof (o as OfflineTestAnalysis).id === 'string')
+    );
 
-    const customFolders: CustomFolder[] = folderDocs
-      .map((d) => {
-        const data = d.data();
-        return sanitizeCustomFolder({
-          folderId: String(data.folderId ?? d.id),
-          name: data.name,
-          color: data.color,
-          items: data.items,
-          createdAt: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
-          updatedAt: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
-        });
-      })
-      .filter((f): f is CustomFolder => f !== null);
+    const customFolders: CustomFolder[] = [];
+    for (const d of folderDocs) {
+      const data = d.data();
+      let items: unknown = data.items;
+      if (data.isChunked === true) {
+        const expectedCount = extractValidChunkCount(data);
+        const reconstructedItems = await fetchChunkedPayload<unknown>(
+          'customFolders',
+          d.id,
+          expectedCount
+        );
+        if (!Array.isArray(reconstructedItems)) {
+          continue;
+        }
+        items = reconstructedItems;
+      }
+      const sanitized = sanitizeCustomFolder({
+        folderId: String(data.folderId ?? d.id),
+        name: data.name,
+        color: data.color,
+        items,
+        createdAt: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
+        updatedAt: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
+      });
+      if (sanitized) customFolders.push(sanitized);
+    }
 
     return {
       papers,
@@ -1196,6 +1578,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       offlineAnalyses,
       customFolders,
       ...(foldersUnavailable ? { foldersUnavailable: true } : {}),
+      ...(chunksUnavailable ? { chunksUnavailable: true } : {}),
       existingDocIds,
     };
   } catch (error) {
@@ -1205,26 +1588,31 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
 
 export async function deleteCloudPaper(userId: string, testId: string): Promise<void> {
   const docId = toSafeDocId(testId);
+  await deleteSubcollectionChunks(userId, 'papers', docId);
   await deleteDoc(doc(db, 'users', userId, 'papers', docId));
 }
 
 export async function deleteCloudAttempt(userId: string, attemptId: string): Promise<void> {
   const docId = toSafeDocId(attemptId);
+  await deleteSubcollectionChunks(userId, 'attempts', docId);
   await deleteDoc(doc(db, 'users', userId, 'attempts', docId));
 }
 
 export async function deleteCloudAnalysis(userId: string, analysisId: string): Promise<void> {
   const docId = toSafeDocId(analysisId);
+  await deleteSubcollectionChunks(userId, 'analyses', docId);
   await deleteDoc(doc(db, 'users', userId, 'analyses', docId));
 }
 
 export async function deleteCloudOfflineAnalysis(userId: string, id: string): Promise<void> {
   const docId = toSafeDocId(id);
+  await deleteSubcollectionChunks(userId, 'offlineAnalyses', docId);
   await deleteDoc(doc(db, 'users', userId, 'offlineAnalyses', docId));
 }
 
 export async function deleteCloudCustomFolder(userId: string, folderId: string): Promise<void> {
   const docId = toSafeDocId(folderId);
+  await deleteSubcollectionChunks(userId, 'customFolders', docId);
   await deleteDoc(doc(db, 'users', userId, 'customFolders', docId));
 }
 
@@ -1303,7 +1691,7 @@ export async function publishPublicPyq(params: {
 
   if (estimateByteSize(cleanPaper) > MAX_DOC_BYTES) {
     throw new Error(
-      'This paper JSON exceeds Firestore’s safe 900 KB document limit. Compress or remove large embedded base64 images and retry.'
+      'This paper JSON exceeds the 900 KB single-document limit for the legacy Public PYQs catalog. Publish it via the Public Papers (chunked) tab instead, which supports large papers automatically.'
     );
   }
 
@@ -1576,55 +1964,7 @@ export async function deleteUserRequest(requestId: string): Promise<void> {
 }
 
 // ─── Public Developer Papers (PYQs & Public Mocks, auto-chunked >700 KB) ─────
-
-export const PUBLIC_PAPER_INLINE_LIMIT_BYTES = 700_000;
-export const PUBLIC_PAPER_CHUNK_CHARS = 550_000;
-export const PUBLIC_PAPER_CHUNK_MAX_BYTES = 550_000;
-
-export function splitJsonIntoChunks(jsonStr: string, chunkChars: number = PUBLIC_PAPER_CHUNK_CHARS): string[] {
-  const size = Math.max(1, chunkChars);
-  const chunks: string[] = [];
-  for (let i = 0; i < jsonStr.length; i += size) {
-    chunks.push(jsonStr.slice(i, i + size));
-  }
-  return chunks;
-}
-
-/**
- * Splits a JSON string into chunks guaranteed to stay within `maxBytes` UTF-8 bytes
- * (important for papers heavy with math symbols or non-ASCII text).
- */
-export function splitJsonIntoUtf8Chunks(
-  jsonStr: string,
-  maxBytes: number = PUBLIC_PAPER_CHUNK_MAX_BYTES
-): string[] {
-  const limitBytes = Math.max(4, maxBytes);
-  const encoder = new TextEncoder();
-  const chunks: string[] = [];
-  let start = 0;
-  let bytes = 0;
-
-  for (let i = 0; i < jsonStr.length; i += 1) {
-    const code = jsonStr.charCodeAt(i);
-    // Avoid splitting UTF-16 surrogate pairs
-    const isHighSurrogate = code >= 0xd800 && code <= 0xdbff && i + 1 < jsonStr.length;
-    const charSlice = isHighSurrogate ? jsonStr.slice(i, i + 2) : jsonStr[i];
-    const charBytes = encoder.encode(charSlice).length;
-    if (bytes + charBytes > limitBytes && i > start) {
-      chunks.push(jsonStr.slice(start, i));
-      start = i;
-      bytes = 0;
-    }
-    bytes += charBytes;
-    if (isHighSurrogate) {
-      i += 1;
-    }
-  }
-  if (start < jsonStr.length) {
-    chunks.push(jsonStr.slice(start));
-  }
-  return chunks;
-}
+// Chunking constants and UTF-8-safe splitters are imported & re-exported from ./cloudSyncChunks.
 
 export async function fetchPublicPapers(options?: {
   includeHidden?: boolean;
@@ -1813,7 +2153,7 @@ export async function publishPublicPaper(params: {
   });
 
   const serialized = JSON.stringify(cleanPaper);
-  const sizeBytes = estimateByteSize(cleanPaper);
+  const sizeBytes = utf8ByteLength(serialized);
   const shouldChunk = sizeBytes > PUBLIC_PAPER_INLINE_LIMIT_BYTES;
   const chunks = shouldChunk ? splitJsonIntoUtf8Chunks(serialized, PUBLIC_PAPER_CHUNK_MAX_BYTES) : [];
   const subjects = Array.from(

@@ -156,11 +156,16 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
             disabled={exportingPdf}
             onClick={async () => {
               if (exportingPdf) return;
+              setCopyError(null);
               setExportingPdf(true);
               try {
                 const { exportAttemptPdfReport } = await import('../utils/pdfReport');
                 await exportAttemptPdfReport(attempt);
                 onClose();
+              } catch (err) {
+                setCopyError(
+                  err instanceof Error ? err.message : 'Could not export PDF report.'
+                );
               } finally {
                 setExportingPdf(false);
               }

@@ -19,4 +19,11 @@ describe('fileDownload helpers', () => {
       base64Data: btoa('{"ok":true}'),
     });
   });
+
+  it('falls back to raw body when non-base64 data URL contains unescaped percent', () => {
+    assert.deepEqual(parseDataUrl('data:text/plain,Score 95%'), {
+      mimeType: 'text/plain',
+      base64Data: btoa('Score 95%'),
+    });
+  });
 });

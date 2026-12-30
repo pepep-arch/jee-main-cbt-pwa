@@ -40,14 +40,17 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
             checkUpdate(false);
           }
         });
+        const activateWaitingThroughController = (): 'updated' | 'up_to_date' => {
+          pwaUpdateController.notifyWaitingOnLaunch();
+          return pwaUpdateController.hasPendingUpdate() ? 'up_to_date' : 'updated';
+        };
         pwaUpdateController.setCheckForUpdate(async () => {
           if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             return 'offline';
           }
           try {
             if (registration.waiting) {
-              await updateSW(true);
-              return 'updated';
+              return activateWaitingThroughController();
             }
             lastCheckAt = Date.now();
             await registration.update();
@@ -69,8 +72,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
                 });
               }
               if (registration.waiting) {
-                await updateSW(true);
-                return 'updated';
+                return activateWaitingThroughController();
               }
             }
             return 'up_to_date';
