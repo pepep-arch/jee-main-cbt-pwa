@@ -64,7 +64,6 @@ import {
 const DeveloperAdminPanel = lazy(() =>
   import('./DeveloperAdminPanel').then((m) => ({ default: m.DeveloperAdminPanel }))
 );
-import { DEFAULT_MAINTENANCE_MESSAGE, type MaintenanceStatus } from '../utils/maintenance';
 
 interface ProfileViewProps {
   prefs: UserPreferences;
@@ -127,14 +126,6 @@ interface ProfileViewProps {
     adminNote?: string;
   }) => Promise<void>;
   onDeleteUserRequest: (requestId: string) => Promise<void>;
-  maintenanceStatus?: MaintenanceStatus;
-  maintenanceEnvOverride?: boolean;
-  onSaveMaintenanceStatus?: (params: {
-    maintenanceMode: boolean;
-    message: string;
-    eta?: string;
-    minSupportedVersion?: string;
-  }) => Promise<void>;
   folderCount?: number;
   savedFolderQuestionsCount?: number;
   onOpenFiles?: () => void;
@@ -193,9 +184,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onRefreshUserRequests,
   onUpdateUserRequestStatus,
   onDeleteUserRequest,
-  maintenanceStatus,
-  maintenanceEnvOverride = false,
-  onSaveMaintenanceStatus,
   folderCount = 0,
   savedFolderQuestionsCount = 0,
   onOpenFiles,
@@ -644,17 +632,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onRefreshUserRequests={onRefreshUserRequests}
             onUpdateUserRequestStatus={onUpdateUserRequestStatus}
             onDeleteUserRequest={onDeleteUserRequest}
-            maintenanceStatus={
-              maintenanceStatus ?? {
-                maintenanceMode: false,
-                message: DEFAULT_MAINTENANCE_MESSAGE,
-                verifiedAt: 0,
-              }
-            }
-            maintenanceEnvOverride={maintenanceEnvOverride}
-            onSaveMaintenanceStatus={
-              onSaveMaintenanceStatus ?? (async () => {})
-            }
           />
         </Suspense>
       )}

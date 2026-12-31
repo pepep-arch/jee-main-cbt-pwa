@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
-  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -37,15 +36,6 @@ import {
 } from '../utils/bulkPaperMeta';
 import { inspectTestPaperJson } from '../utils/paperValidator';
 import { validateAndNormalizePaper } from '../utils/scoring';
-import {
-  DEFAULT_MAINTENANCE_MESSAGE,
-  MAINTENANCE_ETA_MAX_LENGTH,
-  MAINTENANCE_MESSAGE_MAX_LENGTH,
-  MIN_SUPPORTED_VERSION_MAX_LENGTH,
-  sanitizeMinSupportedVersion,
-  type MaintenanceStatus,
-} from '../utils/maintenance';
-import { getAppVersion } from '../utils/appVersion';
 import { friendlyFirestoreError } from '../utils/firestoreErrors';
 
 type BulkItemStatus = 'ready' | 'uploading' | 'published' | 'error';
@@ -104,14 +94,6 @@ interface DeveloperAdminPanelProps {
     adminNote?: string;
   }) => Promise<void>;
   onDeleteUserRequest: (requestId: string) => Promise<void>;
-  maintenanceStatus: MaintenanceStatus;
-  maintenanceEnvOverride?: boolean;
-  onSaveMaintenanceStatus: (params: {
-    maintenanceMode: boolean;
-    message: string;
-    eta?: string;
-    minSupportedVersion?: string;
-  }) => Promise<void>;
 }
 
 const REQUEST_STATUS_STYLE: Record<UserRequestStatus, { label: string; className: string }> = {
@@ -143,84 +125,14 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
   onRefreshUserRequests,
   onUpdateUserRequestStatus,
   onDeleteUserRequest,
-  maintenanceStatus,
-  maintenanceEnvOverride = false,
-  onSaveMaintenanceStatus,
 }) => {
   const [tab, setTab] = useState<'paper' | 'notif' | 'manage' | 'requests'>('paper');
-  const [maintEnabled, setMaintEnabled] = useState<boolean>(maintenanceStatus.maintenanceMode);
-  const [maintMessage, setMaintMessage] = useState<string>(
-    maintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE
-  );
-  const [maintEta, setMaintEta] = useState<string>(maintenanceStatus.eta ?? '');
-  const [maintMinVersion, setMaintMinVersion] = useState<string>(
-    maintenanceStatus.minSupportedVersion ?? ''
-  );
-  const [maintDirty, setMaintDirty] = useState<boolean>(false);
-  const [maintSaving, setMaintSaving] = useState<boolean>(false);
-  const [maintFeedback, setMaintFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const currentAppVersion = getAppVersion();
   const [requestFilter, setRequestFilter] = useState<'all' | 'open' | 'qp' | 'feature'>('all');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [statusDrafts, setStatusDrafts] = useState<Record<string, UserRequestStatus>>({});
   const [busy, setBusy] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [status, setStatus] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
-
-  React.useEffect(() => {
-    if (maintDirty) return;
-    setMaintEnabled(maintenanceStatus.maintenanceMode);
-    setMaintMessage(maintenanceStatus.message || DEFAULT_MAINTENANCE_MESSAGE);
-    setMaintEta(maintenanceStatus.eta ?? '');
-    setMaintMinVersion(maintenanceStatus.minSupportedVersion ?? '');
-  }, [
-    maintDirty,
-    maintenanceStatus.maintenanceMode,
-    maintenanceStatus.message,
-    maintenanceStatus.eta,
-    maintenanceStatus.minSupportedVersion,
-  ]);
-
-  const handleSaveMaintenance = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMaintFeedback(null);
-    const trimmedMinVersion = maintMinVersion.trim();
-    if (trimmedMinVersion && !sanitizeMinSupportedVersion(trimmedMinVersion)) {
-      setMaintFeedback({
-        type: 'error',
-        text: 'Minimum version must look like 1.1.0 (digits and dots, optional v prefix).',
-      });
-      return;
-    }
-    setMaintSaving(true);
-    try {
-      await onSaveMaintenanceStatus({
-        maintenanceMode: maintEnabled,
-        message: maintMessage.trim() || DEFAULT_MAINTENANCE_MESSAGE,
-        eta: maintEta.trim() || undefined,
-        minSupportedVersion: trimmedMinVersion || undefined,
-      });
-      setMaintDirty(false);
-      setMaintFeedback({
-        type: 'success',
-        text: maintEnabled
-          ? 'Maintenance Mode is now ON for all non-admin users.'
-          : trimmedMinVersion
-            ? `App is LIVE (minimum version ${trimmedMinVersion} enforced).`
-            : 'App is now LIVE for all users.',
-      });
-    } catch (err) {
-      setMaintFeedback({
-        type: 'error',
-        text: formatPublishError(err),
-      });
-    } finally {
-      setMaintSaving(false);
-    }
-  };
 
   // Paper upload state
   const [category, setCategory] = useState<PublicPaperCategory>('pyq');
@@ -708,158 +620,6 @@ export const DeveloperAdminPanel: React.FC<DeveloperAdminPanelProps> = ({
           </button>
         </div>
       )}
-
-      {/* Maintenance Mode Control Card */}
-      <form
-        onSubmit={(e) => void handleSaveMaintenance(e)}
-        aria-label="Maintenance Mode Controls"
-        className="rounded-2xl border border-[#E8E6E0] bg-[#FAFAF8] p-4 space-y-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                maintenanceStatus.maintenanceMode || maintenanceEnvOverride
-                  ? 'bg-[#FEF3C7] text-[#B45309]'
-                  : 'bg-[#ECFDF5] text-[#047857]'
-              }`}
-            >
-              <Wrench className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h3 className="font-display text-sm font-bold text-[#0F172A]">Maintenance Mode</h3>
-              <p className="text-[11px] text-[#64748B]">
-                Blocks non-admins on launch or while online (admin always bypasses)
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wide ${
-                maintenanceStatus.maintenanceMode || maintenanceEnvOverride
-                  ? 'border border-[#FDE68A] bg-[#FEF3C7] text-[#B45309]'
-                  : 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
-              }`}
-            >
-              {maintenanceStatus.maintenanceMode || maintenanceEnvOverride
-                ? 'MAINTENANCE ON'
-                : 'LIVE'}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={maintEnabled}
-              aria-label="Toggle Maintenance Mode"
-              disabled={maintSaving}
-              onClick={() => {
-                setMaintEnabled((prev) => !prev);
-                setMaintDirty(true);
-                setMaintFeedback(null);
-              }}
-              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${
-                maintEnabled ? 'bg-[#D97706]' : 'bg-[#CBD5E1]'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-                  maintEnabled ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-        </div>
-
-        {maintenanceEnvOverride && (
-          <p className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] font-medium text-[#92400E]">
-            Build-time override <span className="font-mono font-bold">VITE_MAINTENANCE_MODE=true</span> is active. Set it to <span className="font-mono">false</span> and rebuild to fully reopen access.
-          </p>
-        )}
-
-        <label className="block text-xs font-semibold text-[#475569]">
-          Maintenance Message
-          <textarea
-            rows={2}
-            maxLength={MAINTENANCE_MESSAGE_MAX_LENGTH}
-            value={maintMessage}
-            disabled={maintSaving}
-            onChange={(e) => {
-              setMaintMessage(e.target.value);
-              setMaintDirty(true);
-            }}
-            placeholder={DEFAULT_MAINTENANCE_MESSAGE}
-            className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
-          />
-        </label>
-
-        <label className="block text-xs font-semibold text-[#475569]">
-          Estimated Return (ETA) <span className="font-normal text-[#94A3B8]">(optional)</span>
-          <input
-            type="text"
-            maxLength={MAINTENANCE_ETA_MAX_LENGTH}
-            value={maintEta}
-            disabled={maintSaving}
-            onChange={(e) => {
-              setMaintEta(e.target.value);
-              setMaintDirty(true);
-            }}
-            placeholder="e.g. Back in 30 mins"
-            className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
-          />
-        </label>
-
-        <label className="block text-xs font-semibold text-[#475569]">
-          Minimum Supported Version{' '}
-          <span className="font-normal text-[#94A3B8]">
-            (optional · current build v{currentAppVersion})
-          </span>
-          <input
-            type="text"
-            maxLength={MIN_SUPPORTED_VERSION_MAX_LENGTH}
-            value={maintMinVersion}
-            disabled={maintSaving}
-            onChange={(e) => {
-              setMaintMinVersion(e.target.value);
-              setMaintDirty(true);
-            }}
-            placeholder={`e.g. ${currentAppVersion}`}
-            className="mt-1 w-full rounded-xl border border-[#E8E6E0] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#4F46E5] focus:outline-none disabled:opacity-60"
-          />
-          <span className="mt-1 block text-[11px] font-normal text-[#64748B]">
-            Leave blank to allow all app versions. Older builds that verify online will be asked to update.
-          </span>
-        </label>
-
-        {maintFeedback && (
-          <div
-            role="status"
-            className={`flex items-start gap-2 rounded-xl px-3 py-2 text-xs font-medium ${
-              maintFeedback.type === 'success'
-                ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
-                : 'border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
-            }`}
-          >
-            {maintFeedback.type === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
-            ) : (
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#DC2626]" aria-hidden="true" />
-            )}
-            <span>{maintFeedback.text}</span>
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={maintSaving || !emailVerified}
-          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#4F46E5] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-55"
-        >
-          {maintSaving ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          )}
-          <span>{maintSaving ? 'Saving…' : 'Save & Apply'}</span>
-        </button>
-      </form>
 
       {/* Segmented Admin Tabs */}
       <div className="grid grid-cols-4 gap-1 rounded-2xl bg-[#EEF2F8] p-1" role="tablist">
