@@ -36,6 +36,18 @@ interface BasicCalculatorProps {
 
 const CALC_WIDTH = 276;
 const CALC_MIN_TOP = 56;
+// Keep in sync with src/index.css and ExamInterface.tsx DOCKED_PALETTE_MEDIA_QUERY
+const DOCKED_PALETTE_QUERY =
+  '(min-width: 960px), (min-width: 768px) and (orientation: landscape)';
+const FLOATING_CALC_QUERY = '(min-width: 768px)';
+
+function getDockedPaletteOffset(): number {
+  if (typeof window === 'undefined') return 24;
+  if (!window.matchMedia(DOCKED_PALETTE_QUERY).matches) return 24;
+  const sidebarWidth =
+    window.innerWidth >= 1280 ? 296 : window.innerWidth >= 1024 ? 272 : 256;
+  return sidebarWidth + 16;
+}
 
 export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   isOpen,
@@ -54,7 +66,7 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   const [copied, setCopied] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 68 };
-    const paletteOffset = window.innerWidth >= 960 ? 304 : 24;
+    const paletteOffset = getDockedPaletteOffset();
     return {
       x: Math.max(12, window.innerWidth - CALC_WIDTH - paletteOffset),
       y: 68,
@@ -69,16 +81,33 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const [isDesktop, setIsDesktop] = useState<boolean>(
-    () => (typeof window !== 'undefined' ? window.innerWidth >= 768 : true)
+    () =>
+      typeof window !== 'undefined'
+        ? window.matchMedia(FLOATING_CALC_QUERY).matches
+        : true
   );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 768px)');
-    const sync = () => setIsDesktop(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    const mqFloating = window.matchMedia(FLOATING_CALC_QUERY);
+    const mqDockedPalette = window.matchMedia(DOCKED_PALETTE_QUERY);
+    const syncFloating = () => setIsDesktop(mqFloating.matches);
+    const syncPaletteClearance = () => {
+      const paletteOffset = getDockedPaletteOffset();
+      const maxX = Math.max(12, window.innerWidth - CALC_WIDTH - paletteOffset);
+      setPosition((prev) => ({
+        x: Math.max(8, Math.min(prev.x, maxX)),
+        y: Math.max(CALC_MIN_TOP, Math.min(prev.y, Math.max(CALC_MIN_TOP, window.innerHeight - 240))),
+      }));
+    };
+    syncFloating();
+    syncPaletteClearance();
+    mqFloating.addEventListener('change', syncFloating);
+    mqDockedPalette.addEventListener('change', syncPaletteClearance);
+    return () => {
+      mqFloating.removeEventListener('change', syncFloating);
+      mqDockedPalette.removeEventListener('change', syncPaletteClearance);
+    };
   }, []);
 
   useEffect(() => {
@@ -100,8 +129,10 @@ export const BasicCalculator: React.FC<BasicCalculatorProps> = ({
   // Clamp floating window inside viewport on resize
   useEffect(() => {
     const handleResize = () => {
+      const paletteOffset = getDockedPaletteOffset();
+      const maxRight = Math.max(8, window.innerWidth - CALC_WIDTH - Math.min(paletteOffset, Math.max(8, window.innerWidth - CALC_WIDTH - 8)));
       setPosition((prev) => ({
-        x: Math.max(8, Math.min(prev.x, window.innerWidth - CALC_WIDTH - 8)),
+        x: Math.max(8, Math.min(prev.x, window.matchMedia(DOCKED_PALETTE_QUERY).matches ? maxRight : window.innerWidth - CALC_WIDTH - 8)),
         y: Math.max(CALC_MIN_TOP, Math.min(prev.y, Math.max(CALC_MIN_TOP, window.innerHeight - 240))),
       }));
     };

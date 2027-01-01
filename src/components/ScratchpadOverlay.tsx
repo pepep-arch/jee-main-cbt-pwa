@@ -654,7 +654,7 @@ export const ScratchpadOverlay: React.FC<ScratchpadOverlayProps> = ({
       <aside
         role="complementary"
         aria-label={`Rough Scratchpad for ${questionLabel}`}
-        className="flex h-full w-[44vw] min-w-[300px] max-w-[600px] shrink-0 flex-col border-l border-slate-200 bg-white"
+        className="flex h-full w-[clamp(280px,38vw,480px)] shrink-0 flex-col border-l border-slate-200 bg-white"
       >
         {sheetContent}
       </aside>

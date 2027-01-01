@@ -110,8 +110,9 @@ interface ExamInterfaceProps {
   }) => void;
 }
 
+// Keep in sync with src/index.css and BasicCalculator.tsx DOCKED_PALETTE_QUERY
 const DOCKED_PALETTE_MEDIA_QUERY =
-  '(min-width: 768px), (min-width: 640px) and (orientation: landscape)';
+  '(min-width: 960px), (min-width: 768px) and (orientation: landscape)';
 
 export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   paper,
@@ -1918,7 +1919,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const renderPaletteBody = () => (
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto">
-        <div className="grid grid-cols-2 gap-1.5 border-b border-slate-200 bg-slate-50 p-3 text-xs sm:gap-2">
+        <div className="palette-legend-grid grid grid-cols-2 gap-1.5 border-b border-slate-200 bg-slate-50 p-2.5 text-xs sm:gap-1.5 lg:p-3">
           <div className="flex items-center gap-1.5">
             <PaletteSymbol status="answered" label={paletteCounts.answered} size="sm" />
             <span className="text-slate-700 leading-tight">Answered</span>
@@ -1947,13 +1948,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
         </div>
 
-        <div className="space-y-4 p-3 sm:p-4">
-          <h3 className="text-sm font-bold text-slate-800">
+        <div className="space-y-3 p-2.5 lg:space-y-3.5 lg:p-3.5">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600 lg:text-[13px]">
             {hasSubjects ? `${session.activeSubject} Palette` : 'Question Palette'}
           </h3>
 
           {paletteSections.map((group) => (
-            <div key={group.sectionName} className="space-y-2">
+            <div key={group.sectionName} className="space-y-1.5 lg:space-y-2">
               {(paletteSections.length > 1 || group.maxAttempt || group.isLocked) && (
                 <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
                   <span>{formatSectionLabel(group.sectionName)}</span>
@@ -1979,7 +1980,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-5 gap-2">
+              <div className="palette-tile-grid grid grid-cols-5 gap-2">
                 {group.items.map(({ q, index }) => {
                   const st = session.questionStates[q.id]?.status ?? 'not_visited';
                   return (
@@ -2000,7 +2001,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         </div>
       </div>
 
-      <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
+      <div className="shrink-0 space-y-1.5 border-t border-slate-200 bg-slate-50 p-2.5 lg:space-y-2 lg:p-3">
         <button
           type="button"
           disabled={session.strictMode && strictPauseUsed && !isPaused}
@@ -2011,7 +2012,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             }
             toggleExamPause();
           }}
-          className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors sm:py-2.5 sm:text-sm ${
+          className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors md:min-h-[36px] md:text-[13px] lg:py-2 ${
             session.strictMode && strictPauseUsed && !isPaused
               ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
               : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -2044,7 +2045,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             }
             openSubmitModal();
           }}
-          className="w-full rounded-lg bg-[#1E3A8A] py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] sm:py-2.5 sm:text-sm"
+          className="min-h-[40px] w-full rounded-lg bg-[#1E3A8A] py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] md:min-h-[36px] md:text-[13px] lg:py-2"
         >
           Submit Test
         </button>
@@ -2055,9 +2056,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   const renderQuestionCard = () => (
     <div className="flex min-w-0 flex-1 flex-col">
       {/* Question Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-3 py-2 sm:gap-2 sm:px-4 sm:py-3">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-t-xl border border-b-0 border-slate-200 bg-slate-50 px-3 py-1.5 sm:gap-2 sm:px-3.5 sm:py-2 lg:px-4">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums sm:text-base">
+          <span className="font-mono text-sm font-bold text-slate-900 tabular-nums sm:text-[15px]">
             Q.{currentQuestion.qNo}
           </span>
           <span className="rounded bg-[#1E3A8A]/10 px-2 py-0.5 text-xs font-semibold text-[#1E3A8A]">
@@ -2071,9 +2072,9 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex items-center gap-1.5 text-xs sm:gap-2">
           {currentQuestion.chapter && (
-            <span className="hidden text-slate-500 sm:inline">
+            <span className="hidden text-slate-500 md:inline">
               {currentQuestion.chapter}
             </span>
           )}
@@ -2187,10 +2188,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   className={`h-3 w-3 ${isBookmarked ? 'fill-amber-400 text-amber-600' : ''}`}
                   aria-hidden="true"
                 />
-                <span className="hidden sm:inline">
+                <span className="hidden lg:inline">
                   {isBookmarked ? 'Starred' : 'Bookmark for Revision'}
                 </span>
-                <span className="sm:hidden">{isBookmarked ? 'Starred' : 'Star'}</span>
+                <span className="lg:hidden">{isBookmarked ? 'Starred' : 'Star'}</span>
               </button>
             );
           })()}
@@ -2198,7 +2199,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       </div>
 
       {/* Question Card Body */}
-      <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-3 sm:p-5 lg:p-6">
+      <div className="min-w-0 flex-1 rounded-b-xl border border-slate-200 bg-white p-3.5 sm:p-4 lg:p-5">
         <MathContent
           html={currentQuestion.questionHtml}
           className={`min-w-0 ${fontMeta.stemClass}`}
@@ -2206,7 +2207,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
         {currentQuestion.type === 'MCQ' && (
           <div
-            className="mt-3.5 space-y-2 sm:mt-5 sm:space-y-2.5 lg:mt-6 lg:space-y-3 min-w-0"
+            className="mt-3 space-y-2 sm:mt-4 min-w-0"
             role="radiogroup"
             aria-label={`Options for Question ${currentQuestion.qNo}`}
           >
@@ -2220,14 +2221,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   role="radio"
                   aria-checked={selected}
                   onClick={() => selectMcqOption(optId)}
-                  className={`flex w-full min-w-0 items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors sm:gap-3.5 sm:p-3.5 lg:p-4 ${
+                  className={`flex min-h-[44px] w-full min-w-0 items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors sm:gap-3 sm:px-3.5 sm:py-2.5 ${
                     selected
                       ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
                       : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                   }`}
                 >
                   <span
-                    className={`mt-0.5 flex h-6 min-w-6 px-1 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold sm:h-7 sm:min-w-7 sm:px-1.5 ${
+                    className={`mt-0.5 flex h-6 min-w-6 px-1 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold sm:text-xs ${
                       selected
                         ? 'bg-[#1E3A8A] text-white'
                         : 'border border-slate-300 bg-slate-100 text-slate-700'
@@ -2244,7 +2245,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
         {currentQuestion.type === 'MSQ' && (
           <div
-            className="mt-3.5 space-y-2 sm:mt-5 sm:space-y-2.5 lg:mt-6 lg:space-y-3 min-w-0"
+            className="mt-3 space-y-2 sm:mt-4 min-w-0"
             role="group"
             aria-label={`Multi-select options for Question ${currentQuestion.qNo}`}
           >
@@ -2261,20 +2262,20 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   role="checkbox"
                   aria-checked={selected}
                   onClick={() => toggleMsqOption(optId)}
-                  className={`flex w-full min-w-0 items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors sm:gap-3.5 sm:p-3.5 lg:p-4 ${
+                  className={`flex min-h-[44px] w-full min-w-0 items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors sm:gap-3 sm:px-3.5 sm:py-2.5 ${
                     selected
                       ? 'border-[#1E3A8A] bg-blue-50/80 ring-1 ring-[#1E3A8A]'
                       : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                   }`}
                 >
                   <span
-                    className={`mt-0.5 flex h-7 min-w-7 px-1.5 shrink-0 items-center justify-center gap-1 rounded-md font-mono text-xs font-bold ${
+                    className={`mt-0.5 flex h-6 min-w-6 px-1 shrink-0 items-center justify-center gap-0.5 rounded-md font-mono text-[11px] font-bold sm:text-xs ${
                       selected
                         ? 'bg-[#1E3A8A] text-white'
                         : 'border border-slate-300 bg-slate-100 text-slate-700'
                     }`}
                   >
-                    {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    {selected && <Check className="h-3 w-3 shrink-0" />}
                     <span>{optId}</span>
                   </span>
                   <MathContent html={opt.html} className={`min-w-0 flex-1 ${fontMeta.optionClass}`} />
@@ -2311,35 +2312,35 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
   );
 
   return (
-    <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
+    <div className="exam-workspace flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden overscroll-y-none bg-[#F4F6F8]">
       {/* Top CBT Header */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[var(--bg-obsidian)] pt-[var(--safe-top)] text-white">
-        <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 py-2 pl-[max(0.625rem,var(--safe-left))] pr-[max(0.625rem,var(--safe-right))] lg:flex-nowrap sm:py-2.5 sm:pl-[max(1.25rem,var(--safe-left))] sm:pr-[max(1.25rem,var(--safe-right))]">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+        <div className="exam-header-inner flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1.5 py-1.5 pl-[max(0.625rem,var(--safe-left))] pr-[max(0.625rem,var(--safe-right))] md:flex-nowrap md:gap-x-2 md:pl-[max(0.875rem,var(--safe-left))] md:pr-[max(0.875rem,var(--safe-right))] lg:pl-[max(1.25rem,var(--safe-left))] lg:pr-[max(1.25rem,var(--safe-right))]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:gap-2">
             <img
               src="/icon.svg"
               alt="CBT Engine logo"
-              className="hidden h-7 w-7 rounded-md object-cover shrink-0 ring-1 ring-white/20 sm:block"
+              className="hidden h-6 w-6 rounded-md object-cover shrink-0 ring-1 ring-white/20 md:block lg:h-7 lg:w-7"
             />
-            <h1 className="sr-only sm:not-sr-only sm:min-w-[80px] sm:truncate sm:text-base sm:font-bold">
+            <h1 className="sr-only sm:not-sr-only sm:min-w-0 sm:truncate sm:text-sm sm:font-bold lg:text-[15px]">
               {paper.title}
             </h1>
             {session.strictMode && (
-              <span className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap shrink-0 sm:px-2 sm:text-[11px]">
-                <ShieldAlert className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-                <span className="sm:hidden">Strict</span>
-                <span className="hidden sm:inline">Strict Mode</span>
+              <span className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white whitespace-nowrap shrink-0 lg:px-2 lg:text-[11px]">
+                <ShieldAlert className="h-3 w-3 lg:h-3.5 lg:w-3.5" />
+                <span className="lg:hidden">Strict</span>
+                <span className="hidden lg:inline">Strict Mode</span>
               </span>
             )}
-            <span className="hidden lg:inline-flex shrink-0">
+            <span className="hidden xl:inline-flex shrink-0">
               <OfflineHeaderBadge variant="dark" />
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1 sm:flex-nowrap sm:gap-1.5 lg:gap-2">
             {activeSectionRemaining !== null && !isUntimed && (
               <span
-                className={`inline-flex rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tabular-nums sm:px-2.5 sm:py-1.5 sm:text-xs ${
+                className={`inline-flex items-center rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tabular-nums lg:px-2.5 lg:text-xs ${
                   activeSectionRemaining <= 120
                     ? 'bg-amber-400 text-slate-950'
                     : 'bg-white/15 text-blue-100'
@@ -2375,10 +2376,10 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 }
               }}
               aria-label="Toggle Question Palette"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/25 whitespace-nowrap"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-white/25 whitespace-nowrap md:min-h-[32px] lg:min-h-[34px] lg:px-3"
             >
-              <LayoutGrid className="h-4 w-4" />
-              <span className="hidden sm:inline">Palette</span>
+              <LayoutGrid className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">Palette</span>
             </button>
 
             {allowScratchpad && (
@@ -2388,7 +2389,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 aria-label="Toggle Rough Scratchpad"
                 aria-pressed={scratchpadOpen}
                 title="Rough Scratchpad"
-                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 ${
+                className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 md:min-h-[32px] md:min-w-[32px] lg:min-h-[34px] lg:min-w-[34px] ${
                   scratchpadOpen
                     ? 'bg-white text-[#1E3A8A]'
                     : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
@@ -2405,7 +2406,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 aria-label="Toggle Calculator"
                 aria-pressed={calcOpen}
                 title="Calculator"
-                className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 ${
+                className={`inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg p-1.5 transition-colors shrink-0 md:min-h-[32px] md:min-w-[32px] lg:min-h-[34px] lg:min-w-[34px] ${
                   calcOpen
                     ? 'bg-white text-[#1E3A8A]'
                     : 'bg-white/15 text-white/90 hover:bg-white/25 hover:text-white'
@@ -2420,7 +2421,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
               onClick={() => setShortcutsOpen(true)}
               aria-label="Keyboard shortcuts"
               title="Keyboard shortcuts (?)"
-              className="hidden sm:inline-flex items-center justify-center rounded-lg bg-white/15 p-1.5 text-white/90 transition-colors hover:bg-white/25 hover:text-white shrink-0"
+              className="hidden lg:inline-flex lg:min-h-[34px] lg:min-w-[34px] items-center justify-center rounded-lg bg-white/15 p-1.5 text-white/90 transition-colors hover:bg-white/25 hover:text-white shrink-0"
             >
               <Keyboard className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -2438,7 +2439,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 }
                 aria-label="Report a bug"
                 title="Report a bug"
-                className="inline-flex items-center justify-center rounded-lg bg-white/15 p-1.5 text-white/90 transition-colors hover:bg-white/25 hover:text-white shrink-0"
+                className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg bg-white/15 p-1.5 text-white/90 transition-colors hover:bg-white/25 hover:text-white shrink-0 md:min-h-[32px] md:min-w-[32px] lg:min-h-[34px] lg:min-w-[34px]"
               >
                 <Bug className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -2447,7 +2448,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             <button
               type="button"
               onClick={openSubmitModal}
-              className="rounded-lg bg-[#16A34A] px-3.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#15803D] sm:text-sm whitespace-nowrap"
+              className="inline-flex min-h-[36px] items-center rounded-lg bg-[#16A34A] px-2.5 py-1 text-xs font-bold text-white transition-colors hover:bg-[#15803D] whitespace-nowrap md:min-h-[32px] md:px-3 lg:min-h-[34px] lg:px-3.5 lg:text-[13px]"
             >
               Submit
             </button>
@@ -2558,7 +2559,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
       {paperSubjects.length >= 2 ? (
         <nav
           aria-label="Test subjects"
-          className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
+          className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-1.5 md:px-4 lg:px-5"
         >
           <div className="flex items-center gap-1.5 overflow-x-auto sm:gap-2">
             {subjectProgress.map(({ subject, answeredCount, total }) => {
@@ -2568,7 +2569,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   key={subject}
                   type="button"
                   onClick={() => switchSubject(subject)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[11px] font-semibold transition-colors sm:gap-2 sm:px-3.5 sm:text-sm whitespace-nowrap shrink-0 ${
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors md:min-h-[30px] md:py-1 md:text-[13px] lg:px-3 whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-[#1E3A8A] text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -2576,7 +2577,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 >
                   <span>{subject}</span>
                   <span
-                    className={`font-mono text-[11px] tabular-nums sm:text-xs ${
+                    className={`font-mono text-[11px] tabular-nums md:text-xs ${
                       isActive ? 'text-blue-100' : 'text-slate-500'
                     }`}
                   >
@@ -2588,8 +2589,8 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           </div>
         </nav>
       ) : paperSubjects.length === 1 ? (
-        <div className="exam-subject-bar border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
-          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+        <div className="exam-subject-bar border-b border-slate-200 bg-white px-3 py-1.5 md:px-4 lg:px-5">
+          <div className="flex items-center justify-between gap-2 text-xs md:text-[13px]">
             <span className="font-semibold text-[#1E3A8A]">
               {paperSubjects[0]}
               {currentQuestion.chapter ? (
@@ -2610,12 +2611,12 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
           className="exam-scroll-container flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-none"
         >
           <div
-            className={`exam-card-container mx-auto flex w-full min-w-0 flex-1 flex-col p-2.5 sm:p-4 lg:p-6 ${
-              activePassage ? 'max-w-6xl' : 'max-w-4xl'
+            className={`exam-card-container mx-auto flex w-full min-w-0 flex-1 flex-col p-2.5 sm:p-3.5 lg:p-5 ${
+              activePassage ? 'max-w-6xl' : 'max-w-5xl'
             }`}
           >
             {activePassage ? (
-              <div className="flex min-w-0 flex-1 flex-col gap-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+              <div className="flex min-w-0 flex-1 flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-4">
                 {/* Mobile collapsible passage */}
                 <div className="rounded-xl border border-slate-200 bg-white lg:hidden">
                   <button
@@ -2642,13 +2643,13 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
                 {/* Desktop sticky split passage pane */}
                 <aside className="hidden rounded-xl border border-slate-200 bg-white lg:col-span-5 lg:block lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto">
-                  <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
+                  <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1E3A8A]">
                       <BookOpen className="h-4 w-4" />
                       {activePassage.title || 'Reference Passage'}
                     </span>
                   </div>
-                  <div className="p-5">
+                  <div className="p-4">
                     <MathContent html={activePassage.html} className={fontMeta.passageClass} />
                   </div>
                 </aside>
@@ -2660,7 +2661,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
             )}
 
             {/* Prev / Next Quick Nav */}
-            <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+            <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500">
               <button
                 type="button"
                 disabled={prevUnlockedIdx === null}
@@ -2669,7 +2670,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                     navigateToQuestion(prevUnlockedIdx, 'PREV_BUTTON', 'PREVIOUS');
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-md px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
                 Previous
@@ -2685,7 +2686,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                     navigateToQuestion(nextUnlockedIdx, 'NEXT_BUTTON', 'PALETTE_JUMP');
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-md px-2.5 py-1 font-semibold text-slate-600 hover:bg-slate-200/70 disabled:opacity-40"
               >
                 Next
                 <ChevronRight className="h-4 w-4" />
@@ -2695,14 +2696,14 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
 
           {/* Sticky Bottom Action Bar */}
           <div
-            className={`exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white pb-[calc(0.4rem+env(safe-area-inset-bottom))] pl-[max(0.5rem,var(--safe-left))] pr-[max(0.5rem,var(--safe-right))] ${
+            className={`exam-action-bar sticky bottom-0 z-20 border-t border-slate-200 bg-white pb-[calc(0.45rem+var(--safe-bottom))] pl-[max(0.5rem,var(--safe-left))] pr-[max(0.5rem,var(--safe-right))] ${
               compactActionBar
                 ? 'pt-1.5'
-                : 'pt-1.5 sm:pt-3 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pl-[max(1.25rem,var(--safe-left))] sm:pr-[max(1.25rem,var(--safe-right))]'
+                : 'pt-1.5 md:pt-2 md:pb-[calc(0.5rem+var(--safe-bottom))] md:pl-[max(1rem,var(--safe-left))] md:pr-[max(1rem,var(--safe-right))] lg:pl-[max(1.25rem,var(--safe-left))] lg:pr-[max(1.25rem,var(--safe-right))]'
             }`}
           >
             <div
-              className={`mx-auto max-w-4xl items-center gap-1.5 ${
+              className={`mx-auto max-w-5xl items-center gap-1.5 ${
                 compactActionBar
                   ? 'grid grid-cols-[auto_auto_auto_minmax(0,1fr)]'
                   : 'grid grid-cols-[auto_auto_auto_minmax(0,1fr)] sm:flex sm:flex-wrap sm:justify-between sm:gap-2'
@@ -2713,7 +2714,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                 onClick={() => commitQuestionAction('clear', false)}
                 title="Clear Response"
                 className={`rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap ${
-                  compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm'
+                  compactActionBar ? 'min-h-[40px]' : 'min-h-[42px] md:min-h-[36px] md:px-3 md:py-1.5 md:text-[13px]'
                 }`}
               >
                 <span className={compactActionBar ? '' : 'sm:hidden'}>Clear</span>
@@ -2727,7 +2728,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   title="Save & Mark for Review"
                   aria-label="Save and Mark for Review"
                   className={`inline-flex items-center justify-center gap-1 rounded-lg bg-[#D97706] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309] whitespace-nowrap ${
-                    compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm'
+                    compactActionBar ? 'min-h-[40px]' : 'min-h-[42px] md:min-h-[36px] md:px-3 md:py-1.5 md:text-[13px]'
                   }`}
                 >
                   <span className={`inline-flex items-center gap-1 ${compactActionBar ? '' : 'sm:hidden'}`}>
@@ -2742,7 +2743,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   title="Mark for Review & Next"
                   aria-label="Mark for Review and Next"
                   className={`rounded-lg bg-[#2563EB] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap ${
-                    compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-3.5 sm:py-2.5 sm:text-sm'
+                    compactActionBar ? 'min-h-[40px]' : 'min-h-[42px] md:min-h-[36px] md:px-3 md:py-1.5 md:text-[13px]'
                   }`}
                 >
                   <span className={compactActionBar ? '' : 'sm:hidden'}>Mark</span>
@@ -2752,7 +2753,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
                   type="button"
                   onClick={() => commitQuestionAction('save', true)}
                   className={`rounded-lg bg-[#16A34A] px-2.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#15803D] truncate whitespace-nowrap ${
-                    compactActionBar ? 'min-h-[42px]' : 'min-h-[42px] sm:min-h-0 sm:px-4 sm:py-2.5 sm:text-sm'
+                    compactActionBar ? 'min-h-[40px]' : 'min-h-[42px] md:min-h-[36px] md:px-4 md:py-1.5 md:text-[13px]'
                   }`}
                 >
                   Save &amp; Next
@@ -2776,7 +2777,7 @@ export const ExamInterface: React.FC<ExamInterfaceProps> = ({
         {sidebarOpen && (!effectiveScratchpadDocked || isWideDesktop) && (
           <aside
             aria-label="Question Palette"
-            className="palette-docked-sidebar w-64 shrink-0 border-l border-slate-200 bg-white md:w-72 xl:w-80"
+            className="palette-docked-sidebar w-[256px] shrink-0 border-l border-slate-200 bg-white lg:w-[272px] xl:w-[296px]"
           >
             {renderPaletteBody()}
           </aside>

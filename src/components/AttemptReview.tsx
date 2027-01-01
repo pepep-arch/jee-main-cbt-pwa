@@ -9,9 +9,11 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ExternalLink,
   FileDown,
   FileText,
   FileUp,
+  LayoutGrid,
   Loader2,
   NotebookPen,
   Share2,
@@ -64,6 +66,7 @@ import { MarkdownNoteEditor, MarkdownNoteView } from './MarkdownNoteEditor';
 import { MathContent } from './MathContent';
 import { OverallAnalyticsPanel } from './OverallAnalyticsPanel';
 import { ShareScorecardModal } from './ShareScorecardModal';
+import type { SolutionFilter } from './SolutionInterface';
 import { StarRatingPicker } from './StarRatingPicker';
 
 function formatSelectionTrail(row: QuestionTelemetry): string {
@@ -103,6 +106,7 @@ interface AttemptReviewProps {
     qNo?: number;
     questionId?: string;
   }) => void;
+  onOpenSolutionViewer?: (initialQuestionIndex?: number, initialFilter?: SolutionFilter) => void;
   feedbackMessage?: { type: 'success' | 'warning' | 'error'; text: string } | null;
   onDismissFeedback?: () => void;
 }
@@ -120,6 +124,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
   onExportResult,
   onImportAnalysis,
   onOpenBugReport,
+  onOpenSolutionViewer,
   feedbackMessage,
   onDismissFeedback,
 }) => {
@@ -194,6 +199,14 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
     const map = new Map(attempt.paperSnapshot.questions.map((q) => [q.id, q]));
     return map;
   }, [attempt.paperSnapshot.questions]);
+
+  const telemetryIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    attempt.questionTelemetry.forEach((row, idx) => {
+      map.set(row.questionId, idx);
+    });
+    return map;
+  }, [attempt.questionTelemetry]);
 
   const mistakeMetaMap = useMemo(() => {
     const map = new Map<string, MistakeMeta>();
@@ -466,7 +479,7 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         </div>
 
         {(fullQ.type === 'MCQ' || fullQ.type === 'MSQ') && fullQ.options.length > 0 && (
-          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
             {fullQ.options.map((opt) => {
               const optId = opt.id || opt.key;
               const isKey = correctSet.has(optId.toUpperCase());
@@ -608,27 +621,27 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
 
       {/* Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white pt-[var(--safe-top)]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 py-3.5 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 py-2.5 pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] md:flex-nowrap md:py-3 sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={onBackToDashboard}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 sm:px-3"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Dashboard
+              <span className="hidden sm:inline">Dashboard</span>
             </button>
             <div className="min-w-0">
               <h1 className="truncate text-sm font-bold text-slate-900 sm:text-base">
                 {attempt.paperTitle}
               </h1>
               {resolvedExamType && (
-                <p className="text-[11px] font-semibold text-[#1E3A8A]">{resolvedExamType}</p>
+                <p className="truncate text-[11px] font-semibold text-[#1E3A8A]">{resolvedExamType}</p>
               )}
             </div>
           </div>
 
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 md:flex-nowrap md:shrink-0 lg:gap-2">
             {onOpenBugReport && (
               <button
                 type="button"
@@ -640,12 +653,12 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     questionId: lastExpandedQuestion?.questionId,
                   })
                 }
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap lg:px-3"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap xl:px-3"
                 aria-label="Report Bug"
                 title="Report Bug"
               >
                 <Bug className="h-3.5 w-3.5 text-[#1E3A8A]" aria-hidden="true" />
-                <span className="hidden lg:inline">Report Bug</span>
+                <span className="hidden xl:inline">Report Bug</span>
               </button>
             )}
             <button
@@ -653,20 +666,20 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               onClick={() => analysisInputRef.current?.click()}
               aria-label="Import Analysis"
               title="Import Analysis"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap lg:px-3"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap xl:px-3"
             >
               <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden lg:inline">Import Analysis</span>
+              <span className="hidden xl:inline">Import Analysis</span>
             </button>
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
               aria-label="Share PNG"
               title="Share PNG"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-100 whitespace-nowrap lg:px-3"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-100 whitespace-nowrap lg:px-3"
             >
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Share PNG</span>
+              <span className="hidden lg:inline">Share PNG</span>
             </button>
             <button
               type="button"
@@ -687,22 +700,23 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
               }}
               aria-label={exportingPdf ? 'Exporting PDF' : 'Export PDF'}
               title={exportingPdf ? 'Exporting PDF' : 'Export PDF'}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-2 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap lg:px-3"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1E3A8A] transition-colors hover:bg-blue-50 hover:border-blue-300 disabled:opacity-60 whitespace-nowrap lg:px-3"
             >
               {exportingPdf ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : (
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">{exportingPdf ? 'Exporting...' : 'Export PDF'}</span>
+              <span className="hidden lg:inline">{exportingPdf ? 'Exporting...' : 'Export PDF'}</span>
             </button>
             <button
               type="button"
               onClick={() => setExportModalOpen(true)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap lg:px-3.5"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#172D6E] whitespace-nowrap sm:px-3 lg:px-3.5"
             >
               <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-              Export Result
+              <span>Export</span>
+              <span className="hidden lg:inline">Result</span>
             </button>
           </div>
         </div>
@@ -785,8 +799,8 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
         {activeView === 'scorecard' ? (
           <div className="space-y-6">
             {/* Attempt Scorecard Card */}
-            <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
+            <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 lg:pb-5">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-xs font-medium text-slate-500">
@@ -826,19 +840,31 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                     })()}
                   </div>
                   <div className="mt-1.5 flex items-baseline gap-2">
-                    <span className="font-mono text-4xl font-bold text-[#1E3A8A] tabular-nums">
+                    <span className="font-mono text-3xl font-bold text-[#1E3A8A] tabular-nums lg:text-4xl">
                       {attempt.totalScore}
                     </span>
-                    <span className="font-mono text-lg font-semibold text-slate-400 tabular-nums">
+                    <span className="font-mono text-base font-semibold text-slate-400 tabular-nums lg:text-lg">
                       / {attempt.maxMarks}
                     </span>
                     <span className="font-mono text-sm font-semibold text-slate-600 tabular-nums">
                       ({scorePercent}%)
                     </span>
                   </div>
+                  {onOpenSolutionViewer && attempt.questionTelemetry.length > 0 && (
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => onOpenSolutionViewer(0)}
+                        className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#4F46E5] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#4338CA] whitespace-nowrap"
+                      >
+                        <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        View Solutions in Test UI
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-xs sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-x-5 gap-y-2.5 text-xs sm:grid-cols-4 sm:gap-x-6 lg:gap-y-3">
                   <div>
                     <p className="text-slate-500">Accuracy</p>
                     <p className="mt-0.5 font-mono text-base font-bold text-[#16A34A] tabular-nums">
@@ -1598,11 +1624,31 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
             </section>
 
             {/* Question Telemetry & Solutions */}
-            <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+            <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:p-6">
               <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 lg:flex-row lg:items-center">
-                <h2 className="text-base font-bold text-slate-900">
-                  Question Telemetry &amp; Solutions ({filteredTelemetry.length})
-                </h2>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Question Telemetry &amp; Solutions ({filteredTelemetry.length})
+                  </h2>
+                  {onOpenSolutionViewer && attempt.questionTelemetry.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mappedFilter: SolutionFilter =
+                          statusFilter === 'All' ? 'all' : statusFilter;
+                        const firstFilteredIdx =
+                          filteredTelemetry.length > 0
+                            ? (telemetryIndexById.get(filteredTelemetry[0].questionId) ?? 0)
+                            : 0;
+                        onOpenSolutionViewer(firstFilteredIdx, mappedFilter);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#4F46E5] transition-colors hover:bg-indigo-100 whitespace-nowrap"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      View Solutions in Test UI
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex flex-wrap items-center gap-3">
                   {hasMultipleSubjects && (
@@ -1799,19 +1845,36 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                             </p>
                           </div>
 
-                          <button
-                            type="button"
-                            aria-expanded={isExpanded}
-                            onClick={() => toggleQuestion(row.questionId)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 whitespace-nowrap shrink-0"
-                          >
-                            Solution
-                            {isExpanded ? (
-                              <ChevronUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {onOpenSolutionViewer && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenSolutionViewer(
+                                    telemetryIndexById.get(row.questionId) ?? 0
+                                  )
+                                }
+                                aria-label={`Open Q.${row.qNo} in Solution Test UI`}
+                                title="Open in Solution Test UI"
+                                className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-md border border-indigo-200 bg-[#EEF2FF] text-[#4F46E5] transition-colors hover:bg-indigo-100"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
                             )}
-                          </button>
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleQuestion(row.questionId)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 whitespace-nowrap shrink-0"
+                            >
+                              Solution
+                              {isExpanded ? (
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1943,19 +2006,36 @@ export const AttemptReview: React.FC<AttemptReviewProps> = ({
                               {row.visitCount}
                             </td>
                             <td className="px-3 py-2.5 text-right">
-                              <button
-                                type="button"
-                                aria-expanded={isExpanded}
-                                onClick={() => toggleQuestion(row.questionId)}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 whitespace-nowrap"
-                              >
-                                Solution
-                                {isExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {onOpenSolutionViewer && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenSolutionViewer(
+                                        telemetryIndexById.get(row.questionId) ?? 0
+                                      )
+                                    }
+                                    aria-label={`Open Q.${row.qNo} in Solution Test UI`}
+                                    title="Open in Solution Test UI"
+                                    className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-md border border-indigo-200 bg-[#EEF2FF] text-[#4F46E5] transition-colors hover:bg-indigo-100"
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
                                 )}
-                              </button>
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  onClick={() => toggleQuestion(row.questionId)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 whitespace-nowrap"
+                                >
+                                  Solution
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </div>
                             </td>
                           </tr>
 

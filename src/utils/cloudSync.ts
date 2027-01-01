@@ -31,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import type {
   CustomFolder,
+  CustomFolderItem,
   DeveloperNotification,
   ExamAttempt,
   ImportedAnalysis,
@@ -59,6 +60,7 @@ import {
   MAX_CUSTOM_FOLDER_ITEMS,
   normalizeFolderColor,
   sanitizeCustomFolder,
+  sanitizeCustomFolderItem,
 } from './customFolders';
 import { normalizeMistakeReasonTag, resolveStarRating } from './mistakeNotebook';
 import { computePaperMaxMarks, validateAndNormalizePaper } from './scoring';
@@ -100,6 +102,81 @@ export {
 const SYNC_PAGE_SIZE = 200;
 const MISTAKE_META_PAGE_SIZE = 500;
 const MAX_SINGLE_RECORD_MB = Math.round((USER_CHUNK_MAX_BYTES * MAX_USER_CHUNK_COUNT) / 1_000_000);
+export const SYNC_READ_TIMEOUT_MS = 20_000;
+export const SYNC_WRITE_TIMEOUT_MS = 25_000;
+const PUBLISH_TIMEOUT_MS = SYNC_WRITE_TIMEOUT_MS;
+const MAX_CONSECUTIVE_PERMISSION_DENIED = 3;
+
+const utf8Encoder = new TextEncoder();
+
+export function clampUtf8String(value: string, maxBytes: number): string {
+  if (maxBytes <= 0 || !value) return '';
+  // Fast path: UTF-8 encodes each UTF-16 code unit into at most 3 bytes.
+  if (value.length * 3 <= maxBytes) return value;
+  if (utf8Encoder.encode(value).length <= maxBytes) return value;
+  let bytes = 0;
+  let out = '';
+  for (const ch of value) {
+    const chBytes = utf8Encoder.encode(ch).length;
+    if (bytes + chBytes > maxBytes) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out;
+}
+
+export function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  operation: 'read' | 'write' = 'write'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const action = operation === 'read' ? 'Read timed out' : 'Write timed out';
+      const detail = operation === 'read' ? `while loading ${label}` : `while saving ${label}`;
+      const err = new Error(
+        `${action} after ${Math.max(1, Math.round(timeoutMs / 1000))}s ${detail}. Check connection or Firestore rules.`
+      ) as Error & { code?: string };
+      err.code = 'deadline-exceeded';
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function withReadTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs = SYNC_READ_TIMEOUT_MS
+): Promise<T> {
+  return withTimeout(promise, timeoutMs, label, 'read');
+}
+
+function withWriteTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs = PUBLISH_TIMEOUT_MS
+): Promise<T> {
+  return withTimeout(promise, timeoutMs, label, 'write');
+}
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+}
+
+export function isNativeCapacitorPlatform(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  try {
+    return typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform() === true;
+  } catch {
+    return false;
+  }
+}
 
 interface DocChunkState {
   isChunked: boolean;
@@ -215,7 +292,10 @@ async function fetchAllOwnedDocs(
       ...(lastDoc ? [startAfter(lastDoc)] : []),
       limit(pageSize),
     ];
-    const snap: QuerySnapshot<DocumentData> = await getDocs(query(colRef, ...baseConstraints));
+    const snap: QuerySnapshot<DocumentData> = await withReadTimeout(
+      getDocs(query(colRef, ...baseConstraints)),
+      collectionPath
+    );
     if (snap.empty) break;
     allDocs.push(...snap.docs);
     if (snap.docs.length < pageSize) break;
@@ -398,6 +478,12 @@ export function friendlyAuthError(err: unknown): string {
   if (msg.includes('auth/network-request-failed')) {
     return 'Network error. Check your connection and try again.';
   }
+  if (
+    msg.includes('disallowed_useragent') ||
+    msg.includes('auth/operation-not-supported-in-this-environment')
+  ) {
+    return 'Google Sign-In popups are blocked inside the Android app WebView. Please sign in with Email & Password instead.';
+  }
   if (msg.includes('auth/too-many-requests')) {
     return 'Too many attempts. Please wait a moment and try again.';
   }
@@ -407,6 +493,13 @@ export function friendlyAuthError(err: unknown): string {
 // ─── Firebase Auth ───────────────────────────────────────────────────────────
 
 export async function signInWithGoogleForBackup(): Promise<User> {
+  if (isNativeCapacitorPlatform()) {
+    const err = new Error(
+      'Google Sign-In popups are blocked inside the Android app WebView (disallowed_useragent). Please sign in with Email & Password instead.'
+    ) as Error & { code?: string };
+    err.code = 'auth/operation-not-supported-in-this-environment';
+    throw err;
+  }
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
 }
@@ -420,7 +513,7 @@ export async function signUpWithEmailPassword(params: {
   const cleanName = params.displayName?.trim();
   if (cleanName) {
     try {
-      await updateProfile(cred.user, { displayName: cleanName.slice(0, 120) });
+      await updateProfile(cred.user, { displayName: clampUtf8String(cleanName, 120) });
     } catch {
       // Non-fatal; Firestore profile stores displayName too
     }
@@ -471,7 +564,7 @@ export async function signOutFromBackup(): Promise<void> {
 export async function fetchUserProfileFromCloud(userId: string): Promise<CloudUserProfile | null> {
   const path = `users/${userId}`;
   try {
-    const snap = await getDoc(doc(db, 'users', userId));
+    const snap = await withReadTimeout(getDoc(doc(db, 'users', userId)), path);
     if (!snap.exists()) return null;
     const data = snap.data();
     const rawPrefs =
@@ -568,9 +661,9 @@ export async function saveUserProfileToCloud(params: {
   const path = `users/${uid}`;
   try {
     const ref = doc(db, 'users', uid);
-    const snap = await getDoc(ref);
-    const safeDisplayName = (displayName ?? user.displayName ?? '').trim().slice(0, 120);
-    const safeEmail = (user.email ?? '').trim().slice(0, 200);
+    const snap = await withReadTimeout(getDoc(ref), path);
+    const safeDisplayName = clampUtf8String((displayName ?? user.displayName ?? '').trim(), 120).trim();
+    const safeEmail = clampUtf8String((user.email ?? '').trim(), 200).trim();
     const compactedPrefs = preferences
       ? compactPreferencesForCloud(preferences, deletedRecords)
       : undefined;
@@ -583,23 +676,26 @@ export async function saveUserProfileToCloud(params: {
         ...buildAtomicPrefsDotPatch(preferences, deletedRecords),
         updatedAt: serverTimestamp(),
       };
-      await updateDoc(ref, updatePatch);
+      await withWriteTimeout(updateDoc(ref, updatePatch), 'user profile');
     } else {
-      await setDoc(ref, {
-        ownerId: uid,
-        paperCount: 0,
-        attemptCount: 0,
-        mistakeMetaCount: 0,
-        analysisCount: 0,
-        offlineAnalysisCount: 0,
-        ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
-        ...(username ? { username: toSafeUsername(username) } : {}),
-        ...(safeEmail ? { email: safeEmail } : {}),
-        ...(storageMode ? { storageMode } : {}),
-        ...(compactedPrefs ? { preferences: compactedPrefs } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await withWriteTimeout(
+        setDoc(ref, {
+          ownerId: uid,
+          paperCount: 0,
+          attemptCount: 0,
+          mistakeMetaCount: 0,
+          analysisCount: 0,
+          offlineAnalysisCount: 0,
+          ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
+          ...(username ? { username: toSafeUsername(username) } : {}),
+          ...(safeEmail ? { email: safeEmail } : {}),
+          ...(storageMode ? { storageMode } : {}),
+          ...(compactedPrefs ? { preferences: compactedPrefs } : {}),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        'user profile'
+      );
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -617,7 +713,10 @@ async function resolveExistingChunkState(
   const cached = cachedMap?.get(docId);
   if (cached) return cached;
   try {
-    const snap = await getDoc(doc(db, 'users', userId, col, docId));
+    const snap = await withReadTimeout(
+      getDoc(doc(db, 'users', userId, col, docId)),
+      `users/${userId}/${col}/${docId}`
+    );
     if (!snap.exists()) {
       return { isChunked: false, chunkCount: 0, hasPayload: false };
     }
@@ -639,7 +738,10 @@ async function deleteChunkIndices(
   if (indices.length === 0) return;
   await Promise.all(
     indices.map((idx) =>
-      deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', toChunkDocId(idx))).catch(() => {
+      withWriteTimeout(
+        deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', toChunkDocId(idx))),
+        `chunk ${col}/${docId}/${idx}`
+      ).catch(() => {
         // Best-effort cleanup; ignore missing chunks or unavailable rules
       })
     )
@@ -653,11 +755,17 @@ async function deleteSubcollectionChunks(
 ): Promise<void> {
   try {
     const chunkCol = collection(db, 'users', userId, col, docId, 'chunks');
-    const snap = await getDocs(query(chunkCol, where('ownerId', '==', userId)));
+    const snap = await withReadTimeout(
+      getDocs(query(chunkCol, where('ownerId', '==', userId))),
+      `users/${userId}/${col}/${docId}/chunks`
+    );
     if (snap.empty) return;
     await Promise.all(
       snap.docs.map((chunkDoc) =>
-        deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', chunkDoc.id)).catch(() => {
+        withWriteTimeout(
+          deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', chunkDoc.id)),
+          `chunk ${col}/${docId}/${chunkDoc.id}`
+        ).catch(() => {
           // Best-effort cleanup; never block parent deletion
         })
       )
@@ -677,12 +785,18 @@ async function clearChunksBeforeCreate(
 ): Promise<{ ok: true } | { ok: false; reason: 'rules-unavailable'; error: unknown }> {
   try {
     const chunkCol = collection(db, 'users', userId, col, docId, 'chunks');
-    const snap = await getDocs(query(chunkCol, where('ownerId', '==', userId)));
+    const snap = await withReadTimeout(
+      getDocs(query(chunkCol, where('ownerId', '==', userId))),
+      `users/${userId}/${col}/${docId}/chunks`
+    );
     if (snap.empty) return { ok: true };
     await Promise.all(
       snap.docs.map(async (chunkDoc) => {
         try {
-          await deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', chunkDoc.id));
+          await withWriteTimeout(
+            deleteDoc(doc(db, 'users', userId, col, docId, 'chunks', chunkDoc.id)),
+            `chunk ${col}/${docId}/${chunkDoc.id}`
+          );
         } catch (err) {
           if (getFirestoreErrorCode(err) === 'not-found') return;
           throw err;
@@ -798,6 +912,8 @@ export async function pushLocalBackupToCloud(params: {
     customFolders: 0,
   };
 
+  let consecutivePermissionDenied = 0;
+
   const handleDocWriteError = (
     error: unknown,
     path: string,
@@ -805,12 +921,22 @@ export async function pushLocalBackupToCloud(params: {
     isNew: boolean,
     bucket?: keyof typeof skippedNewCounts
   ): void => {
-    if (getFirestoreErrorCode(error) === 'invalid-argument') {
-      const detail = error instanceof Error ? error.message : String(error);
+    const code = getFirestoreErrorCode(error);
+    const detail = error instanceof Error ? error.message : String(error);
+    if (code === 'invalid-argument') {
       console.error('Firestore invalid-argument skipped:', path, detail);
       skippedInvalid.push(`${label}: ${detail.slice(0, 120)}`);
       if (isNew && bucket) skippedNewCounts[bucket] += 1;
       return;
+    }
+    if (code === 'permission-denied') {
+      consecutivePermissionDenied += 1;
+      if (consecutivePermissionDenied < MAX_CONSECUTIVE_PERMISSION_DENIED) {
+        console.warn('Firestore permission-denied skipped:', path, detail);
+        skippedInvalid.push(`${label} (permission-denied): ${detail.slice(0, 120)}`);
+        if (isNew && bucket) skippedNewCounts[bucket] += 1;
+        return;
+      }
     }
     handleFirestoreError(error, OperationType.WRITE, path);
   };
@@ -957,29 +1083,36 @@ export async function pushLocalBackupToCloud(params: {
           ? await resolveExistingChunkState(uid, col, docId, cachedStates)
           : { isChunked: false, chunkCount: 0, hasPayload: false };
         if (exists) {
-          await setDoc(
-            ref,
-            {
-              ...metadata,
-              ...inlineField,
-              ...(prevState.isChunked ? { isChunked: false, chunkCount: 0 } : {}),
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
+          await withWriteTimeout(
+            setDoc(
+              ref,
+              {
+                ...metadata,
+                ...inlineField,
+                ...(prevState.isChunked ? { isChunked: false, chunkCount: 0 } : {}),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            ),
+            label
           );
           if (prevState.chunkCount > 0) {
             await deleteChunkIndices(uid, col, docId, getStaleChunkIndices(prevState.chunkCount, 0));
           }
         } else {
-          await setDoc(ref, {
-            ownerId: uid,
-            [idField]: docId,
-            ...metadata,
-            ...inlineField,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await withWriteTimeout(
+            setDoc(ref, {
+              ownerId: uid,
+              [idField]: docId,
+              ...metadata,
+              ...inlineField,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }),
+            label
+          );
         }
+        consecutivePermissionDenied = 0;
         return true;
       } catch (error) {
         handleDocWriteError(error, path, label, isNew, bucket);
@@ -1022,29 +1155,35 @@ export async function pushLocalBackupToCloud(params: {
     const allUploadedIndices = prepared.chunks.map((_, idx) => idx);
     try {
       if (exists) {
-        await setDoc(
-          ref,
-          {
-            ...metadata,
-            ...chunkedParentOverride,
-            ...(col !== 'customFolders' && prevState.hasPayload ? { payload: deleteField() } : {}),
-            isChunked: true,
-            chunkCount: prepared.chunks.length,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
+        await withWriteTimeout(
+          setDoc(
+            ref,
+            {
+              ...metadata,
+              ...chunkedParentOverride,
+              ...(col !== 'customFolders' && prevState.hasPayload ? { payload: deleteField() } : {}),
+              isChunked: true,
+              chunkCount: prepared.chunks.length,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          label
         );
       } else {
-        await setDoc(ref, {
-          ownerId: uid,
-          [idField]: docId,
-          ...metadata,
-          ...chunkedParentOverride,
-          isChunked: true,
-          chunkCount: prepared.chunks.length,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await withWriteTimeout(
+          setDoc(ref, {
+            ownerId: uid,
+            [idField]: docId,
+            ...metadata,
+            ...chunkedParentOverride,
+            isChunked: true,
+            chunkCount: prepared.chunks.length,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          label
+        );
       }
     } catch (error) {
       await deleteChunkIndices(
@@ -1061,6 +1200,7 @@ export async function pushLocalBackupToCloud(params: {
       return false;
     }
 
+    consecutivePermissionDenied = 0;
     return true;
   };
 
@@ -1068,7 +1208,7 @@ export async function pushLocalBackupToCloud(params: {
   for (const paper of papers) {
     const docId = toSafeDocId(paper.testId);
     const cleanPayload = stripUndefinedDeep(paper);
-    const safeTitle = (paper.title || 'Untitled Paper').slice(0, 240);
+    const safeTitle = clampUtf8String((paper.title || 'Untitled Paper').trim() || 'Untitled Paper', 240).trim() || 'Untitled Paper';
     const ok = await writeChunkableUserRecord({
       col: 'papers',
       bucket: 'papers',
@@ -1093,7 +1233,7 @@ export async function pushLocalBackupToCloud(params: {
   for (const attempt of attempts) {
     const docId = toSafeDocId(attempt.attemptId);
     const cleanPayload = stripUndefinedDeep(attempt);
-    const safeTitle = (attempt.paperTitle || 'Untitled Attempt').slice(0, 240);
+    const safeTitle = clampUtf8String((attempt.paperTitle || 'Untitled Attempt').trim() || 'Untitled Attempt', 240).trim() || 'Untitled Attempt';
     const ok = await writeChunkableUserRecord({
       col: 'attempts',
       bucket: 'attempts',
@@ -1125,7 +1265,7 @@ export async function pushLocalBackupToCloud(params: {
       optionalFields.reasonTag = normalizedReasonTag;
     }
     if (typeof meta.remark === 'string') {
-      optionalFields.remark = meta.remark.slice(0, 4000);
+      optionalFields.remark = clampUtf8String(meta.remark, 4000);
     }
     if (
       meta.srs &&
@@ -1151,44 +1291,54 @@ export async function pushLocalBackupToCloud(params: {
     if (typeof meta.syllabusPending === 'boolean') {
       optionalFields.syllabusPending = meta.syllabusPending;
     }
+    const safeTestId = clampUtf8String(meta.testId || 'unknown', 128) || 'unknown';
+    const safeQuestionId = clampUtf8String(meta.questionId || 'unknown', 128) || 'unknown';
+    const safeNote = clampUtf8String(meta.note ?? '', 4000);
     try {
       const ref = doc(db, 'users', uid, 'mistakeMeta', docId);
       if (existingMetaIds.has(docId)) {
-        await setDoc(
-          ref,
-          {
-            testId: meta.testId.slice(0, 128),
-            questionId: meta.questionId.slice(0, 128),
+        await withWriteTimeout(
+          setDoc(
+            ref,
+            {
+              testId: safeTestId,
+              questionId: safeQuestionId,
+              bookmarked: normalizedBookmarked,
+              starRating: normalizedStarRating,
+              mastered: Boolean(meta.mastered),
+              note: safeNote,
+              ...optionalFields,
+              ...(!('syllabusPending' in optionalFields) ? { syllabusPending: deleteField() } : {}),
+              ...(!('reasonTag' in optionalFields) ? { reasonTag: deleteField() } : {}),
+              ...(!('remark' in optionalFields) ? { remark: deleteField() } : {}),
+              ...(!('srs' in optionalFields) ? { srs: deleteField() } : {}),
+              updatedAtMs: sanitizeNonNegativeNumber(meta.updatedAt),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          `note ${meta.metaId}`
+        );
+      } else {
+        await withWriteTimeout(
+          setDoc(ref, {
+            ownerId: uid,
+            metaId: docId,
+            testId: safeTestId,
+            questionId: safeQuestionId,
             bookmarked: normalizedBookmarked,
             starRating: normalizedStarRating,
             mastered: Boolean(meta.mastered),
-            note: (meta.note ?? '').slice(0, 4000),
+            note: safeNote,
             ...optionalFields,
-            ...(!('syllabusPending' in optionalFields) ? { syllabusPending: deleteField() } : {}),
-            ...(!('reasonTag' in optionalFields) ? { reasonTag: deleteField() } : {}),
-            ...(!('remark' in optionalFields) ? { remark: deleteField() } : {}),
-            ...(!('srs' in optionalFields) ? { srs: deleteField() } : {}),
             updatedAtMs: sanitizeNonNegativeNumber(meta.updatedAt),
+            createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          },
-          { merge: true }
+          }),
+          `note ${meta.metaId}`
         );
-      } else {
-        await setDoc(ref, {
-          ownerId: uid,
-          metaId: docId,
-          testId: meta.testId.slice(0, 128),
-          questionId: meta.questionId.slice(0, 128),
-          bookmarked: normalizedBookmarked,
-          starRating: normalizedStarRating,
-          mastered: Boolean(meta.mastered),
-          note: (meta.note ?? '').slice(0, 4000),
-          ...optionalFields,
-          updatedAtMs: sanitizeNonNegativeNumber(meta.updatedAt),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
       }
+      consecutivePermissionDenied = 0;
       mistakeMetaSynced += 1;
     } catch (error) {
       handleDocWriteError(error, path, `Note "${meta.metaId}"`, !existingMetaIds.has(docId));
@@ -1199,7 +1349,8 @@ export async function pushLocalBackupToCloud(params: {
   for (const analysis of analyses) {
     const docId = toSafeDocId(analysis.analysisId);
     const cleanPayload = stripUndefinedDeep(analysis);
-    const safeTitle = (analysis.title || 'Untitled Analysis').slice(0, 240);
+    const safeTitle = clampUtf8String((analysis.title || 'Untitled Analysis').trim() || 'Untitled Analysis', 240).trim() || 'Untitled Analysis';
+    const safeAttemptId = clampUtf8String(analysis.attemptId || 'unknown', 160) || 'unknown';
     const ok = await writeChunkableUserRecord({
       col: 'analyses',
       bucket: 'analyses',
@@ -1209,7 +1360,7 @@ export async function pushLocalBackupToCloud(params: {
       exists: existingAnalysisIds.has(docId),
       cachedStates: analysisInfo.states,
       metadata: {
-        attemptId: (analysis.attemptId || 'unknown').slice(0, 160),
+        attemptId: safeAttemptId,
         title: safeTitle,
         importedAt: sanitizeNonNegativeNumber(analysis.importedAt),
       },
@@ -1224,7 +1375,7 @@ export async function pushLocalBackupToCloud(params: {
   for (const off of offlineAnalyses) {
     const docId = toSafeDocId(off.id);
     const cleanPayload = stripUndefinedDeep(off);
-    const safeTitle = (off.title || 'Untitled Offline Test').slice(0, 240);
+    const safeTitle = clampUtf8String((off.title || 'Untitled Offline Test').trim() || 'Untitled Offline Test', 240).trim() || 'Untitled Offline Test';
     const ok = await writeChunkableUserRecord({
       col: 'offlineAnalyses',
       bucket: 'offlineAnalyses',
@@ -1250,12 +1401,28 @@ export async function pushLocalBackupToCloud(params: {
     onProgress?.('Syncing custom folders...');
     for (const folder of customFolders) {
       const docId = toSafeDocId(folder.folderId);
-      const cleanName = folder.name.trim().slice(0, 80);
+      const cleanName = clampUtf8String(folder.name.trim(), 80).trim();
       if (!cleanName) {
         if (!existingFolderIds.has(docId)) skippedNewCounts.customFolders += 1;
         continue;
       }
-      const cleanItems = stripUndefinedDeep(folder.items.slice(0, MAX_CUSTOM_FOLDER_ITEMS));
+      const rawItems = Array.isArray(folder.items) ? folder.items : [];
+      const sanitizedItems: CustomFolderItem[] = [];
+      const seenMetaIds = new Set<string>();
+      for (const entry of rawItems) {
+        const cleanItem = sanitizeCustomFolderItem(entry);
+        if (cleanItem && !seenMetaIds.has(cleanItem.metaId)) {
+          seenMetaIds.add(cleanItem.metaId);
+          sanitizedItems.push(cleanItem);
+          if (sanitizedItems.length >= MAX_CUSTOM_FOLDER_ITEMS) break;
+        }
+      }
+      if (sanitizedItems.length < rawItems.length) {
+        console.warn(
+          `Sanitized custom folder "${cleanName}": dropped ${rawItems.length - sanitizedItems.length} invalid/duplicate legacy item(s).`
+        );
+      }
+      const cleanItems = stripUndefinedDeep(sanitizedItems);
       const ok = await writeChunkableUserRecord({
         col: 'customFolders',
         bucket: 'customFolders',
@@ -1282,9 +1449,12 @@ export async function pushLocalBackupToCloud(params: {
   const profilePath = `users/${uid}`;
   try {
     const profileRef = doc(db, 'users', uid);
-    const profileSnap = await getDoc(profileRef);
-    const resolvedDisplayName = (profile?.displayName ?? user.displayName ?? '').trim().slice(0, 120);
-    const resolvedEmail = (user.email ?? '').trim().slice(0, 200);
+    const profileSnap = await withReadTimeout(getDoc(profileRef), profilePath);
+    const resolvedDisplayName = clampUtf8String(
+      (profile?.displayName ?? user.displayName ?? '').trim(),
+      120
+    ).trim();
+    const resolvedEmail = clampUtf8String((user.email ?? '').trim(), 200).trim();
     const profileBase: Record<string, unknown> = {
       ...(resolvedDisplayName ? { displayName: resolvedDisplayName } : {}),
       ...(profile?.username ? { username: toSafeUsername(profile.username) } : {}),
@@ -1324,14 +1494,17 @@ export async function pushLocalBackupToCloud(params: {
         ...profileBase,
         ...buildAtomicPrefsDotPatch(profile?.preferences, profile?.deletedRecords),
       };
-      await updateDoc(profileRef, atomicPatch);
+      await withWriteTimeout(updateDoc(profileRef, atomicPatch), 'cloud profile');
     } else {
-      await setDoc(profileRef, {
-        ownerId: uid,
-        ...profileBase,
-        ...(compactedPrefs ? { preferences: compactedPrefs } : {}),
-        createdAt: serverTimestamp(),
-      });
+      await withWriteTimeout(
+        setDoc(profileRef, {
+          ownerId: uid,
+          ...profileBase,
+          ...(compactedPrefs ? { preferences: compactedPrefs } : {}),
+          createdAt: serverTimestamp(),
+        }),
+        'cloud profile'
+      );
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, profilePath);
@@ -1350,7 +1523,10 @@ export async function pushLocalBackupToCloud(params: {
   };
 }
 
-export async function pullCloudBackupRecords(userId: string): Promise<CloudPullResult> {
+export async function pullCloudBackupRecords(
+  userId: string,
+  onProgress?: (label: string) => void
+): Promise<CloudPullResult> {
   const papersPath = `users/${userId}/papers`;
   const attemptsPath = `users/${userId}/attempts`;
   const metaPath = `users/${userId}/mistakeMeta`;
@@ -1359,6 +1535,7 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
   const foldersPath = `users/${userId}/customFolders`;
 
   try {
+    onProgress?.('Fetching cloud backup...');
     let foldersUnavailable = false;
     const [papersDocs, attemptsDocs, metaDocs, analysesDocs, offlineDocs, folderDocs] =
       await Promise.all([
@@ -1416,7 +1593,10 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
       try {
         const chunkCol = collection(db, 'users', userId, col, docId, 'chunks');
         // Filter by ownerId without orderBy to avoid requiring a composite index; sort client-side.
-        const snap = await getDocs(query(chunkCol, where('ownerId', '==', userId)));
+        const snap = await withReadTimeout(
+          getDocs(query(chunkCol, where('ownerId', '==', userId))),
+          `users/${userId}/${col}/${docId}/chunks`
+        );
         const records: ChunkRecord[] = [];
         for (const chunkDoc of snap.docs) {
           const chunkData = chunkDoc.data();
@@ -1589,31 +1769,37 @@ export async function pullCloudBackupRecords(userId: string): Promise<CloudPullR
 export async function deleteCloudPaper(userId: string, testId: string): Promise<void> {
   const docId = toSafeDocId(testId);
   await deleteSubcollectionChunks(userId, 'papers', docId);
-  await deleteDoc(doc(db, 'users', userId, 'papers', docId));
+  await withWriteTimeout(deleteDoc(doc(db, 'users', userId, 'papers', docId)), `paper ${docId}`);
 }
 
 export async function deleteCloudAttempt(userId: string, attemptId: string): Promise<void> {
   const docId = toSafeDocId(attemptId);
   await deleteSubcollectionChunks(userId, 'attempts', docId);
-  await deleteDoc(doc(db, 'users', userId, 'attempts', docId));
+  await withWriteTimeout(deleteDoc(doc(db, 'users', userId, 'attempts', docId)), `attempt ${docId}`);
 }
 
 export async function deleteCloudAnalysis(userId: string, analysisId: string): Promise<void> {
   const docId = toSafeDocId(analysisId);
   await deleteSubcollectionChunks(userId, 'analyses', docId);
-  await deleteDoc(doc(db, 'users', userId, 'analyses', docId));
+  await withWriteTimeout(deleteDoc(doc(db, 'users', userId, 'analyses', docId)), `analysis ${docId}`);
 }
 
 export async function deleteCloudOfflineAnalysis(userId: string, id: string): Promise<void> {
   const docId = toSafeDocId(id);
   await deleteSubcollectionChunks(userId, 'offlineAnalyses', docId);
-  await deleteDoc(doc(db, 'users', userId, 'offlineAnalyses', docId));
+  await withWriteTimeout(
+    deleteDoc(doc(db, 'users', userId, 'offlineAnalyses', docId)),
+    `offline analysis ${docId}`
+  );
 }
 
 export async function deleteCloudCustomFolder(userId: string, folderId: string): Promise<void> {
   const docId = toSafeDocId(folderId);
   await deleteSubcollectionChunks(userId, 'customFolders', docId);
-  await deleteDoc(doc(db, 'users', userId, 'customFolders', docId));
+  await withWriteTimeout(
+    deleteDoc(doc(db, 'users', userId, 'customFolders', docId)),
+    `custom folder ${docId}`
+  );
 }
 
 // ─── Live Public PYQs Catalog (Firestore) ────────────────────────────────────
@@ -1626,7 +1812,7 @@ export async function fetchPublicPyqs(): Promise<PyqCatalogEntry[]> {
       orderBy('year', 'desc'),
       limit(100)
     );
-    const snap = await getDocs(q);
+    const snap = await withReadTimeout(getDocs(q), path);
     const items: PyqCatalogEntry[] = [];
     for (const docSnap of snap.docs) {
       const data = docSnap.data();
@@ -1685,7 +1871,7 @@ export async function publishPublicPyq(params: {
   const cleanPaper = stripUndefinedDeep({
     ...paper,
     testId: paper.testId || pyqId,
-    title: title.trim().slice(0, 200),
+    title: clampUtf8String(title.trim(), 200).trim(),
     examType: `PYQ ${year}`,
   });
 
@@ -1697,27 +1883,30 @@ export async function publishPublicPyq(params: {
 
   const questionCount = Math.max(1, cleanPaper.questions.length);
   const durationMinutes = Math.max(0, Math.min(600, Math.round(cleanPaper.durationMinutes ?? 0)));
-  const markingLabel = formatMarkingLabelFromPaper(cleanPaper).slice(0, 32);
-  const cleanShift = shiftLabel.trim().slice(0, 80);
-  const cleanTitle = title.trim().slice(0, 200);
-  const cleanBadge = (badge.trim() || 'OFFICIAL').toUpperCase().slice(0, 32);
+  const markingLabel = clampUtf8String(formatMarkingLabelFromPaper(cleanPaper), 32);
+  const cleanShift = clampUtf8String(shiftLabel.trim(), 80).trim();
+  const cleanTitle = clampUtf8String(title.trim(), 200).trim();
+  const cleanBadge = clampUtf8String((badge.trim() || 'OFFICIAL').toUpperCase(), 32).trim();
 
   const path = `public_pyqs/${pyqId}`;
   try {
-    await setDoc(doc(db, 'public_pyqs', pyqId), {
-      pyqId,
-      year: Math.max(2000, Math.min(2035, Math.round(year))),
-      shiftLabel: cleanShift,
-      title: cleanTitle,
-      badge: cleanBadge,
-      questionCount,
-      durationMinutes,
-      markingLabel,
-      paperJson: cleanPaper,
-      publishedBy: user.uid,
-      publishedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await withWriteTimeout(
+      setDoc(doc(db, 'public_pyqs', pyqId), {
+        pyqId,
+        year: Math.max(2000, Math.min(2035, Math.round(year))),
+        shiftLabel: cleanShift,
+        title: cleanTitle,
+        badge: cleanBadge,
+        questionCount,
+        durationMinutes,
+        markingLabel,
+        paperJson: cleanPaper,
+        publishedBy: user.uid,
+        publishedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      `PYQ "${cleanTitle}"`
+    );
 
     return {
       id: pyqId,
@@ -1750,7 +1939,7 @@ export async function fetchDeveloperNotifications(): Promise<DeveloperNotificati
   const path = 'developer_notifications';
   try {
     const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
-    const snap = await getDocs(q);
+    const snap = await withReadTimeout(getDocs(q), path);
     return snap.docs.map((docSnap) => {
       const data = docSnap.data();
       const createdMs = timestampToMs(data.createdAt) ?? Date.now();
@@ -1781,19 +1970,22 @@ export async function publishDeveloperNotification(params: {
 }): Promise<DeveloperNotification> {
   const { user, badge, title, body } = params;
   const notifId = toSafeDocId(`notif-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
-  const cleanTitle = title.trim().slice(0, 160);
-  const cleanBody = body.trim().slice(0, 2000);
+  const cleanTitle = clampUtf8String(title.trim(), 160).trim();
+  const cleanBody = clampUtf8String(body.trim(), 2000).trim();
   const path = `developer_notifications/${notifId}`;
   try {
-    await setDoc(doc(db, 'developer_notifications', notifId), {
-      notifId,
-      badge,
-      title: cleanTitle,
-      body: cleanBody,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await withWriteTimeout(
+      setDoc(doc(db, 'developer_notifications', notifId), {
+        notifId,
+        badge,
+        title: cleanTitle,
+        body: cleanBody,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      `notification "${cleanTitle}"`
+    );
     const now = Date.now();
     return {
       id: notifId,
@@ -1829,7 +2021,7 @@ export async function fetchUserRequests(params: {
     const q = isAdmin
       ? query(collection(db, path), orderBy('createdAt', 'desc'), limit(100))
       : query(collection(db, path), where('requesterUid', '==', user.uid), limit(50));
-    const snap = await getDocs(q);
+    const snap = await withReadTimeout(getDocs(q), path);
     const items: UserRequestItem[] = snap.docs.map((docSnap) => {
       const data = docSnap.data();
       const createdAtMs = timestampToMs(data.createdAt) ?? Date.now();
@@ -1883,11 +2075,13 @@ export async function submitUserRequest(params: {
   const requestId = toSafeDocId(
     `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   );
-  const cleanTitle = title.trim().slice(0, 160);
-  const cleanDetails = details.trim().slice(0, 2000);
-  const cleanMeta = examMeta?.trim().slice(0, 120) || '';
-  const cleanName = (displayName?.trim() || user.displayName?.trim() || 'Student').slice(0, 120);
-  const cleanEmail = (user.email ?? '').trim().slice(0, 200);
+  const cleanTitle = clampUtf8String(title.trim(), 160).trim();
+  const cleanDetails = clampUtf8String(details.trim(), 2000).trim();
+  const cleanMeta = clampUtf8String(examMeta?.trim() ?? '', 120).trim();
+  const cleanName =
+    clampUtf8String(displayName?.trim() || user.displayName?.trim() || 'Student', 120).trim() ||
+    'Student';
+  const cleanEmail = clampUtf8String((user.email ?? '').trim(), 200).trim();
 
   if (!cleanTitle || !cleanDetails) {
     throw new Error('Please enter both a title and details for your request.');
@@ -1909,7 +2103,7 @@ export async function submitUserRequest(params: {
 
   const path = `user_requests/${requestId}`;
   try {
-    await setDoc(doc(db, 'user_requests', requestId), payload);
+    await withWriteTimeout(setDoc(doc(db, 'user_requests', requestId), payload), `request "${cleanTitle}"`);
     const now = Date.now();
     return {
       id: requestId,
@@ -1937,17 +2131,20 @@ export async function updateUserRequestStatus(params: {
 }): Promise<void> {
   const { requestId, status, adminNote } = params;
   const path = `user_requests/${requestId}`;
-  const cleanNote = adminNote?.trim().slice(0, 500) ?? '';
+  const cleanNote = clampUtf8String(adminNote?.trim() ?? '', 500).trim();
   try {
     const ref = doc(db, 'user_requests', requestId);
-    await setDoc(
-      ref,
-      {
-        status,
-        ...(cleanNote ? { adminNote: cleanNote } : { adminNote: '' }),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
+    await withWriteTimeout(
+      setDoc(
+        ref,
+        {
+          status,
+          ...(cleanNote ? { adminNote: cleanNote } : { adminNote: '' }),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ),
+      `request ${requestId}`
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1977,7 +2174,7 @@ export async function fetchPublicPapers(options?: {
     const q = includeHidden
       ? query(collection(db, path), orderBy('publishedAt', 'desc'), limit(150))
       : query(collection(db, path), where('isHidden', '==', false), limit(150));
-    const snap = await getDocs(q);
+    const snap = await withReadTimeout(getDocs(q), path);
     const entries: PublicPaperEntry[] = [];
     for (const docSnap of snap.docs) {
       const data = docSnap.data();
@@ -2050,7 +2247,10 @@ export async function fetchPublicPapers(options?: {
 export async function loadFullPublicPaper(entry: PublicPaperEntry): Promise<TestPaper> {
   if (entry.paper) return entry.paper;
   if (!entry.isChunked) {
-    const snap = await getDoc(doc(db, 'public_papers', entry.id));
+    const snap = await withReadTimeout(
+      getDoc(doc(db, 'public_papers', entry.id)),
+      `public_papers/${entry.id}`
+    );
     if (!snap.exists()) {
       throw new Error('This published paper is no longer available.');
     }
@@ -2066,7 +2266,7 @@ export async function loadFullPublicPaper(entry: PublicPaperEntry): Promise<Test
 
   const chunkCol = collection(db, 'public_papers', entry.id, 'chunks');
   const q = query(chunkCol, orderBy('index', 'asc'));
-  const snap = await getDocs(q);
+  const snap = await withReadTimeout(getDocs(q), `public_papers/${entry.id}/chunks`);
   if (snap.empty) {
     throw new Error('Paper chunks could not be found in Firestore.');
   }
@@ -2088,24 +2288,6 @@ export async function loadFullPublicPaper(entry: PublicPaperEntry): Promise<Test
     ...validateAndNormalizePaper(parsed),
     importedAt: entry.publishedAtMs,
   };
-}
-
-const PUBLISH_TIMEOUT_MS = 25_000;
-
-function withWriteTimeout<T>(promise: Promise<T>, label: string, timeoutMs = PUBLISH_TIMEOUT_MS): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error(
-        `Write timed out after ${Math.round(timeoutMs / 1000)}s while saving ${label}. Check connection or Firestore rules.`
-      ) as Error & { code?: string };
-      err.code = 'deadline-exceeded';
-      reject(err);
-    }, timeoutMs);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
-  });
 }
 
 function enrichFirestoreErrorMessage(error: unknown): Error {
@@ -2140,11 +2322,12 @@ export async function publishPublicPaper(params: {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
   const paperId = toSafeDocId(`pub-${slugBase || 'paper'}-${Date.now().toString(36)}`);
-  const cleanTitle = title.trim().slice(0, 200);
-  const cleanShift = shiftLabel.trim().slice(0, 80);
-  const cleanBadge = (badge.trim() || (category === 'pyq' ? 'OFFICIAL' : 'PUBLIC MOCK'))
-    .toUpperCase()
-    .slice(0, 32);
+  const cleanTitle = clampUtf8String(title.trim(), 200).trim();
+  const cleanShift = clampUtf8String(shiftLabel.trim(), 80).trim();
+  const cleanBadge = clampUtf8String(
+    (badge.trim() || (category === 'pyq' ? 'OFFICIAL' : 'PUBLIC MOCK')).toUpperCase(),
+    32
+  ).trim();
   const cleanPaper = stripUndefinedDeep({
     ...paper,
     testId: paper.testId || paperId,
@@ -2161,7 +2344,7 @@ export async function publishPublicPaper(params: {
   ).slice(0, 12);
   const questionCount = Math.max(1, cleanPaper.questions.length);
   const durationMinutes = Math.max(0, Math.min(600, Math.round(cleanPaper.durationMinutes ?? 0)));
-  const markingLabel = formatMarkingLabelFromPaper(cleanPaper).slice(0, 32);
+  const markingLabel = clampUtf8String(formatMarkingLabelFromPaper(cleanPaper), 32);
 
   const uploadedChunkIndices: number[] = [];
   const rollbackChunks = async () => {
@@ -2257,10 +2440,13 @@ export async function publishPublicPaper(params: {
 export async function setPublicPaperHidden(paperId: string, isHidden: boolean): Promise<void> {
   const path = `public_papers/${paperId}`;
   try {
-    await setDoc(
-      doc(db, 'public_papers', paperId),
-      { isHidden, updatedAt: serverTimestamp() },
-      { merge: true }
+    await withWriteTimeout(
+      setDoc(
+        doc(db, 'public_papers', paperId),
+        { isHidden, updatedAt: serverTimestamp() },
+        { merge: true }
+      ),
+      `public paper ${paperId}`
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

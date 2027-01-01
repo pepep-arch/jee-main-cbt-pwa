@@ -31,27 +31,27 @@ export const FONT_SCALE_META: Record<
 > = {
   sm: {
     label: '90%',
-    stemClass: 'text-[14px] sm:text-[15px] leading-relaxed',
-    optionClass: 'text-[13px] sm:text-[14px] leading-relaxed',
-    passageClass: 'text-[13px] leading-relaxed',
+    stemClass: 'text-[14px] xl:text-[14.5px] leading-[1.55]',
+    optionClass: 'text-[13px] xl:text-[13.5px] leading-[1.5]',
+    passageClass: 'text-[13px] leading-[1.55]',
   },
   md: {
     label: '100%',
-    stemClass: 'text-base sm:text-[17px] leading-relaxed',
-    optionClass: 'text-sm sm:text-base leading-relaxed',
-    passageClass: 'text-sm leading-relaxed',
+    stemClass: 'text-[15.5px] md:text-[15px] xl:text-[16px] leading-[1.55] xl:leading-relaxed',
+    optionClass: 'text-[14.5px] md:text-[14px] xl:text-[15px] leading-[1.5] xl:leading-[1.55]',
+    passageClass: 'text-[13.5px] xl:text-[14px] leading-[1.55]',
   },
   lg: {
     label: '115%',
-    stemClass: 'text-[18px] sm:text-[19px] leading-relaxed',
-    optionClass: 'text-[16px] sm:text-[17px] leading-relaxed',
-    passageClass: 'text-[15px] sm:text-[16px] leading-relaxed',
+    stemClass: 'text-[17px] md:text-[17.5px] xl:text-[18.5px] leading-[1.55]',
+    optionClass: 'text-[15.5px] md:text-[16px] xl:text-[16.5px] leading-[1.55]',
+    passageClass: 'text-[15px] xl:text-[15.5px] leading-[1.55]',
   },
   xl: {
     label: '130%',
-    stemClass: 'text-[20px] sm:text-[22px] leading-relaxed',
-    optionClass: 'text-[17px] sm:text-[19px] leading-relaxed',
-    passageClass: 'text-[17px] leading-relaxed',
+    stemClass: 'text-[19px] md:text-[20px] xl:text-[21px] leading-[1.55]',
+    optionClass: 'text-[17px] md:text-[17.5px] xl:text-[18.5px] leading-[1.55]',
+    passageClass: 'text-[16.5px] xl:text-[17px] leading-[1.55]',
   },
 };
 

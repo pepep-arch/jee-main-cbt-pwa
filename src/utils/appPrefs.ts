@@ -249,7 +249,7 @@ export interface DeletedRecordTombstones {
 
 const TOMBSTONES_STORAGE_KEY = 'jee_cbt_deleted_tombstones_v1';
 const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-const MAX_TOMBSTONES_SAFETY_CAP = 2000;
+const MAX_TOMBSTONES_SAFETY_CAP = 400;
 
 function getTombstonesStorageKey(uid?: string | null): string {
   const clean = typeof uid === 'string' ? uid.trim() : '';

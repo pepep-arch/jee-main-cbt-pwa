@@ -66,7 +66,7 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
   ];
 
   return (
-    <div className="mt-4 max-w-xs space-y-3">
+    <div className="mt-3.5 w-full max-w-xs space-y-2.5 sm:max-w-md sm:space-y-3">
       <div>
         <label
           htmlFor="numerical-answer-input"
@@ -81,13 +81,13 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
           value={value}
           onChange={(e) => onChange(sanitizeNumericInput(e.target.value))}
           placeholder="Enter numerical value"
-          className="mt-1.5 w-full rounded-lg border-2 border-slate-300 bg-white px-4 py-3 font-mono text-lg font-semibold text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#1E3A8A] focus:outline-none"
+          className="mt-1.5 w-full rounded-lg border-2 border-slate-300 bg-white px-3.5 py-2.5 font-mono text-base font-semibold text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#1E3A8A] focus:outline-none sm:px-4 sm:text-lg"
         />
       </div>
 
       {/* Official NTA Virtual Numeric Keypad */}
       <div
-        className="rounded-xl border border-slate-200 bg-slate-100/90 p-3"
+        className="rounded-xl border border-slate-200 bg-slate-100/90 p-2.5 sm:p-3"
         role="group"
         aria-label="NTA Virtual Numeric Keypad"
       >
@@ -95,7 +95,7 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
           <button
             type="button"
             onClick={handleBackspace}
-            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 active:scale-[0.98]"
+            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 active:scale-[0.98] sm:h-10"
           >
             <Delete className="h-4 w-4" />
             Backspace
@@ -103,7 +103,7 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
           <button
             type="button"
             onClick={handleClear}
-            className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#DC2626] shadow-2xs transition-colors hover:bg-red-50 active:scale-[0.98]"
+            className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#DC2626] shadow-2xs transition-colors hover:bg-red-50 active:scale-[0.98] sm:h-10"
           >
             Clear
           </button>
@@ -116,7 +116,7 @@ export const NumericKeypad: React.FC<NumericKeypadProps> = ({ value, onChange })
               type="button"
               onClick={() => appendChar(key)}
               aria-label={key === '-' ? 'Negative sign' : key === '.' ? 'Decimal point' : `Digit ${key}`}
-              className="flex h-12 items-center justify-center rounded-lg border border-slate-300 bg-white font-mono text-base font-bold text-slate-900 shadow-2xs transition-colors hover:bg-blue-50 hover:border-blue-300 active:scale-[0.97]"
+              className="flex h-12 items-center justify-center rounded-lg border border-slate-300 bg-white font-mono text-base font-bold text-slate-900 shadow-2xs transition-colors hover:bg-blue-50 hover:border-blue-300 active:scale-[0.97] sm:h-10 sm:text-[15px]"
             >
               {key}
             </button>

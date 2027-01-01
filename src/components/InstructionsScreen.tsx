@@ -377,7 +377,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
     <div className="min-h-[100dvh] bg-[#F4F6F8] pb-[calc(3rem+env(safe-area-inset-bottom))]">
       {/* Top Institutional Header */}
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[var(--bg-obsidian)] pt-[var(--safe-top)] text-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:max-w-5xl">
           <div className="flex min-w-0 items-center gap-3">
             <img
               src="/icon.svg"
@@ -385,7 +385,7 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
               className="h-8 w-8 rounded-lg object-cover shrink-0 ring-1 ring-white/20"
             />
             <div className="min-w-0">
-              <h1 className="truncate text-base font-bold sm:text-lg">
+              <h1 className="truncate text-base font-bold sm:text-[17px]">
                 {paper.examType
                   ? `Test Instructions — ${paper.examType}`
                   : 'General Test Instructions'}
@@ -399,9 +399,9 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 pt-6 sm:px-6">
+      <main className="mx-auto max-w-4xl space-y-4 px-4 pt-4 sm:space-y-5 sm:px-6 sm:pt-5 lg:max-w-5xl">
         {/* 1. Paper Structure & Marking Scheme Table */}
-        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-bold text-slate-900">
               1. Paper Structure &amp; Marking Scheme
@@ -834,152 +834,155 @@ export const InstructionsScreen: React.FC<InstructionsScreenProps> = ({
             </div>
           )}
 
-          {/* Optional On-Screen Basic Calculator Toggle (Default OFF) */}
-          <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <Calculator className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+          {/* Optional Exam Toggles — 2-column grid on tablets/desktops, single-column on phones */}
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {/* Optional On-Screen Basic Calculator Toggle (Default OFF) */}
+            <div className="flex h-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4">
+              <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
+                <Calculator className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p id="calc-toggle-label" className="text-sm font-bold text-slate-900">
+                    Allow On-Screen Calculator
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Default off. Shows a compact basic calculator (+, -, ×, ÷, %) in the exam header during your test.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={allowCalculator}
+                aria-labelledby="calc-toggle-label"
+                onClick={() => setAllowCalculator((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  allowCalculator
+                    ? 'border-[#1E3A8A] bg-[#1E3A8A]'
+                    : 'border-slate-300 bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    allowCalculator ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Optional Rough Scratchpad Toggle (Default OFF) */}
+            <div className="flex h-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4">
+              <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
+                <PenTool className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p id="scratchpad-toggle-label" className="text-sm font-bold text-slate-900">
+                    Allow Rough Scratchpad
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Optional. Opens a per-question drawing canvas in the exam header for rough calculations.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={allowScratchpad}
+                aria-labelledby="scratchpad-toggle-label"
+                onClick={() => setAllowScratchpad((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  allowScratchpad
+                    ? 'border-[#1E3A8A] bg-[#1E3A8A]'
+                    : 'border-slate-300 bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    allowScratchpad ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Soft Per-Question Pacing Alert Toggle (Default ON for practice) */}
+            <div
+              className={`flex h-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 transition-opacity sm:p-4 ${
+                strictChoice === 'yes' ? 'opacity-55' : ''
+              }`}
+            >
+              <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
+                <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p id="pacing-toggle-label" className="text-sm font-bold text-slate-900">
+                    Soft Pacing Alert (Practice)
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {strictChoice === 'yes'
+                      ? 'Disabled automatically while Strict Mode is selected.'
+                      : 'Shows a gentle subject-aware time cue (1m 30s Chem, 2m 30s Phy, 3m 30s Math). Automatically disabled in Strict Mode.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                disabled={strictChoice === 'yes'}
+                aria-checked={strictChoice === 'yes' ? false : softPacingAlert}
+                aria-labelledby="pacing-toggle-label"
+                onClick={() => setSoftPacingAlert((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  strictChoice === 'yes'
+                    ? 'cursor-not-allowed border-slate-300 bg-slate-300'
+                    : softPacingAlert
+                      ? 'cursor-pointer border-[#1E3A8A] bg-[#1E3A8A]'
+                      : 'cursor-pointer border-slate-300 bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    strictChoice !== 'yes' && softPacingAlert ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Include in Overall & Topic-wise Analysis Toggle (Default ON) */}
+            <div className="flex h-full items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] p-3.5 sm:p-4">
               <div className="min-w-0">
-                <p id="calc-toggle-label" className="text-sm font-bold text-slate-900">
-                  Allow On-Screen Calculator
+                <p id="analysis-toggle-label" className="text-sm font-bold text-[#0F172A]">
+                  Include in Overall &amp; Topic-wise Analysis
                 </p>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Default off. Shows a compact basic calculator (+, -, ×, ÷, %) in the exam header during your test.
+                <p className="mt-0.5 text-xs text-[#475569]">
+                  {isPartialSubjectAttempt
+                    ? 'Partial-subject mode: automatically excluded from Overall 300-mark stats; included in Subject-wise, Topic-wise, Syllabus & Mistake Notebook analytics when ON.'
+                    : "Turn off for casual practice or demo runs so this attempt doesn't affect your stats or charts."}
                 </p>
               </div>
-            </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowCalculator}
-              aria-labelledby="calc-toggle-label"
-              onClick={() => setAllowCalculator((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                allowCalculator
-                  ? 'border-[#1E3A8A] bg-[#1E3A8A]'
-                  : 'border-slate-300 bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  allowCalculator ? 'translate-x-6' : 'translate-x-1'
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeInAnalysis}
+                aria-labelledby="analysis-toggle-label"
+                onClick={() => setIncludeInAnalysis((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  includeInAnalysis
+                    ? 'border-[#2563EB] bg-[#2563EB]'
+                    : 'border-slate-300 bg-slate-300'
                 }`}
-              />
-            </button>
-          </div>
-
-          {/* Optional Rough Scratchpad Toggle (Default OFF) */}
-          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <PenTool className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
-              <div className="min-w-0">
-                <p id="scratchpad-toggle-label" className="text-sm font-bold text-slate-900">
-                  Allow Rough Scratchpad
-                </p>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Optional. Opens a per-question drawing canvas in the exam header for rough calculations.
-                </p>
-              </div>
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    includeInAnalysis ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
             </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowScratchpad}
-              aria-labelledby="scratchpad-toggle-label"
-              onClick={() => setAllowScratchpad((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                allowScratchpad
-                  ? 'border-[#1E3A8A] bg-[#1E3A8A]'
-                  : 'border-slate-300 bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  allowScratchpad ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Soft Per-Question Pacing Alert Toggle (Default ON for practice) */}
-          <div
-            className={`mt-3 flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 transition-opacity ${
-              strictChoice === 'yes' ? 'opacity-55' : ''
-            }`}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-[#1E3A8A]" aria-hidden="true" />
-              <div className="min-w-0">
-                <p id="pacing-toggle-label" className="text-sm font-bold text-slate-900">
-                  Soft Pacing Alert (Practice)
-                </p>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  {strictChoice === 'yes'
-                    ? 'Disabled automatically while Strict Mode is selected.'
-                    : 'Shows a gentle subject-aware time cue (1m 30s Chem, 2m 30s Phy, 3m 30s Math). Automatically disabled in Strict Mode.'}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              role="switch"
-              disabled={strictChoice === 'yes'}
-              aria-checked={strictChoice === 'yes' ? false : softPacingAlert}
-              aria-labelledby="pacing-toggle-label"
-              onClick={() => setSoftPacingAlert((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                strictChoice === 'yes'
-                  ? 'cursor-not-allowed border-slate-300 bg-slate-300'
-                  : softPacingAlert
-                    ? 'cursor-pointer border-[#1E3A8A] bg-[#1E3A8A]'
-                    : 'cursor-pointer border-slate-300 bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  strictChoice !== 'yes' && softPacingAlert ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Include in Overall & Topic-wise Analysis Toggle (Default ON) */}
-          <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-[#BFDBFE] bg-[#F2F7FF] p-4">
-            <div className="min-w-0">
-              <p id="analysis-toggle-label" className="text-sm font-bold text-[#0F172A]">
-                Include in Overall &amp; Topic-wise Analysis
-              </p>
-              <p className="mt-0.5 text-xs text-[#475569]">
-                {isPartialSubjectAttempt
-                  ? 'Partial-subject mode: automatically excluded from Overall 300-mark stats; included in Subject-wise, Topic-wise, Syllabus & Mistake Notebook analytics when ON.'
-                  : "Turn off for casual practice or demo runs so this attempt doesn't affect your stats or charts."}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={includeInAnalysis}
-              aria-labelledby="analysis-toggle-label"
-              onClick={() => setIncludeInAnalysis((v) => !v)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                includeInAnalysis
-                  ? 'border-[#2563EB] bg-[#2563EB]'
-                  : 'border-slate-300 bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                  includeInAnalysis ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
           </div>
         </section>
 
         {/* 3. Question Palette Symbols Legend */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <h2 className="text-base font-bold text-slate-900">
             3. Question Palette Symbols
           </h2>

@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
+  LayoutGrid,
   MessageSquare,
   Tag,
   Trophy,
@@ -35,6 +37,7 @@ import { markdownToSafeHtml } from '../utils/studyNotes';
 import { AddToFolderSheet } from './AddToFolderSheet';
 import { FolderIconButton, LongPressQuestionCard } from './FolderCardWrapper';
 import { MathContent } from './MathContent';
+import type { SolutionFilter } from './SolutionInterface';
 import { StarRatingPicker } from './StarRatingPicker';
 
 interface OfflineAttemptReviewProps {
@@ -45,6 +48,7 @@ interface OfflineAttemptReviewProps {
   onCreateCustomFolder?: (params: { name: string; color: FolderColorKey }) => Promise<CustomFolder>;
   onSaveQuestionToFolders?: (item: CustomFolderItem, selectedFolderIds: string[]) => Promise<void>;
   onBackToDashboard: () => void;
+  onOpenSolutionViewer?: (initialQuestionIndex?: number, initialFilter?: SolutionFilter) => void;
 }
 
 const CANONICAL_SUBJECT_ORDER = ['Physics', 'Chemistry', 'Mathematics'];
@@ -76,6 +80,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
   onCreateCustomFolder,
   onSaveQuestionToFolders,
   onBackToDashboard,
+  onOpenSolutionViewer,
 }) => {
   const [subjectFilter, setSubjectFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'starred' | QuestionResultStatus>('All');
@@ -90,6 +95,15 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
   const folderCounts = useMemo(() => buildFolderCountByMetaId(customFolders), [customFolders]);
 
   const questions = useMemo(() => offline.questions ?? [], [offline.questions]);
+
+  const questionIndexByMetaId = useMemo(() => {
+    const map = new Map<string, number>();
+    questions.forEach((oq, idx) => {
+      const testId = oq.testId?.trim() || offline.id;
+      map.set(buildMistakeMetaId(testId, oq.questionId), idx);
+    });
+    return map;
+  }, [questions, offline.id]);
 
   const mistakeMetaMap = useMemo(() => {
     const map = new Map<string, MistakeMeta>();
@@ -294,6 +308,18 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                   {scorePercent}%
                 </span>
               </div>
+              {onOpenSolutionViewer && questions.length > 0 && (
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    onClick={() => onOpenSolutionViewer(0)}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#4F46E5] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#4338CA] whitespace-nowrap"
+                  >
+                    <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    View Solutions in Test UI
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap">
@@ -447,29 +473,49 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                 </p>
               </div>
               {questions.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const allIds = filteredQuestions.map(
-                      (q, idx) => `${q.questionId}-${q.qNo ?? idx}`
-                    );
-                    const allOpen =
-                      allIds.length > 0 && allIds.every((id) => expandedSolutionIds.has(id));
-                    if (allOpen) {
-                      setExpandedSolutionIds(new Set());
-                    } else {
-                      setExpandedSolutionIds(new Set(allIds));
-                    }
-                  }}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:self-auto"
-                >
-                  {filteredQuestions.length > 0 &&
-                  filteredQuestions.every((q, idx) =>
-                    expandedSolutionIds.has(`${q.questionId}-${q.qNo ?? idx}`)
-                  )
-                    ? 'Collapse Solutions'
-                    : 'Expand Solutions'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  {onOpenSolutionViewer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mappedFilter: SolutionFilter =
+                          statusFilter === 'All' ? 'all' : statusFilter;
+                        const firstFilteredIdx =
+                          filteredQuestions.length > 0
+                            ? (questionIndexByMetaId.get(getQuestionMetaId(filteredQuestions[0])) ?? 0)
+                            : 0;
+                        onOpenSolutionViewer(firstFilteredIdx, mappedFilter);
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#4F46E5] transition-colors hover:bg-indigo-100 whitespace-nowrap"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      View Solutions in Test UI
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allIds = filteredQuestions.map(
+                        (q) => getQuestionMetaId(q)
+                      );
+                      const allOpen =
+                        allIds.length > 0 && allIds.every((id) => expandedSolutionIds.has(id));
+                      if (allOpen) {
+                        setExpandedSolutionIds(new Set());
+                      } else {
+                        setExpandedSolutionIds(new Set(allIds));
+                      }
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                  >
+                    {filteredQuestions.length > 0 &&
+                    filteredQuestions.every((q) =>
+                      expandedSolutionIds.has(getQuestionMetaId(q))
+                    )
+                      ? 'Collapse Solutions'
+                      : 'Expand Solutions'}
+                  </button>
+                </div>
               )}
             </div>
 
@@ -676,6 +722,19 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
                           </span>
                         </div>
 
+                        {onOpenSolutionViewer && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenSolutionViewer(questionIndexByMetaId.get(metaId) ?? 0)
+                            }
+                            aria-label={`Open Question ${qNo} in Solution Test UI`}
+                            title="Open in Solution Test UI"
+                            className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-md border border-indigo-200 bg-[#EEF2FF] text-[#4F46E5] transition-colors hover:bg-indigo-100"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                         {openFolderSheet && (
                           <FolderIconButton
                             folderCount={savedFolderCount}
@@ -706,7 +765,7 @@ export const OfflineAttemptReview: React.FC<OfflineAttemptReviewProps> = ({
 
                     {/* Options */}
                     {Array.isArray(oq.options) && oq.options.length > 0 && (
-                      <div className="mt-3.5 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="mt-3.5 grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
                         {oq.options.map((opt) => {
                           const optId = opt.id || opt.key;
                           const isKey = correctSet.has(optId.toUpperCase());

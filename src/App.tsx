@@ -93,8 +93,10 @@ import {
   signInWithGoogleForBackup,
   signOutFromBackup,
   signUpWithEmailPassword,
+  SYNC_WRITE_TIMEOUT_MS,
   submitUserRequest,
   updateUserRequestStatus,
+  withTimeout,
 } from './utils/cloudSync';
 import { friendlyFirestoreError } from './utils/firestoreErrors';
 import { isAdminEmail } from './utils/adminConfig';
@@ -141,6 +143,7 @@ import { SAMPLE_TEST_01_RAW, createSeedData } from './data/sampleTest';
 import { Dashboard } from './components/Dashboard';
 import type { LaunchTimerConfig } from './components/InstructionsScreen';
 import type { ImportActionResult } from './components/ImportFilesModal';
+import type { SolutionFilter } from './components/SolutionInterface';
 import { JeeLogoMark } from './components/AppBrand';
 import { consumeOverlayPopstate } from './utils/historyNav';
 import { pwaUpdateController } from './utils/pwaUpdate';
@@ -156,6 +159,9 @@ const AttemptReview = lazy(() =>
 );
 const OfflineAttemptReview = lazy(() =>
   import('./components/OfflineAttemptReview').then((m) => ({ default: m.OfflineAttemptReview }))
+);
+const SolutionInterface = lazy(() =>
+  import('./components/SolutionInterface').then((m) => ({ default: m.SolutionInterface }))
 );
 const BugReportModal = lazy(() =>
   import('./components/BugReportModal').then((m) => ({ default: m.BugReportModal }))
@@ -179,7 +185,21 @@ type AppView =
   | { name: 'instructions'; paper: TestPaper }
   | { name: 'exam'; paper: TestPaper; session: InProgressExam }
   | { name: 'review'; attemptId: string }
-  | { name: 'offline_review'; offlineId: string };
+  | { name: 'offline_review'; offlineId: string }
+  | {
+      name: 'solution_viewer';
+      source: 'cbt';
+      attemptId: string;
+      initialQuestionIndex?: number;
+      initialFilter?: SolutionFilter;
+    }
+  | {
+      name: 'solution_viewer';
+      source: 'offline';
+      offlineId: string;
+      initialQuestionIndex?: number;
+      initialFilter?: SolutionFilter;
+    };
 
 import {
   DAILY_AUTO_BACKUP_FILENAME,
@@ -417,15 +437,30 @@ export default function App() {
   }, [userPrefs.themeMode]);
 
   const syncHistory = useCallback(
-    (mode: 'push' | 'replace', nextView: AppView['name'], attemptId?: string) => {
+    (
+      mode: 'push' | 'replace',
+      nextView: AppView['name'],
+      attemptId?: string,
+      solutionSource?: 'cbt' | 'offline'
+    ) => {
       if (typeof window === 'undefined') return;
-      const state = attemptId
-        ? { jeeCbtView: nextView, attemptId }
-        : { jeeCbtView: nextView };
+      const state = {
+        jeeCbtView: nextView,
+        ...(attemptId ? { attemptId } : {}),
+        ...(solutionSource ? { solutionSource } : {}),
+      };
       try {
         if (mode === 'push') {
-          const cur = window.history.state as { jeeCbtView?: string; attemptId?: string } | null;
-          if (cur?.jeeCbtView === nextView && cur?.attemptId === attemptId) {
+          const cur = window.history.state as {
+            jeeCbtView?: string;
+            attemptId?: string;
+            solutionSource?: string;
+          } | null;
+          if (
+            cur?.jeeCbtView === nextView &&
+            cur?.attemptId === attemptId &&
+            cur?.solutionSource === solutionSource
+          ) {
             return;
           }
           window.history.pushState(state, '');
@@ -452,6 +487,21 @@ export default function App() {
       window.history.back();
     } else {
       setView({ name: 'dashboard' });
+      syncHistory('replace', 'dashboard');
+      window.scrollTo(0, 0);
+    }
+  }, [syncHistory]);
+
+  const navigateBackFromSolution = useCallback((parentView: AppView) => {
+    const cur =
+      typeof window !== 'undefined'
+        ? (window.history.state as { jeeCbtView?: string } | null)
+        : null;
+    if (cur?.jeeCbtView === 'solution_viewer') {
+      window.history.back();
+    } else {
+      viewRef.current = parentView;
+      setView(parentView);
       window.scrollTo(0, 0);
     }
   }, []);
@@ -479,6 +529,24 @@ export default function App() {
         typeof window !== 'undefined'
           ? (window.history.state as { jeeCbtView?: string } | null)
           : null;
+      if (currentView.name === 'solution_viewer') {
+        const nextView: AppView =
+          currentView.source === 'cbt'
+            ? { name: 'review', attemptId: currentView.attemptId }
+            : { name: 'offline_review', offlineId: currentView.offlineId };
+        viewRef.current = nextView;
+        setView(nextView);
+        window.scrollTo(0, 0);
+        if (!fromPopState && histState?.jeeCbtView === 'solution_viewer') {
+          try {
+            lastDirectBackPopRef.current = true;
+            window.history.back();
+          } catch {
+            lastDirectBackPopRef.current = false;
+          }
+        }
+        return true;
+      }
       if (
         currentView.name === 'instructions' ||
         currentView.name === 'review' ||
@@ -535,13 +603,18 @@ export default function App() {
       ? view.attemptId
       : view.name === 'offline_review'
         ? view.offlineId
-        : '';
+        : view.name === 'solution_viewer'
+          ? view.source === 'cbt'
+            ? view.attemptId
+            : view.offlineId
+          : '';
   useEffect(() => {
     if (
       view.name === 'dashboard' ||
       view.name === 'instructions' ||
       view.name === 'review' ||
-      view.name === 'offline_review'
+      view.name === 'offline_review' ||
+      view.name === 'solution_viewer'
     ) {
       window.scrollTo(0, 0);
     }
@@ -670,9 +743,18 @@ export default function App() {
     };
   }, [recordTombstone, refreshAllFromDB, syncHistory]);
 
-  // Listen for Firebase Auth session changes
+  // Listen for Firebase Auth session changes (with 4s safety fallback so offline/stalled WebView never blocks boot)
   useEffect(() => {
+    let authSettled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!authSettled) {
+        console.warn('[auth] onAuthStateChanged timed out after 4s; continuing with local workspace');
+        setAuthReady(true);
+      }
+    }, 4000);
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      authSettled = true;
+      window.clearTimeout(fallbackTimer);
       const prevUid = authUserRef.current?.uid ?? null;
       const nextUid = user?.uid ?? null;
       if (prevUid !== nextUid) {
@@ -723,7 +805,10 @@ export default function App() {
         updatePrefs({ cloudSignedIn: false }, { skipSync: true });
       }
     });
-    return () => unsubscribe();
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, [updatePrefs]);
 
   // Load bundled static PYQ index immediately (independent of Firestore)
@@ -770,7 +855,12 @@ export default function App() {
 
   // Track browser online/offline status for optional background cloud sync & APK update checks
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (authUserRef.current && userPrefsRef.current.storageMode === 'cloud') {
+        scheduleBgSyncRef.current?.(800);
+      }
+    };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -1104,7 +1194,12 @@ export default function App() {
       saveDeletedTombstones(tombstones, targetUser.uid);
 
       // Pull cloud records FIRST so another device's newer edits are never overwritten
-      const pulled = await pullCloudBackupRecords(targetUser.uid);
+      const onSyncProgress = silent
+        ? undefined
+        : (label: string) => {
+            setFeedback({ type: 'success', text: label });
+          };
+      const pulled = await pullCloudBackupRecords(targetUser.uid, onSyncProgress);
 
       const isTombstoned = (kind: keyof DeletedRecordTombstones, id: string) =>
         Boolean(tombstones[kind]?.[id] || deletedDuringSyncRef.current[kind].has(id));
@@ -1170,7 +1265,12 @@ export default function App() {
         }
       }
       if (cloudDeletePromises.length > 0) {
-        await Promise.all(cloudDeletePromises);
+        await withTimeout(
+          Promise.all(cloudDeletePromises),
+          SYNC_WRITE_TIMEOUT_MS,
+          'cloud deletions',
+          'write'
+        );
       }
 
       // Filter live records against tombstones (also refresh in case deletes happened during cloud wait)
@@ -1205,8 +1305,15 @@ export default function App() {
       const cloudAttemptMap = new Map(safePulled.attempts.map((a) => [a.attemptId, a]));
       const cloudMetaMap = new Map(safePulled.mistakeMeta.map((m) => [m.metaId, m]));
       const cloudAnalysisMap = new Map(safePulled.analyses.map((an) => [an.analysisId, an]));
-      const cloudOfflineIds = new Set(safePulled.offlineAnalyses.map((o) => o.id));
+      const cloudOfflineMap = new Map(safePulled.offlineAnalyses.map((o) => [o.id, o]));
       const cloudFolderMap = new Map(safePulled.customFolders.map((cf) => [cf.folderId, cf]));
+
+      const getOfflineTimestamp = (o: OfflineTestAnalysis): number => {
+        const maybeUpdated = (o as OfflineTestAnalysis & { updatedAt?: number }).updatedAt;
+        return typeof maybeUpdated === 'number' && Number.isFinite(maybeUpdated)
+          ? maybeUpdated
+          : (o.importedAt ?? 0);
+      };
 
       const papersToPush = safeLocalPapers.filter((p) => {
         const c = cloudPaperMap.get(p.testId);
@@ -1226,7 +1333,11 @@ export default function App() {
         if (!c) return true;
         return (an.updatedAt ?? an.importedAt ?? 0) > (c.updatedAt ?? c.importedAt ?? 0);
       });
-      const offlineToPush = safeLocalOffline.filter((o) => !cloudOfflineIds.has(o.id));
+      const offlineToPush = safeLocalOffline.filter((o) => {
+        const c = cloudOfflineMap.get(o.id);
+        if (!c) return true;
+        return getOfflineTimestamp(o) > getOfflineTimestamp(c);
+      });
       const foldersToPush = pulled.foldersUnavailable
         ? []
         : safeLocalFolders.filter((cf) => {
@@ -1323,6 +1434,7 @@ export default function App() {
         profileCounts: mergedCounts,
         knownExistingIds: pulled.existingDocIds,
         skipCustomFolders: pulled.foldersUnavailable,
+        onProgress: onSyncProgress,
       });
 
       // Re-filter against any deletions made while uploading
@@ -1460,12 +1572,25 @@ export default function App() {
       }
       syncPausedForConflictRef.current = false;
       setSyncingCloud(true);
+      let task: Promise<void> | null = null;
       try {
         while (bgSyncInFlightRef.current && bgSyncPromiseRef.current) {
-          await bgSyncPromiseRef.current.catch(() => {});
+          try {
+            await withTimeout(
+              bgSyncPromiseRef.current,
+              60_000,
+              'in-flight background sync',
+              'read'
+            );
+          } catch (waitErr) {
+            console.warn('[cloudSync] stopped waiting on background sync:', waitErr);
+            bgSyncInFlightRef.current = false;
+            bgSyncPromiseRef.current = null;
+            break;
+          }
         }
         bgSyncInFlightRef.current = true;
-        const task = runUnifiedCloudSync({
+        task = runUnifiedCloudSync({
           targetUser,
           silent: false,
           overrideProfile,
@@ -1479,8 +1604,10 @@ export default function App() {
         });
         throw err;
       } finally {
-        bgSyncInFlightRef.current = false;
-        bgSyncPromiseRef.current = null;
+        if (task && bgSyncPromiseRef.current === task) {
+          bgSyncInFlightRef.current = false;
+          bgSyncPromiseRef.current = null;
+        }
         if (bgSyncDirtyRef.current) {
           bgSyncDirtyRef.current = false;
           scheduleBgSyncRef.current?.(1200);
@@ -1516,17 +1643,21 @@ export default function App() {
       }
 
       bgSyncInFlightRef.current = true;
-      const task = (async () => {
+      let task: Promise<void> | null = null;
+      task = (async () => {
         try {
           do {
             bgSyncDirtyRef.current = false;
             await runUnifiedCloudSync({ targetUser, silent: true });
           } while (options?.immediate && bgSyncDirtyRef.current);
-        } catch {
-          // Silent local-first background sync: ignore offline / quota hiccups without disrupting the user.
+        } catch (err) {
+          // Silent local-first background sync: log failure without disrupting the user.
+          console.warn('[cloudSync] silent background sync failed:', err);
         } finally {
-          bgSyncInFlightRef.current = false;
-          bgSyncPromiseRef.current = null;
+          if (task && bgSyncPromiseRef.current === task) {
+            bgSyncInFlightRef.current = false;
+            bgSyncPromiseRef.current = null;
+          }
           if (bgSyncDirtyRef.current && !options?.immediate) {
             bgSyncDirtyRef.current = false;
             scheduleBgSyncRef.current?.(1200);
@@ -2887,6 +3018,16 @@ export default function App() {
               onExportResult={handleExportAttemptResult}
               onImportAnalysis={handleImportAnalysis}
               onOpenBugReport={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
+              onOpenSolutionViewer={(initialQuestionIndex, initialFilter) => {
+                syncHistory('push', 'solution_viewer', activeAttempt.attemptId, 'cbt');
+                setView({
+                  name: 'solution_viewer',
+                  source: 'cbt',
+                  attemptId: activeAttempt.attemptId,
+                  initialQuestionIndex,
+                  initialFilter,
+                });
+              }}
               feedbackMessage={feedback}
               onDismissFeedback={() => setFeedback(null)}
             />
@@ -2921,6 +3062,90 @@ export default function App() {
               onCreateCustomFolder={handleCreateCustomFolder}
               onSaveQuestionToFolders={handleSaveQuestionToFolders}
               onBackToDashboard={navigateBackToDashboard}
+              onOpenSolutionViewer={(initialQuestionIndex, initialFilter) => {
+                syncHistory('push', 'solution_viewer', activeOffline.id, 'offline');
+                setView({
+                  name: 'solution_viewer',
+                  source: 'offline',
+                  offlineId: activeOffline.id,
+                  initialQuestionIndex,
+                  initialFilter,
+                });
+              }}
+            />
+          </Suspense>
+        );
+      })()}
+
+      {view.name === 'solution_viewer' && (() => {
+        if (view.source === 'cbt') {
+          const activeAttempt = attempts.find((a) => a.attemptId === view.attemptId);
+          if (!activeAttempt) {
+            return (
+              <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F7FC] p-6">
+                <p className="text-sm font-semibold text-slate-700">Attempt record not found.</p>
+                <button
+                  type="button"
+                  onClick={navigateBackToDashboard}
+                  className="mt-3 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Return to Dashboard
+                </button>
+              </div>
+            );
+          }
+          return (
+            <Suspense fallback={LazyViewFallback}>
+              <SolutionInterface
+                key={`cbt-${activeAttempt.attemptId}`}
+                source={{ kind: 'cbt', attempt: activeAttempt }}
+                initialQuestionIndex={view.initialQuestionIndex}
+                initialFilter={view.initialFilter}
+                onBack={() =>
+                  navigateBackFromSolution({ name: 'review', attemptId: activeAttempt.attemptId })
+                }
+                mistakeMeta={mistakeMeta}
+                onSaveMistakeMeta={handleSaveMistakeMeta}
+                customFolders={customFolders}
+                onCreateCustomFolder={handleCreateCustomFolder}
+                onSaveQuestionToFolders={handleSaveQuestionToFolders}
+                onReportBug={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
+              />
+            </Suspense>
+          );
+        }
+
+        const activeOffline = offlineAnalyses.find((o) => o.id === view.offlineId);
+        if (!activeOffline) {
+          return (
+            <div className="flex min-h-screen flex-col items-center justify-center bg-[#F4F7FC] p-6">
+              <p className="text-sm font-semibold text-slate-700">Offline test record not found.</p>
+              <button
+                type="button"
+                onClick={navigateBackToDashboard}
+                className="mt-3 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white"
+              >
+                Return to Dashboard
+              </button>
+            </div>
+          );
+        }
+        return (
+          <Suspense fallback={LazyViewFallback}>
+            <SolutionInterface
+              key={`offline-${activeOffline.id}`}
+              source={{ kind: 'offline', offline: activeOffline }}
+              initialQuestionIndex={view.initialQuestionIndex}
+              initialFilter={view.initialFilter}
+              onBack={() =>
+                navigateBackFromSolution({ name: 'offline_review', offlineId: activeOffline.id })
+              }
+              mistakeMeta={mistakeMeta}
+              onSaveMistakeMeta={handleSaveMistakeMeta}
+              customFolders={customFolders}
+              onCreateCustomFolder={handleCreateCustomFolder}
+              onSaveQuestionToFolders={handleSaveQuestionToFolders}
+              onReportBug={(ctx) => setBugReportContext({ view: 'review', ...ctx })}
             />
           </Suspense>
         );

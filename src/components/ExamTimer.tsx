@@ -90,7 +90,7 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
 
     return (
       <div
-        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
+        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[13px] font-bold tabular-nums sm:gap-1.5 sm:px-2.5 sm:text-sm xl:py-1.5 ${
           paused
             ? 'bg-amber-400/90 text-slate-950'
             : isLowTime
@@ -105,10 +105,10 @@ export const ExamTimer: React.FC<ExamTimerProps> = React.memo(
             : `Time remaining ${formatCountdown(displaySeconds)}`
         }
       >
-        <Clock className="h-4 w-4 shrink-0" />
+        <Clock className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
         {isUntimed && (
           <span
-            className={`hidden text-[11px] font-sans font-semibold uppercase tracking-wide sm:inline ${
+            className={`hidden text-[11px] font-sans font-semibold uppercase tracking-wide lg:inline ${
               paused ? 'text-slate-900' : 'text-blue-100'
             }`}
           >

@@ -744,7 +744,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
         {sourceSwitcher}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] lg:text-3xl">
               {pyqMode === 'chapterwise' ? 'Chapterwise 2026 PYQs' : 'Year-wise PYQs'}
             </h1>
             <p className="mt-1 text-sm text-[#64748B]">
@@ -1148,7 +1148,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:gap-3.5">
                   {group.items.map((entry) => {
                     const attempted = fullAttemptLookup.isAttempted(
                       [entry.id, entry.paper?.testId, entry.publicEntry?.id],
@@ -1157,9 +1157,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
                     return (
                     <article
                       key={entry.id}
-                      className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
+                      className="app-card flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center lg:gap-4 lg:rounded-3xl lg:p-5"
                     >
-                      <div className="min-w-0 space-y-2">
+                      <div className="min-w-0 space-y-1.5 lg:space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
                             {entry.badge}
@@ -1176,7 +1176,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                             </span>
                           )}
                         </div>
-                        <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                        <h3 className="font-display text-base font-bold text-[#0F172A] lg:text-lg">
                           {entry.title}
                         </h3>
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
@@ -1209,7 +1209,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                             onStartPaper(entry.paper);
                           }
                         }}
-                        className="paper-btn-obsidian inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
+                        className="paper-btn-obsidian inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-4 py-2 text-[13px] font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap md:min-h-[40px] lg:min-h-[42px] lg:px-5 lg:py-2.5 lg:text-sm"
                       >
                         {loadingPublicPaperId === entry.id ? (
                           <>
@@ -1242,7 +1242,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       <div className="space-y-5">
         {sourceSwitcher}
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] lg:text-3xl">
             Cloud Papers
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
@@ -1341,9 +1341,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
                 return (
                   <article
                     key={entry.id}
-                    className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
+                    className="app-card flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center lg:gap-4 lg:rounded-3xl lg:p-5"
                   >
-                    <div className="min-w-0 space-y-2">
+                    <div className="min-w-0 space-y-1.5 lg:space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-block rounded-full bg-[#EFF6FF] px-3 py-0.5 text-[11px] font-bold tracking-wide text-[#2563EB]">
                           {entry.badge}
@@ -1360,7 +1360,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                      <h3 className="font-display text-base font-bold text-[#0F172A] lg:text-lg">
                         {entry.title}
                       </h3>
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
@@ -1384,7 +1384,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                       type="button"
                       disabled={isLoading}
                       onClick={() => onStartPublicPaper?.(entry)}
-                      className="paper-btn-obsidian inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap"
+                      className="paper-btn-obsidian inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-full bg-[#2563EB] px-4 py-2 text-[13px] font-semibold text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] transition-colors hover:bg-[#1E3A8A] disabled:opacity-60 whitespace-nowrap md:min-h-[40px] lg:min-h-[42px] lg:px-5 lg:py-2.5 lg:text-sm"
                     >
                       {isLoading ? (
                         <>
@@ -1463,7 +1463,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
       {sourceSwitcher}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] sm:text-3xl">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] lg:text-3xl">
             Local Papers
           </h1>
           <p className="mt-1 text-sm text-[#64748B]">
@@ -1673,7 +1673,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:gap-3.5">
           {filteredLocalPapers.map((paper) => {
             const subjects = getPaperSubjects(paper);
             const durText =
@@ -1689,9 +1689,9 @@ export const TestsView: React.FC<TestsViewProps> = ({
             return (
               <article
                 key={paper.testId}
-                className="app-card flex flex-col justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:items-center"
+                className="app-card flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center lg:gap-4 lg:rounded-3xl lg:p-5"
               >
-                <div className="min-w-0 space-y-2">
+                <div className="min-w-0 space-y-1.5 lg:space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={
@@ -1720,7 +1720,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                       </>
                     )}
                   </div>
-                  <h2 className="font-display text-lg font-bold text-[#0F172A]">
+                  <h2 className="font-display text-base font-bold text-[#0F172A] lg:text-lg">
                     {paper.title}
                   </h2>
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748B] font-mono tabular-nums">
@@ -1745,7 +1745,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onStartPaper(paper)}
-                    className="paper-btn-obsidian inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap"
+                    className="paper-btn-obsidian inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[#2563EB] px-4 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-[#1E3A8A] whitespace-nowrap md:min-h-[40px] lg:min-h-[42px] lg:px-5 lg:py-2.5 lg:text-sm"
                   >
                     Start Test
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -1754,7 +1754,7 @@ export const TestsView: React.FC<TestsViewProps> = ({
                     type="button"
                     aria-label={`Delete paper ${paper.title}`}
                     onClick={() => onRequestDeletePaper(paper)}
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#FEE2E2] bg-white text-[#EF4444] transition-colors hover:bg-[#FEF2F2]"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#FEE2E2] bg-white text-[#EF4444] transition-colors hover:bg-[#FEF2F2] md:h-10 md:w-10 lg:h-11 lg:w-11"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>

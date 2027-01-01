@@ -837,7 +837,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Persistent Top Header Bar (Ref: Screen 2) */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] pt-[var(--safe-top)]">
-        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-16 xl:max-w-6xl">
           <button
             type="button"
             onClick={() => {
@@ -901,7 +901,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </header>
 
       {/* Main Content Area */}
-      <main className="relative z-10 mx-auto w-full min-w-0 max-w-5xl flex-1 space-y-5 px-4 pt-5 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:px-6">
+      <main className="relative z-10 mx-auto w-full min-w-0 max-w-5xl flex-1 space-y-5 px-4 pt-4 pb-[calc(7.5rem+var(--safe-bottom))] sm:px-6 sm:pt-5 md:pb-[calc(6.5rem+var(--safe-bottom))] xl:max-w-6xl">
         {/* Feedback Banner */}
         {feedbackMessage && (
           <div
@@ -2660,9 +2660,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Strictly 4-Tab Docked Bottom Navigation Bar (solid opaque surface, single source of truth) */}
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[var(--safe-bottom)] md:bottom-[calc(1rem+var(--safe-bottom))] md:left-1/2 md:right-auto md:w-[calc(100%-2rem)] md:max-w-md md:-translate-x-1/2 md:rounded-full md:border md:border-[var(--border-strong)] md:pb-0 md:shadow-lg"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[var(--safe-bottom)] md:bottom-[calc(0.875rem+var(--safe-bottom))] md:left-1/2 md:right-auto md:w-[calc(100%-2rem)] md:max-w-lg md:-translate-x-1/2 md:rounded-full md:border md:border-[var(--border-strong)] md:pb-0 md:shadow-lg"
       >
-        <div className="mx-auto grid h-[64px] max-w-5xl grid-cols-4 items-center px-2 sm:px-4 md:px-2">
+        <div className="mx-auto grid h-[64px] max-w-5xl grid-cols-4 items-center px-2 sm:px-4 md:h-[58px] md:px-2 lg:h-[60px]">
           {/* Tab 1: Tests */}
           <button
             type="button"
