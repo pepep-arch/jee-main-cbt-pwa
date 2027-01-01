@@ -1,0 +1,67 @@
+name: Deploy Firestore Rules
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - firestore.rules
+      - firebase.json
+      - .firebaserc
+      - .github/workflows/deploy-firestore-rules.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-rules:
+    name: Deploy Firestore Rules
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Firebase credentials
+        id: auth
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
+            umask 077
+            KEY_FILE="${RUNNER_TEMP}/firebase-sa.json"
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$KEY_FILE"
+            chmod 600 "$KEY_FILE"
+            echo "GOOGLE_APPLICATION_CREDENTIALS=${KEY_FILE}" >> "$GITHUB_ENV"
+            echo "mode=service_account" >> "$GITHUB_OUTPUT"
+            echo "Using FIREBASE_SERVICE_ACCOUNT secret."
+          elif [ -n "${FIREBASE_TOKEN:-}" ]; then
+            echo "mode=token" >> "$GITHUB_OUTPUT"
+            echo "Using FIREBASE_TOKEN secret."
+          else
+            echo "::error::Missing Firebase credentials. Add repository secret FIREBASE_SERVICE_ACCOUNT (recommended: JSON key of a service account with Firebase Rules Admin role) or FIREBASE_TOKEN in Settings -> Secrets and variables -> Actions, then re-run this workflow."
+            exit 1
+          fi
+
+      - name: Deploy firestore.rules to named database
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          npx -y firebase-tools@latest deploy \
+            --only firestore:rules \
+            --project cultivated-base-f6tvw \
+            --non-interactive
+
+      - name: Clean up service account key
+        if: always()
+        run: |
+          if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ] && [ -f "${GOOGLE_APPLICATION_CREDENTIALS}" ]; then
+            rm -f "${GOOGLE_APPLICATION_CREDENTIALS}"
+          fi

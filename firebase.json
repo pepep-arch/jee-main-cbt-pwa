@@ -1,0 +1,8 @@
+{
+  "firestore": [
+    {
+      "database": "ai-studio-jeemaincbtpwa-5781edd5-38bf-4884-98fc-21d23c479038",
+      "rules": "firestore.rules"
+    }
+  ]
+}
